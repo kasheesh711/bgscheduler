@@ -8,8 +8,6 @@ import type { Database } from "@/lib/db";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
 import { hiringAssessmentFiles as files, hiringBookings as bookings, hiringCandidates as candidates, hiringRecruitmentDeliveries as deliveries, tutorContacts } from "@/lib/db/schema";
 import { HiringError, localDate, runtimeWritesAllowed, shiftDate, ZONE } from "./model";
-import { enqueueRecruitmentLine } from "./recruitment";
-import { settings } from "./service";
 
 /** One printed paper test: a cover page, then the subject's question paper. */
 export type PrintItem = {
@@ -184,6 +182,8 @@ export async function queuePrintPack(db: Database, now = new Date()) {
   const minute = (now.getTime() - dayStart(date).getTime()) / 60000;
   // The cron fires at 08:29 Bangkok; later hiring delivery ticks retry a missed send until 09:50.
   if (minute < 8 * 60 + 29 || minute >= 9 * 60 + 50) return false;
+  // The Mac print worker only reads paper bookings. Load the recruitment services for LINE delivery.
+  const [{ settings }, { enqueueRecruitmentLine }] = await Promise.all([import("./service"), import("./recruitment")]);
   return withDatabaseTransaction(db, async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hiring-print-pack'))`);
     const { config } = await settings(tx);
