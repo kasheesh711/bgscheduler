@@ -8,7 +8,7 @@ import { parseEnv } from "node:util";
 import { PDFDocument } from "pdf-lib";
 import { getDb } from "../src/lib/db";
 import { localDate } from "../src/lib/hiring/model";
-import { printItems, printToken, renderCovers, type PrintItem } from "../src/lib/hiring/print-pack";
+import { printItems, printToken, type PrintItem } from "../src/lib/hiring/print-pack";
 
 const printer = "RICOH_IM_C300__583879964DC2_";
 const stateDir = join(homedir(), ".bgscheduler-hiring", "assessment-print");
@@ -23,10 +23,21 @@ async function packet(item: PrintItem, date: string, secret: string) {
     throw new Error(`Question paper unavailable (HTTP ${response.status}).`);
   }
   const paper = await PDFDocument.load(await response.arrayBuffer(), { ignoreEncryption: true });
-  const cover = await PDFDocument.load(await renderCovers([item]));
-  if (cover.getPageCount() !== 1 || !paper.getPageCount()) throw new Error("Incomplete paper packet.");
-  for (const page of await cover.copyPages(paper, paper.getPageIndices())) cover.addPage(page);
-  return { bytes: Buffer.from(await cover.save()), pages: cover.getPageCount() };
+  const coverResponse = await fetch(`https://bgscheduler.vercel.app/api/hiring/print/${token}/covers`, {
+    redirect: "error", signal: AbortSignal.timeout(90_000),
+  });
+  if (!coverResponse.ok || !coverResponse.headers.get("content-type")?.includes("application/pdf")) {
+    throw new Error(`Cover unavailable (HTTP ${coverResponse.status}).`);
+  }
+  const covers = await PDFDocument.load(await coverResponse.arrayBuffer());
+  const order = coverResponse.headers.get("x-print-order")?.split(",") ?? [];
+  const index = order.indexOf(`${item.candidateId}@${item.start.getTime()}`);
+  if (index < 0 || order.length !== covers.getPageCount() || !paper.getPageCount()) throw new Error("Incomplete paper packet.");
+  const packet = await PDFDocument.create();
+  const [cover] = await packet.copyPages(covers, [index]);
+  packet.addPage(cover);
+  for (const page of await packet.copyPages(paper, paper.getPageIndices())) packet.addPage(page);
+  return { bytes: Buffer.from(await packet.save()), pages: packet.getPageCount() };
 }
 
 async function run() {
@@ -41,9 +52,8 @@ async function run() {
   const ledger = new DatabaseSync(join(stateDir, "jobs.sqlite"));
   ledger.exec(`PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS jobs (booking TEXT PRIMARY KEY, submitted_at TEXT NOT NULL, receipt TEXT, pages INTEGER NOT NULL)`);
-  const db = getDb({ signal: AbortSignal.timeout(240_000) });
   try {
-    const items = await printItems(db, date);
+    const items = await printItems(getDb({ signal: AbortSignal.timeout(60_000) }), date);
     console.log(`${new Date().toISOString()} ${date}: ${items.length} upcoming confirmed paper test(s).`);
     for (const item of items) {
       const prior = ledger.prepare("SELECT receipt FROM jobs WHERE booking=?").get(item.bookingId);
@@ -55,7 +65,7 @@ async function run() {
       try {
         if (!item.fileId) throw new Error("No active question paper in the library.");
         const { bytes, pages } = await packet(item, date, env.AUTH_SECRET);
-        const fresh = (await printItems(db, date, item.candidateId)).find(row => row.bookingId === item.bookingId);
+        const fresh = (await printItems(getDb({ signal: AbortSignal.timeout(60_000) }), date, item.candidateId)).find(row => row.bookingId === item.bookingId);
         if (JSON.stringify(fresh) !== JSON.stringify(item)) {
           console.log("Booking or paper changed. The next scan will use the new details.");
           continue;
