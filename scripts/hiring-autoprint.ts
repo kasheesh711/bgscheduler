@@ -1,5 +1,6 @@
 // Runs on the centre Mac. launchd starts one scan at a time and runs a missed scan on wake.
 import { execFileSync } from "node:child_process";
+import { lookup } from "node:dns/promises";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,8 @@ import { getDb } from "../src/lib/db";
 import { localDate } from "../src/lib/hiring/model";
 import { printItems, printToken, type PrintItem } from "../src/lib/hiring/print-pack";
 
-const printer = "RICOH_IM_C300__583879964DC2_";
+const printer = "_192_168_0_219";
+const printerAddress = "192.168.0.219";
 const stateDir = join(homedir(), ".bgscheduler-hiring", "assessment-print");
 const dryRun = process.argv.includes("--dry-run");
 
@@ -74,15 +76,34 @@ async function run() {
           console.log(`Ready: ${item.subject}, ${pages} pages including the cover.`);
           continue;
         }
+        const addresses = await lookup("RNP583879964DC2.local", { family: 4, all: true });
+        const device = execFileSync("/usr/bin/lpstat", ["-v", printer], { encoding: "utf8", timeout: 10_000 }).trim();
+        if (!addresses.some(({ address }) => address === printerAddress) || !device.endsWith(` ipp://${printerAddress}/ipp/print`)) {
+          throw new Error("The print queue does not match the centre Ricoh.");
+        }
+        // The vendor driver needs the authorised user code from the Mac's saved black-and-white preset.
+        const preset = join(homedir(), "Library/Preferences", `com.apple.print.custompresets.forprinter.${printer}.plist`);
+        const userCode = execFileSync("/usr/bin/python3", ["-c", [
+          "import plistlib, sys",
+          "with open(sys.argv[1], 'rb') as f: settings = plistlib.load(f)['Ricoh Default']['com.apple.print.preset.settings']",
+          "if settings.get('com.ricoh.printsettings.11AEnableUserCode'): print(settings['com.ricoh.printsettings.11AUserCode'])",
+        ].join("\n"), preset], { encoding: "utf8", timeout: 10_000 }).trim();
+        if (!/^\d{1,8}$/.test(userCode)) throw new Error("The Ricoh Default preset needs a valid print code.");
         const accepts = execFileSync("/usr/bin/lpstat", ["-a", printer], { encoding: "utf8", timeout: 10_000, env: { ...process.env, LC_ALL: "C" } });
         if (!accepts.startsWith(`${printer} accepting requests`)) throw new Error("Ricoh queue is not accepting jobs.");
         // Commit the claim BEFORE CUPS. A crash in between needs a spool check, never a blind second copy.
         const claim = ledger.prepare("INSERT OR IGNORE INTO jobs (booking, submitted_at, pages) VALUES (?,?,?)")
           .run(item.bookingId, new Date().toISOString(), pages);
         if (!claim.changes) continue;
-        const output = execFileSync("/usr/bin/lp", ["-d", printer, "-n", "1", "-t", `BG-paper-${item.bookingId}`,
-          "-o", "media=A4", "-o", "print-color-mode=monochrome", "-o", "ColorModel=Gray", "-"],
+        let output: string;
+        try {
+          output = execFileSync("/usr/bin/lp", ["-d", printer, "-n", "1", "-t", `BG-paper-${item.bookingId}`,
+          "-o", "media=A4", "-o", "print-color-mode=monochrome", "-o", "ColorModel=Gray",
+          "-o", "RIEnableUserCode=True", "-o", `RIUserCode=Custom.${userCode}`, "-"],
           { input: bytes, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C" } });
+        } catch {
+          throw new Error("Submission failed. Check the Ricoh job history before resending.");
+        }
         const receipt = /request id is (\S+)/.exec(output)?.[1];
         if (!receipt?.startsWith(`${printer}-`)) throw new Error("CUPS receipt missing. Check the print queue.");
         ledger.prepare("UPDATE jobs SET receipt=? WHERE booking=?").run(receipt, item.bookingId);
