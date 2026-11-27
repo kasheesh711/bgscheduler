@@ -1,0 +1,91 @@
+// Runs on the centre Mac. launchd starts one scan at a time and runs a missed scan on wake.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { parseEnv } from "node:util";
+import { PDFDocument } from "pdf-lib";
+import { getDb } from "../src/lib/db";
+import { localDate } from "../src/lib/hiring/model";
+import { printItems, printToken, renderCovers, type PrintItem } from "../src/lib/hiring/print-pack";
+
+const printer = "RICOH_IM_C300__583879964DC2_";
+const stateDir = join(homedir(), ".bgscheduler-hiring", "assessment-print");
+const dryRun = process.argv.includes("--dry-run");
+
+async function packet(item: PrintItem, date: string, secret: string) {
+  const token = printToken(date, item.candidateId, secret);
+  const response = await fetch(`https://bgscheduler.vercel.app/api/hiring/print/${token}/paper/${item.fileId}`, {
+    redirect: "error", signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok || !response.headers.get("content-type")?.includes("application/pdf")) {
+    throw new Error(`Question paper unavailable (HTTP ${response.status}).`);
+  }
+  const paper = await PDFDocument.load(await response.arrayBuffer(), { ignoreEncryption: true });
+  const cover = await PDFDocument.load(await renderCovers([item]));
+  if (cover.getPageCount() !== 1 || !paper.getPageCount()) throw new Error("Incomplete paper packet.");
+  for (const page of await cover.copyPages(paper, paper.getPageIndices())) cover.addPage(page);
+  return { bytes: Buffer.from(await cover.save()), pages: cover.getPageCount() };
+}
+
+async function run() {
+  process.umask(0o077);
+  const now = new Date();
+  const date = localDate(now);
+  if (now < new Date(`${date}T08:29:00+07:00`)) return;
+  const env = parseEnv(readFileSync(process.argv[2], "utf8"));
+  if (!env.DATABASE_URL || !env.AUTH_SECRET) throw new Error("Hiring print configuration is missing.");
+  process.env.DATABASE_URL = env.DATABASE_URL;
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const ledger = new DatabaseSync(join(stateDir, "jobs.sqlite"));
+  ledger.exec(`PRAGMA busy_timeout=5000;
+    CREATE TABLE IF NOT EXISTS jobs (booking TEXT PRIMARY KEY, submitted_at TEXT NOT NULL, receipt TEXT, pages INTEGER NOT NULL)`);
+  const db = getDb({ signal: AbortSignal.timeout(240_000) });
+  try {
+    const items = await printItems(db, date);
+    console.log(`${new Date().toISOString()} ${date}: ${items.length} upcoming confirmed paper test(s).`);
+    for (const item of items) {
+      const prior = ledger.prepare("SELECT receipt FROM jobs WHERE booking=?").get(item.bookingId);
+      if (prior) {
+        console.log(prior.receipt ? `Already queued: ${prior.receipt}` : `Check CUPS for BG-paper-${item.bookingId} before resending.`);
+        if (!prior.receipt) process.exitCode = 1;
+        continue;
+      }
+      try {
+        if (!item.fileId) throw new Error("No active question paper in the library.");
+        const { bytes, pages } = await packet(item, date, env.AUTH_SECRET);
+        const fresh = (await printItems(db, date, item.candidateId)).find(row => row.bookingId === item.bookingId);
+        if (JSON.stringify(fresh) !== JSON.stringify(item)) {
+          console.log("Booking or paper changed. The next scan will use the new details.");
+          continue;
+        }
+        if (dryRun) {
+          console.log(`Ready: ${item.subject}, ${pages} pages including the cover.`);
+          continue;
+        }
+        const accepts = execFileSync("/usr/bin/lpstat", ["-a", printer], { encoding: "utf8", timeout: 10_000, env: { ...process.env, LC_ALL: "C" } });
+        if (!accepts.startsWith(`${printer} accepting requests`)) throw new Error("Ricoh queue is not accepting jobs.");
+        // Commit the claim BEFORE CUPS. A crash in between needs a spool check, never a blind second copy.
+        const claim = ledger.prepare("INSERT OR IGNORE INTO jobs (booking, submitted_at, pages) VALUES (?,?,?)")
+          .run(item.bookingId, new Date().toISOString(), pages);
+        if (!claim.changes) continue;
+        const output = execFileSync("/usr/bin/lp", ["-d", printer, "-n", "1", "-t", `BG-paper-${item.bookingId}`,
+          "-o", "media=A4", "-o", "print-color-mode=monochrome", "-o", "ColorModel=Gray", "-"],
+          { input: bytes, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C" } });
+        const receipt = /request id is (\S+)/.exec(output)?.[1];
+        if (!receipt?.startsWith(`${printer}-`)) throw new Error("CUPS receipt missing. Check the print queue.");
+        ledger.prepare("UPDATE jobs SET receipt=? WHERE booking=?").run(receipt, item.bookingId);
+        console.log(`Queued: ${receipt}, ${pages} monochrome A4 pages.`);
+      } catch (error) {
+        // Fetch errors can include a signed URL. Keep credentials and candidate names out of the log.
+        const reason = error instanceof Error && !/https?:|postgres:|\n/i.test(error.message) ? error.message : "Packet preparation or submission failed.";
+        console.error(`${item.subject}: ${reason}`);
+        process.exitCode = 1;
+      }
+    }
+  } finally {
+    ledger.close();
+  }
+}
+run().catch(() => { console.error("Hiring print scan failed before completion."); process.exitCode = 1; });
