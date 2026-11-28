@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseEnv } from "node:util";
 import { PDFDocument } from "pdf-lib";
 import { getDb } from "../src/lib/db";
@@ -55,7 +56,13 @@ async function run() {
   ledger.exec(`PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS jobs (booking TEXT PRIMARY KEY, submitted_at TEXT NOT NULL, receipt TEXT, pages INTEGER NOT NULL)`);
   try {
-    const items = await printItems(getDb({ signal: AbortSignal.timeout(60_000) }), date);
+    const readBookings = () => printItems(getDb({ signal: AbortSignal.timeout(60_000) }), date);
+    const items = await readBookings().catch(async () => {
+      // The Mac can wake for the morning scan before its network is ready.
+      console.error(`${new Date().toISOString()} Booking lookup failed. Retrying in 30 seconds.`);
+      await delay(30_000);
+      return readBookings();
+    });
     console.log(`${new Date().toISOString()} ${date}: ${items.length} upcoming confirmed paper test(s).`);
     for (const item of items) {
       const prior = ledger.prepare("SELECT receipt FROM jobs WHERE booking=?").get(item.bookingId);
