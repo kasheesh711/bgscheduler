@@ -30,6 +30,7 @@ export const HIRING_REPORTS = {
 } as const;
 
 type Report = keyof typeof HIRING_REPORTS;
+const REPORT_SHORT: Record<Report, string> = { "current-funnel": "Funnel", "paper-results": "Paper", "ats-outcomes": "ATS" };
 
 export function hiringReportHref(report: Report, from: string | null) {
   return `/hiring/${report}${from ? `?from=${from}` : ""}`;
@@ -228,9 +229,11 @@ export function HiringReportNav({ active, fragments }: { active: Report; fragmen
         <span className={nav.backShort}>Hiring</span>
       </Link>
       {(Object.keys(HIRING_REPORTS) as Report[]).map((report) => {
-        if (report === active) return <span key={report} aria-current="page"><span className={nav.activeMark} aria-hidden="true">✓</span>{HIRING_REPORTS[report]}</span>;
+        // Below 350 px the four links only fit one row with their short names.
+        const label = <><span className={nav.reportFull}>{HIRING_REPORTS[report]}</span><span className={nav.reportShort}>{REPORT_SHORT[report]}</span></>;
+        if (report === active) return <span key={report} aria-current="page"><span className={nav.activeMark} aria-hidden="true">✓</span>{label}</span>;
         const href = hiringReportHref(report, from);
-        return <Link key={report} href={href} prefetch={false} scroll={false} onNavigate={() => rememberPlace(href)}>{HIRING_REPORTS[report]}</Link>;
+        return <Link key={report} href={href} prefetch={false} scroll={false} onNavigate={() => rememberPlace(href)}>{label}</Link>;
       })}
     </nav>
   );

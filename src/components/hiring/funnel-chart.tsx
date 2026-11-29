@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useState, type CSSProperties, type DragEvent } from "react";
+import { Fragment, useState, useSyncExternalStore, type CSSProperties, type DragEvent } from "react";
 import type { CurrentFunnel, FunnelPerson, FunnelStage } from "@/lib/hiring/current-funnel";
 import {
   milestones,
@@ -10,16 +10,38 @@ import {
 } from "@/lib/hiring/funnel-journey";
 import styles from "./current-funnel.module.css";
 
-export const stageColors = [
-  "#968aff",
-  "#898af6",
-  "#b998ee",
-  "#cb84dd",
-  "#ffbc75",
-  "#ed89b2",
-  "#f79b93",
-  "#f6bb81",
-];
+// chart-palette: the only colour literals of the funnel charts, mid tones that read on the light card.
+const CHART_PALETTE = {
+  stages: ["#7b6cf0", "#5f7fe0", "#9a72d6", "#b763c4", "#d98a2f", "#d9679a", "#e07a70", "#c98a42"],
+  subjects: {
+    Mathematics: "#7d6cf0",
+    Physics: "#e0697a",
+    Chemistry: "#b06fd0",
+    Biology: "#d9984f",
+    "Computer Science": "#5b8ff0",
+    ICT: "#5f66c4",
+    "EFL/ESL": "#9f7be8",
+    "English Language": "#3f7fe8",
+    "English Literature": "#6f8fd6",
+    IELTS: "#d97f9b",
+    Economics: "#b0a43c",
+    "Business Studies": "#d9824f",
+    Psychology: "#c76fbe",
+    Geography: "#9aa356",
+    History: "#c58f62",
+    Thai: "#9583cf",
+    French: "#d98f73",
+    "Art & Design Technology": "#d9699f",
+    "Subject unknown": "#8f8a9c",
+  } as Record<string, string>,
+  unknown: "#8f8a9c",
+  seek: "#8b7ff0",
+  exit: "#d9606f",
+  exitNode: "#c94f5e",
+};
+// end chart-palette
+
+export const stageColors = CHART_PALETTE.stages;
 export type ChartMode = "Funnel" | "Sankey";
 export function chartSubjects(person: FunnelPerson): string[] {
   const subjects = [...new Set([...person.appliedSubjects, ...person.subjects])];
@@ -85,7 +107,7 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop }
                 x2={b.start}
                 y1="0"
                 y2="100"
-                stroke="#221e30"
+                style={{ stroke: "var(--card)" }}
                 strokeWidth={1.4}
                 vectorEffect="non-scaling-stroke"
               />
@@ -131,27 +153,7 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop }
 }
 
 // Keep each subject's color when candidate counts reorder the subjects.
-const subjectColors: Record<string, string> = {
-  Mathematics: "#a092ff",
-  Physics: "#f3929e",
-  Chemistry: "#cc93e5",
-  Biology: "#efb87e",
-  "Computer Science": "#a9c5ff",
-  ICT: "#858bd9",
-  "EFL/ESL": "#d1b2ff",
-  "English Language": "#7fa8ff",
-  "English Literature": "#a5b9ed",
-  IELTS: "#ebabbf",
-  Economics: "#d5ce84",
-  "Business Studies": "#efac84",
-  Psychology: "#e7a6e0",
-  Geography: "#d3d8ab",
-  History: "#e7c1a4",
-  Thai: "#c3b3e8",
-  French: "#f5cab8",
-  "Art & Design Technology": "#f29fc6",
-  "Subject unknown": "#aaa4b6",
-};
+const subjectColors = CHART_PALETTE.subjects;
 const dropStages: Partial<Record<Milestone, FunnelStage>> = {
   Prescreen: "Pre-screen",
   Test: "Paper assessment",
@@ -159,6 +161,15 @@ const dropStages: Partial<Record<Milestone, FunnelStage>> = {
   "Final review": "Final review",
   "Offer letter": "Offer and contract",
 };
+
+// Phones get the journey as plain lists: the ribbons are not mounted there.
+const PHONE = "(max-width: 640px)";
+const watchPhone = (fn: () => void) => {
+  const query = window.matchMedia(PHONE);
+  query.addEventListener("change", fn);
+  return () => query.removeEventListener("change", fn);
+};
+const usePhone = () => useSyncExternalStore(watchPhone, () => window.matchMedia(PHONE).matches, () => false);
 
 const days = (value: number | null) => value === null ? "—" : value.toFixed(1) + " d";
 
@@ -175,6 +186,7 @@ export function SubjectSankey({
   onSelect: (filter: JourneyFilter | null) => void;
   onDrop: ChartProps["onDrop"];
 }) {
+  const phone = usePhone();
   const [hover, setHover] = useState<string | null>(null);
   const [inspect, setInspect] = useState("");
   function trace(subject: string | null, detail = "") {
@@ -218,7 +230,7 @@ export function SubjectSankey({
         subject: s.name,
         people,
         weight: people.reduce((sum, j) => sum + share(j), 0),
-        color: subjectColors[s.name] ?? "#aaa4b6",
+        color: subjectColors[s.name] ?? CHART_PALETTE.unknown,
         y: 0,
         incoming: 0,
         outgoing: 0,
@@ -312,9 +324,9 @@ export function SubjectSankey({
       <defs>
         {subjects.map((s, i) => (
           <linearGradient key={s.name} id={orientation + "-strand-" + i} x1="0" x2="1" y1="0" y2="0">
-            <stop offset="0" stopColor={subjectColors[s.name] ?? "#aaa4b6"} stopOpacity=".96" />
-            <stop offset=".48" stopColor={subjectColors[s.name] ?? "#aaa4b6"} stopOpacity=".68" />
-            <stop offset="1" stopColor={subjectColors[s.name] ?? "#aaa4b6"} stopOpacity=".94" />
+            <stop offset="0" stopColor={subjectColors[s.name] ?? CHART_PALETTE.unknown} stopOpacity=".96" />
+            <stop offset=".48" stopColor={subjectColors[s.name] ?? CHART_PALETTE.unknown} stopOpacity=".68" />
+            <stop offset="1" stopColor={subjectColors[s.name] ?? CHART_PALETTE.unknown} stopOpacity=".94" />
           </linearGradient>
         ))}
       </defs>
@@ -377,7 +389,7 @@ export function SubjectSankey({
           width="1.3"
           y={originY}
           height={total * scale}
-          fill="#d5caff"
+          fill={CHART_PALETTE.seek}
           role="button"
           aria-label={`SEEK intake · ${total} candidates`}
           tabIndex={0}
@@ -408,10 +420,10 @@ export function SubjectSankey({
         >
           <path
             d={`M${x[0] + 0.65} ${outgoingSeek} C9 ${outgoingSeek} 9 ${mainHeight} ${x[1] - 0.65} ${mainHeight} v${exitHeight} C9 ${mainHeight + exitHeight} 9 ${outgoingSeek + exitHeight} ${x[0] + 0.65} ${outgoingSeek + exitHeight} Z`}
-            fill="#dc8590"
+            fill={CHART_PALETTE.exit}
             fillOpacity=".68"
           />
-          <rect x={x[1] - 0.65} y={mainHeight} width="1.3" height={exitHeight} fill="#ffa3a9" />
+          <rect x={x[1] - 0.65} y={mainHeight} width="1.3" height={exitHeight} fill={CHART_PALETTE.exitNode} />
           <title>{`${held} still filtered at intake`}</title>
         </g>
       )}
@@ -422,7 +434,7 @@ export function SubjectSankey({
             x2={col.x}
             y1="0"
             y2={plotHeight}
-            stroke="#443f55"
+            style={{ stroke: "var(--border)" }}
             vectorEffect="non-scaling-stroke"
             strokeDasharray="2 5"
           />
@@ -466,7 +478,7 @@ export function SubjectSankey({
   );
   return (
     <div className={styles.journey} onMouseLeave={() => trace(null)}>
-      <div className={styles.timingKey}>Stage averages · Wait / Stay</div>
+      <div className={styles.timingKey}>Counts: reached each step · Stage averages · Wait / Stay</div>
       <div className={styles.journeyHeaders}>
         {columns.map((col) => (
           <button
@@ -510,24 +522,17 @@ export function SubjectSankey({
         data-dense={subjects.length > 7}
         style={{ "--subject-rows": subjects.length } as CSSProperties}
       >
-        <svg
-          className={styles.horizontalJourney}
-          viewBox={`0 0 100 ${plotHeight}`}
-          preserveAspectRatio="none"
-          role="group"
-          aria-label="Hiring journey by subject"
-        >
-          {draw("desktop")}
-        </svg>
-        <svg
-          className={styles.verticalJourney}
-          viewBox={`0 0 ${plotHeight} 100`}
-          preserveAspectRatio="none"
-          role="group"
-          aria-label="Hiring journey by subject"
-        >
-          <g transform="matrix(0 .97826 1 0 0 1.06522)">{draw("phone")}</g>
-        </svg>
+        {!phone && (
+          <svg
+            className={styles.horizontalJourney}
+            viewBox={`0 0 100 ${plotHeight}`}
+            preserveAspectRatio="none"
+            role="group"
+            aria-label="Hiring journey by subject"
+          >
+            {draw("desktop")}
+          </svg>
+        )}
         {waiver && (
           <button
             type="button"
@@ -574,7 +579,7 @@ export function SubjectSankey({
               className={styles.journeySubject}
               key={s.name}
               title={s.name}
-              style={{ "--subject-color": subjectColors[s.name] ?? "#aaa4b6" } as CSSProperties}
+              style={{ "--subject-color": subjectColors[s.name] ?? CHART_PALETTE.unknown } as CSSProperties}
               aria-pressed={selection?.subject === s.name && !selection.from && !selection.to}
               onClick={() => choose({ subject: s.name })}
               onMouseEnter={() => trace(s.name)}
@@ -623,7 +628,7 @@ export function SubjectSankey({
         <div className={styles.mobileChartTools}>
           <select
             style={{
-              borderInlineStart: "4px solid " + (subjectColors[selection?.subject ?? ""] ?? "#9a96a8"),
+              borderInlineStart: "4px solid " + (subjectColors[selection?.subject ?? ""] ?? CHART_PALETTE.unknown),
             }}
             className={styles.mobileSubject}
             aria-label="Filter hiring journey by subject"
@@ -666,7 +671,7 @@ export function SubjectSankey({
                 ]
                   .filter(Boolean)
                   .join(" · ")
-              : "Near-pass papers branch to Human review. Select a ribbon to see its candidates.")}
+              : "")}
         </div>
       </div>
     </div>

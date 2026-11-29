@@ -172,6 +172,7 @@
 .reportNav a:hover, .reportNav [aria-current="page"], .reportBack { text-decoration: underline; }
 .reportNav [aria-current="page"] { font-weight: 700; text-decoration-thickness: 2px; }
 .backShort { display: none; }
+.reportShort { display: none; }
 .reportNav a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 .workflow {
@@ -325,6 +326,9 @@
 @media (width < 350px) {
   .phoneReports a { font-size: 0.8125rem; }
   .phoneReports { flex-basis: min(100%, 11.5rem); }
+  /* The four report links fit one row at 320 px only with their short names. */
+  .reportFull { display: none; }
+  .reportShort { display: inline; }
 }
 
 @media (min-width: 720px) {

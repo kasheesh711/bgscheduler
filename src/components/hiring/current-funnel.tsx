@@ -11,7 +11,6 @@ import {
   ArrowDownWideNarrow,
   GripVertical,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { FunnelChart, SubjectSankey, chartSubjects, stageColors, type ChartMode } from "./funnel-chart";
 import layout from "./current-funnel.module.css";
 import { matchesJourney, type HiringJourney, type JourneyFilter } from "@/lib/hiring/funnel-journey";
@@ -93,7 +92,10 @@ export function CurrentFunnelWorkspace({
   initial: FunnelView;
   fullAccess: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  // Narrow screens only: the stage table is one line above the list until opened. Wide screens always show it (CSS).
+  const [stagesOpen, setStagesOpen] = useState(false);
+  // The journey chart mounts only when opened.
+  const [chartOpen, setChartOpen] = useState(false);
   const [receipt, setReceipt] = useState<string | null>(null);
   const [delivery, setDelivery] = useState("");
   useEffect(() => {
@@ -263,7 +265,8 @@ export function CurrentFunnelWorkspace({
     if (left <= 0 || !more.current) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) drawMore();
-    }, { root: list.current, rootMargin: "0px 0px 600px 0px" });
+      // On narrow screens the page scrolls, not the list box: then the root is the screen.
+    }, { root: getComputedStyle(list.current!).overflowY === "visible" ? null : list.current, rootMargin: "0px 0px 600px 0px" });
     observer.observe(more.current);
     return () => observer.disconnect();
   }, [left, drawMore]);
@@ -381,136 +384,270 @@ export function CurrentFunnelWorkspace({
       setBusy(false);
     }
   }
+  const eligible = (target: FunnelStage) => {
+    const person = drag ? report.rows.find((p) => p.id === drag) : undefined;
+    const action = destination(target, person);
+    return !!(person && action && moves(person, fullAccess).includes(action));
+  };
+  const signed = report.journeys.filter((j) => j.signedAt).length;
   return (
-    <>
+    <div className={layout.workspace}>
       <header className={layout.top}>
         <div>
           <h1>Hiring funnel</h1>
           <p>
-            {report.rows.length} active · {report.journeys.filter((j) => j.signedAt).length} signed from SEEK
-            · Updated {date(report.now)} Bangkok
+            {signed} signed from SEEK · <span className={layout.nowrap}>Updated {date(report.now)} Bangkok</span>
           </p>
         </div>
         <button className={layout.refresh} onClick={() => void refresh().catch((e) => setError(e.message))}>
-          <RefreshCw size={14} aria-hidden="true" /> Refresh
+          <RefreshCw size={16} aria-hidden="true" /> <span>Refresh</span>
         </button>
       </header>
-      <div className={layout.split}>
-        <section className={layout.panel} data-expanded={chartMode === "Funnel" && expanded} aria-label="Current hiring funnel">
-          <div className={layout.panelTitle}>
-            <h2>{chartMode === "Sankey" ? "Hiring journey" : "Candidates by stage"}</h2>
-            <div className={layout.modeBar} aria-label="Chart view">
-              {(["Sankey", "Funnel"] as const).map((mode) => (
-                <Button
-                  key={mode}
-                  size="sm"
-                  variant={chartMode === mode ? "secondary" : "ghost"}
-                  aria-pressed={chartMode === mode}
-                  onClick={() => {
-                    setChartMode(mode);
-                    if (mode !== chartMode) {
-                      setJourneyFilter(null);
-                      setStage(null);
-                    }
-                    setHovered(null);
-                  }}
-                >
-                  {mode === "Sankey" ? (
-                    <GitBranch size={14} aria-hidden="true" />
-                  ) : (
-                    <Filter size={14} aria-hidden="true" />
-                  )}{" "}
-                  {mode}
-                </Button>
-              ))}
-            </div>
-          </div>
-          {chartMode === "Funnel" ? (
-            <MemoFunnelChart
-              stages={report.stages}
-              highlight={hovered ?? stage}
-              onHighlight={setHovered}
-              onSelect={selectChart}
-              onDrop={dropCandidate}
-            />
-          ) : (
-            <MemoSubjectSankey
-              journeys={report.journeys}
-              timings={report.seekTimings}
-              selection={journeyFilter}
-              onSelect={selectJourney}
-              onDrop={dropCandidate}
-            />
-          )}
-          {chartMode === "Funnel" && (
+      <div className={layout.split} data-chart={chartOpen}>
+        <section className={layout.stageBox} aria-labelledby="stage-title" data-open={stagesOpen}>
+          <h2 id="stage-title">
+            <span className={layout.wideOnly}>
+              Where people wait <small>{report.rows.length} active</small>
+            </span>
             <button
               type="button"
-              className={layout.toggle}
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
+              className={layout.narrowOnly}
+              aria-expanded={stagesOpen}
+              aria-controls="stage-table"
+              onClick={() => setStagesOpen(!stagesOpen)}
             >
-              <span>Stage averages</span>
-              <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+              Where people wait <small>{report.rows.length} active</small>
             </button>
-          )}
-          {chartMode === "Funnel" && expanded && (
-            <div className={layout.stageStats}>
-              <div className={layout.headings} aria-hidden="true">
-                <span>Stage · active candidates</span>
-                <span>Avg. wait</span>
-                <span>Avg. stay</span>
-              </div>
-              {report.stages.map((s, i) => {
-                const person = report.rows.find((p) => p.id === drag);
-                const action = destination(s.stage, person);
-                const eligible = !!(person && action && moves(person, fullAccess).includes(action));
-                return (
-                  <button
-                    key={s.stage}
-                    className={layout.bandRow}
-                    data-selected={(hovered ?? stage) === s.stage}
-                    onMouseEnter={() => setHovered(s.stage)}
-                    onMouseLeave={() => setHovered(null)}
-                    onFocus={() => setHovered(s.stage)}
-                    onBlur={() => setHovered(null)}
-                    data-drop-stage={s.stage}
-                    data-eligible={eligible}
-                    aria-pressed={stage === s.stage}
-                    onClick={() => selectChart(s.stage)}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = eligible ? "move" : "none";
-                    }}
-                    onDrop={(e) => dropCandidate(e, s.stage)}
-                  >
-                    <span className={layout.stageName}>
-                      <i style={{ backgroundColor: stageColors[i] }} />
-                      {s.stage} <b>{s.count}</b>
-                    </span>
-                    {(
-                      [
-                        ["Current wait", s.current, s.dated],
-                        ["Completed stay", s.history, s.completed],
-                      ] as const
-                    ).map(([label, value, n]) => (
-                      <span className={layout.metric} key={label}>
-                        <span className={layout.mobileLabel}>{label} </span>
-                        <strong>{value === null ? "—" : value.toFixed(1) + " d"}</strong>
-                        <small>{n} dated</small>
-                      </span>
-                    ))}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <footer className={layout.caption}>
-            {chartMode === "Funnel"
-              ? "Funnel area shows each stage’s share of active candidates."
-              : "SEEK candidates in the app hiring flow, counted once. Subject colors use assigned subjects or recorded ATS matches. Each person’s width is shared across their subjects."}{" "}
-            Spreadsheet-flow candidates are excluded. Avg. stay includes exits in the past 12 weeks.
-          </footer>
+          </h2>
+          <div id="stage-table" className={layout.stageBody}>
+            <StageTable
+              stages={report.stages}
+              selected={stage}
+              highlight={hovered ?? stage}
+              eligible={eligible}
+              onSelect={selectChart}
+              onHover={setHovered}
+              onDrop={dropCandidate}
+            />
+          </div>
         </section>
+        <section className={layout.queue} aria-label="Candidate queue">
+          <div className={layout.queueTop}>
+            <h2>
+              {flowLabel || stage || "Candidates"}
+              {waivedPath && " · Test waived"}
+              {journeyFilter?.pending && " · Waiting"}{" "}
+              {(stage || journeyFilter || query) && (
+                <span className={layout.count}>{rows.length + finished.length}</span>
+              )}
+            </h2>
+            {(stage || journeyFilter) && (
+              <button
+                className={button}
+                onClick={() => {
+                  setStage(null);
+                  setJourneyFilter(null);
+                }}
+              >
+                {journeyFilter ? "Clear filters" : "All stages"}
+              </button>
+            )}
+            <label className={layout.searchBox}>
+              <Search size={16} aria-hidden="true" />
+              <input
+                aria-label="Find candidate"
+                placeholder="Find candidate"
+                className={layout.search}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            </label>
+          </div>
+          <p className={layout.queueCaption}>
+            <ArrowDownWideNarrow size={14} aria-hidden="true" /> Longest wait first
+          </p>
+          <div role="status">
+            {notice} {notice && delivery && "Email · " + delivery}
+            {notice.includes("to rebook") && openerId && (
+              <a className="ml-2 underline" href={"/hiring?view=overview&candidate=" + openerId}>
+                Open record
+              </a>
+            )}
+          </div>
+          {error && !op && <p role="alert">{error}</p>}
+          <ul ref={list} className={layout.list} tabIndex={0} aria-label="Candidates ordered by time in stage">
+            {drawnList.rows.map((p, i) => (
+              <FunnelCard
+                key={p.id}
+                pos={i + 1}
+                size={rows.length + finished.length}
+                p={p}
+                now={now}
+                fullAccess={fullAccess}
+                journeyFilter={journeyFilter}
+                journey={journeyFilter ? matchedById.get(p.id) : undefined}
+                setDrag={setDrag}
+                moveTo={moveTo}
+                open={open}
+                tell={setNotice}
+              />
+            ))}
+            {drawnList.finished.map((j, i) => (
+              <li
+                key={j.id}
+                className={layout.candidate}
+                aria-setsize={rows.length + finished.length}
+                aria-posinset={rows.length + i + 1}
+              >
+                <div className={layout.cardTop}>
+                  <a
+                    className={layout.candidateName}
+                    href={"/hiring?view=overview&candidate=" + j.id}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {j.name}
+                  </a>
+                </div>
+                <p>
+                  {j.subjects.join(", ")} · {atsLabel(j.atsScore)}
+                </p>
+                <p>
+                  <strong>
+                    {j.signedAt
+                      ? "Signed"
+                      : j.scoreExit?.held
+                        ? "Below intake cutoff"
+                        : j.reviews.some((r) => r.passed === false)
+                          ? "Exited after paper review"
+                          : j.status}
+                  </strong>{" "}
+                  {j.signedAt
+                    ? date(j.signedAt)
+                    : j.scoreExit && journeyFilter?.scoreExit
+                      ? [
+                          j.scoreExit.score === null ? null : "Intake score " + j.scoreExit.score,
+                          j.scoreExit.cutoff === null ? null : "Cutoff " + j.scoreExit.cutoff,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : j.reviews
+                          .filter((r) => r.passed === false)
+                          .map((r) =>
+                            [
+                              r.subject,
+                              [r.initial, r.final]
+                                .filter((v) => v !== null)
+                                .map((v) => v + "%")
+                                .join(" → ") || "Checked",
+                              r.head,
+                            ]
+                              .filter(Boolean)
+                              .join(" · "),
+                          )
+                          .join(", ")}
+                </p>
+              </li>
+            ))}
+            {left > 0 && (
+              <li ref={more} data-more-rows="" className={layout.more}>
+                <button type="button" className={button} onClick={drawMore}>
+                  Show more ({left} left)
+                </button>
+              </li>
+            )}
+          </ul>
+          {!rows.length && !finished.length && <p className={layout.empty}>No candidates match this selection.</p>}
+        </section>
+          <details className={layout.box + " " + layout.chartBox} open={chartOpen} onToggle={(e) => setChartOpen(e.currentTarget.open)}>
+            <summary>
+              <h2>Journey chart</h2>
+            </summary>
+            {chartOpen && (
+              <section className={layout.panel} aria-label="Current hiring funnel">
+                <div className={layout.panelTitle}>
+                  <h3>{chartMode === "Sankey" ? "Where do SEEK applicants go?" : "How many are at each stage?"}</h3>
+                  <div className={layout.modeBar} aria-label="Chart view">
+                    {(["Sankey", "Funnel"] as const).map((mode) => (
+                      <button
+                        type="button"
+                        key={mode}
+                        aria-pressed={chartMode === mode}
+                        onClick={() => {
+                          setChartMode(mode);
+                          if (mode !== chartMode) {
+                            setJourneyFilter(null);
+                            setStage(null);
+                          }
+                          setHovered(null);
+                        }}
+                      >
+                        {mode === "Sankey" ? (
+                          <GitBranch size={16} aria-hidden="true" />
+                        ) : (
+                          <Filter size={16} aria-hidden="true" />
+                        )}{" "}
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {chartMode === "Funnel" ? (
+                  <MemoFunnelChart
+                    stages={report.stages}
+                    highlight={hovered ?? stage}
+                    onHighlight={setHovered}
+                    onSelect={selectChart}
+                    onDrop={dropCandidate}
+                  />
+                ) : (
+                  <MemoSubjectSankey
+                    journeys={report.journeys}
+                    timings={report.seekTimings}
+                    selection={journeyFilter}
+                    onSelect={selectJourney}
+                    onDrop={dropCandidate}
+                  />
+                )}
+              </section>
+            )}
+          </details>
+          <details className={layout.box + " " + layout.notesBox}>
+            <summary>
+              <h2>How it’s counted</h2>
+            </summary>
+            <div className={layout.notes}>
+              <p>
+                SEEK candidates in the app hiring flow, counted once. Subject colors use assigned subjects or recorded
+                ATS matches. Each person’s width is shared across their subjects.
+              </p>
+              <p>Funnel area shows each stage’s share of active candidates.</p>
+              <p>Spreadsheet-flow candidates are excluded. Avg. stay includes exits in the past 12 weeks.</p>
+              <p>
+                Near-pass papers branch to Human review.{" "}
+                <span className={layout.ribbonHint}>Select a ribbon to see its candidates.</span>
+              </p>
+              <p>“few”: an average from too few dated waits or exits for a firm figure.</p>
+              <table className={layout.stageTable} aria-label="Dated waits and exits by stage">
+                <thead>
+                  <tr>
+                    <th scope="col">Stage</th>
+                    <th scope="col">Dated waits</th>
+                    <th scope="col">Dated exits</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.stages.map((s) => (
+                    <tr key={s.stage}>
+                      <th scope="row">{s.stage}</th>
+                      <td>{s.dated}</td>
+                      <td>{s.completed}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
         {drag && (
           <aside className={layout.dock} aria-label="Move candidate">
             {report.stages
@@ -538,132 +675,6 @@ export function CurrentFunnelWorkspace({
               ))}
           </aside>
         )}
-        <section className={layout.queue} aria-label="Candidate queue">
-          <div className={layout.queueTop}>
-            <h2 className="text-xl font-semibold">
-              {flowLabel || stage || "Candidates"}
-              {waivedPath && " · Test waived"}
-              {journeyFilter?.pending && " · Waiting"}{" "}
-              <span className={layout.count}>{rows.length + finished.length}</span>
-            </h2>
-            {(stage || journeyFilter) && (
-              <button
-                className={button}
-                onClick={() => {
-                  setStage(null);
-                  setJourneyFilter(null);
-                }}
-              >
-                {journeyFilter ? "Clear filters" : "All stages"}
-              </button>
-            )}
-            <label className={layout.searchBox}>
-              <Search size={14} aria-hidden="true" />
-              <input
-                aria-label="Find candidate"
-                placeholder="Find candidate"
-                className={layout.search}
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              />
-            </label>
-          </div>
-          <p className={layout.queueCaption}>
-            <ArrowDownWideNarrow size={13} aria-hidden="true" /> Longest wait first
-          </p>
-          <div role="status">
-            {notice} {notice && delivery && "Email · " + delivery}
-            {notice.includes("to rebook") && openerId && (
-              <a className="ml-2 underline" href={"/hiring?view=overview&candidate=" + openerId}>
-                Open record
-              </a>
-            )}
-          </div>
-          {error && !op && <p role="alert">{error}</p>}
-          <ul ref={list} className={layout.list} tabIndex={0} aria-label="Candidates ordered by time in stage">
-            {drawnList.rows.map((p, i) => (
-              <FunnelCard
-                key={p.id}
-                pos={i + 1}
-                size={rows.length + finished.length}
-                p={p}
-                now={now}
-                fullAccess={fullAccess}
-                journeyFilter={journeyFilter}
-                journey={journeyFilter ? matchedById.get(p.id) : undefined}
-                setDrag={setDrag}
-                moveTo={moveTo}
-                open={open}
-              />
-            ))}
-            {drawnList.finished.map((j, i) => (
-              <li
-                key={j.id}
-                className={layout.candidate}
-                aria-setsize={rows.length + finished.length}
-                aria-posinset={rows.length + i + 1}
-              >
-                <div>
-                  <a
-                    className={layout.candidateName}
-                    href={"/hiring?view=overview&candidate=" + j.id}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {j.name}
-                  </a>
-                  <div className={layout.atsScore}>{atsLabel(j.atsScore)}</div>
-                  <p>{j.subjects.join(", ")}</p>
-                </div>
-                <div>
-                  <strong>
-                    {j.signedAt
-                      ? "Signed"
-                      : j.scoreExit?.held
-                        ? "Below intake cutoff"
-                        : j.reviews.some((r) => r.passed === false)
-                          ? "Exited after paper review"
-                          : j.status}
-                  </strong>
-                  <p>
-                    {j.signedAt
-                      ? date(j.signedAt)
-                      : j.scoreExit && journeyFilter?.scoreExit
-                        ? [
-                            j.scoreExit.score === null ? null : "Intake score " + j.scoreExit.score,
-                            j.scoreExit.cutoff === null ? null : "Cutoff " + j.scoreExit.cutoff,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : j.reviews
-                            .filter((r) => r.passed === false)
-                            .map((r) =>
-                              [
-                                r.subject,
-                                [r.initial, r.final]
-                                  .filter((v) => v !== null)
-                                  .map((v) => v + "%")
-                                  .join(" → ") || "Checked",
-                                r.head,
-                              ]
-                                .filter(Boolean)
-                                .join(" · "),
-                            )
-                            .join(", ")}
-                  </p>
-                </div>
-              </li>
-            ))}
-            {left > 0 && (
-              <li ref={more} data-more-rows="">
-                <button type="button" className={button} onClick={drawMore}>
-                  Show more ({left} left)
-                </button>
-              </li>
-            )}
-          </ul>
-          {!rows.length && !finished.length && <p>No candidates match this selection.</p>}
-        </section>
       </div>
       <dialog
         ref={dialog}
@@ -760,7 +771,7 @@ export function CurrentFunnelWorkspace({
           </form>
         )}
       </dialog>
-    </>
+    </div>
   );
 }
 
@@ -772,6 +783,88 @@ export function drawnParts<R, F>(rows: R[], finished: F[], drawn: number) {
     left: rows.length + finished.length - drawn,
   };
 }
+
+/** An average from fewer than this many dated waits or exits is marked "few". */
+export const FEW = 5;
+export const isFew = (n: number) => n > 0 && n < FEW;
+const Few = ({ n }: { n: number }) => (isFew(n) ? <span className={layout.few}>few</span> : null);
+const avg = (value: number | null) => (value === null ? "—" : value.toFixed(1));
+
+/** Stage, people, average wait and stay: the work-list filter and the text form of the charts. */
+export function StageTable({
+  stages,
+  selected,
+  highlight,
+  eligible,
+  onSelect,
+  onHover,
+  onDrop,
+}: {
+  stages: FunnelView["stages"];
+  selected: FunnelStage | null;
+  highlight: FunnelStage | null;
+  eligible: (stage: FunnelStage) => boolean;
+  onSelect: (stage: FunnelStage) => void;
+  onHover: (stage: FunnelStage | null) => void;
+  onDrop: (e: React.DragEvent, stage: FunnelStage) => void;
+}) {
+  return (
+    <table className={layout.stageTable} aria-label="People now and average days by stage">
+      <thead>
+        <tr>
+          <th scope="col">
+            <span className="sr-only">Stage</span>
+          </th>
+          <th scope="col">People now</th>
+          <th scope="col">Avg wait (d)</th>
+          <th scope="col">Avg stay (d)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {stages.map((s, i) => (
+          <tr
+            key={s.stage}
+            data-drop-stage={s.stage}
+            data-selected={highlight === s.stage}
+            data-eligible={eligible(s.stage)}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = eligible(s.stage) ? "move" : "none";
+            }}
+            onDrop={(e) => onDrop(e, s.stage)}
+          >
+            <th scope="row">
+              <button
+                type="button"
+                aria-pressed={selected === s.stage}
+                onClick={() => onSelect(s.stage)}
+                onMouseEnter={() => onHover(s.stage)}
+                onMouseLeave={() => onHover(null)}
+                onFocus={() => onHover(s.stage)}
+                onBlur={() => onHover(null)}
+              >
+                <i aria-hidden="true" style={{ backgroundColor: stageColors[i] }} />
+                {s.stage}
+              </button>
+            </th>
+            <td>
+              {s.count}
+            </td>
+            <td>
+              {avg(s.current)}
+              {s.current !== null && <Few n={s.dated} />}
+            </td>
+            <td>
+              {avg(s.history)}
+              {s.history !== null && <Few n={s.completed} />}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 const FunnelCard = memo(function FunnelCard({
   p,
   pos,
@@ -783,6 +876,7 @@ const FunnelCard = memo(function FunnelCard({
   setDrag,
   moveTo,
   open,
+  tell,
 }: {
   p: FunnelPerson;
   pos: number;
@@ -794,6 +888,7 @@ const FunnelCard = memo(function FunnelCard({
   setDrag: (id: string | null) => void;
   moveTo: (person: FunnelPerson | undefined, stage: FunnelStage) => void;
   open: (p: FunnelPerson, action: Action, ids?: string[]) => void;
+  tell: (message: string) => void;
 }) {
   const intakeScore = journeyFilter?.scoreExit ? journey?.scoreExit : null;
   const phone = p.phone && phoneView(p.phone),
@@ -801,6 +896,18 @@ const FunnelCard = memo(function FunnelCard({
     appointments = p.bookings.filter((b) => b.kind === "paper" || b.kind === "mock");
   const visits = appointments.filter(
     (b, i) => appointments.findIndex((x) => (x.visitId ?? x.id) === (b.visitId ?? b.id)) === i,
+  );
+  const contact = p.contact
+    ? `${p.contact.label.split(" · ")[0]} ${((now - Date.parse(p.contact.at)) / day).toFixed(1)} d ago`
+    : "No recorded contact";
+  const more = !!(p.contact || p.emailStatus || p.history?.length > 1);
+  const next = (
+    <>
+      <span className={layout.nowrap}>
+        <strong>{p.next}</strong> ·
+      </span>{" "}
+      <span className={layout.nowrap}>{contact}</span>
+    </>
   );
   return (
     <li
@@ -815,11 +922,11 @@ const FunnelCard = memo(function FunnelCard({
       }}
       onDragEnd={() => setDrag(null)}
     >
-      <div className={layout.identity}>
+      <div className={layout.cardTop}>
         {actions.length > 0 && (
           <span
             className={layout.grip}
-            aria-label={"Drag " + p.name}
+            aria-hidden="true"
             title={"Drag " + p.name + " to a stage"}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
@@ -843,7 +950,7 @@ const FunnelCard = memo(function FunnelCard({
               e.stopPropagation();
             }}
           >
-            <GripVertical size={15} aria-hidden="true" />
+            <GripVertical size={16} aria-hidden="true" />
           </span>
         )}
         <a
@@ -855,111 +962,104 @@ const FunnelCard = memo(function FunnelCard({
         >
           {p.name}
         </a>
-        <div className={layout.atsScore}>{atsLabel(p.atsScore)}</div>
-        <p>
-          {chartSubjects(p).join(", ")} · {p.stage}
-        </p>
-        <span
-          className={layout.wait}
-          title={p.since ? "Since " + date(p.since) + " Bangkok" : undefined}
-        >
-          {p.since ? ((now - Date.parse(p.since)) / day).toFixed(1) + " days" : "Start unknown"}
+        <span className={layout.wait} title={p.since ? "Since " + date(p.since) + " Bangkok" : undefined}>
+          {p.since ? ((now - Date.parse(p.since)) / day).toFixed(1) + " d" : "Start unknown"}
         </span>
       </div>
-      <div className={layout.nextAction}>
-        {intakeScore && (
-          <p>
-            {[
-              intakeScore.score === null ? null : "Intake score " + intakeScore.score,
-              intakeScore.cutoff === null ? null : "Cutoff " + intakeScore.cutoff,
-              intakeScore.returned ? "Returned to funnel" : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-        )}
-        {(journeyFilter?.to === "Human review" || journeyFilter?.from === "Human review") &&
-          journey
-            ?.reviews.filter(
-              (r) => !journeyFilter?.subject || r.subject === journeyFilter.subject,
-            )
-            .map((r) => (
-              <p key={r.subject}>
-                {r.subject} · {r.initial === null ? "Paper check" : r.initial + "%"}
-                {r.final !== null && " → " + r.final + "%"} ·{" "}
-                {r.passed === null
-                  ? "Awaiting " + (r.head ?? "head review")
-                  : r.passed
-                    ? "Passed head review"
-                    : "Below pass mark"}
-              </p>
-            ))}
-        <strong>{p.next}</strong>
+      <p>
+        {chartSubjects(p).join(", ")}{"\u00a0· "}
+        <span className={layout.nowrap}>{p.stage} ·</span> <span className={layout.nowrap}>{atsLabel(p.atsScore)}</span>
+      </p>
+      {intakeScore && (
         <p>
-          {p.contact
-            ? p.contact.label +
-              " · " +
-              date(p.contact.at) +
-              " · " +
-              ((now - Date.parse(p.contact.at)) / day).toFixed(1) +
-              " days ago"
-            : "No recorded contact"}
+          {[
+            intakeScore.score === null ? null : "Intake score " + intakeScore.score,
+            intakeScore.cutoff === null ? null : "Cutoff " + intakeScore.cutoff,
+            intakeScore.returned ? "Returned to funnel" : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
-        {p.history?.length > 1 && (
-          <details>
-            <summary>Contact history ({p.history.length})</summary>
-            {p.history.map((h, i) => (
-              <p key={i}>
-                {date(h.at)} · {h.label}
-                {h.note && " · " + h.note}
-                {h.followUp && " · Follow up " + h.followUp}
-              </p>
-            ))}
-          </details>
-        )}
-        {p.contact?.note && <p>{p.contact.note}</p>}
-        {p.contact?.followUp && <p>Follow up {p.contact.followUp}</p>}
-        {p.emailStatus && <p>Email · {p.emailStatus}</p>}
-        {p.bookings[0] && (
-          <p>
-            Next {p.bookings[0].kind} · {date(p.bookings[0].start)}
-          </p>
-        )}
-      </div>
+      )}
+      {(journeyFilter?.to === "Human review" || journeyFilter?.from === "Human review") &&
+        journey
+          ?.reviews.filter((r) => !journeyFilter?.subject || r.subject === journeyFilter.subject)
+          .map((r) => (
+            <p key={r.subject}>
+              {r.subject} · {r.initial === null ? "Paper check" : r.initial + "%"}
+              {r.final !== null && " → " + r.final + "%"} ·{" "}
+              {r.passed === null
+                ? "Awaiting " + (r.head ?? "head review")
+                : r.passed
+                  ? "Passed head review"
+                  : "Below pass mark"}
+            </p>
+          ))}
+      {more ? (
+        <details className={layout.contact}>
+          <summary>{next}</summary>
+          {p.contact && (
+            <p>
+              {p.contact.label} · {date(p.contact.at)}
+            </p>
+          )}
+          {p.contact?.note && <p>{p.contact.note}</p>}
+          {p.contact?.followUp && <p>Follow up {p.contact.followUp}</p>}
+          {p.emailStatus && <p>Email · {p.emailStatus}</p>}
+          {p.history?.length > 1 && (
+            <>
+              <p>Contact history ({p.history.length})</p>
+              {p.history.map((h, i) => (
+                <p key={i}>
+                  {date(h.at)} · {h.label}
+                  {h.note && " · " + h.note}
+                  {h.followUp && " · Follow up " + h.followUp}
+                </p>
+              ))}
+            </>
+          )}
+        </details>
+      ) : (
+        <p className={layout.nextLine}>{next}</p>
+      )}
+      {p.bookings[0] && (
+        <p>
+          Next {p.bookings[0].kind} · {date(p.bookings[0].start)}
+        </p>
+      )}
       <div className={layout.actions}>
         {p.resume ? (
-          <a
-            className={button}
-            target="_blank"
-            rel="noreferrer"
-            href={"/api/hiring/resume/" + p.id}
-          >
-            <FileText size={13} aria-hidden="true" /> Résumé
+          <a className={button} target="_blank" rel="noreferrer" href={"/api/hiring/resume/" + p.id}>
+            <FileText size={16} aria-hidden="true" /> Résumé
           </a>
         ) : (
-          <span
+          <button
+            type="button"
             className={layout.unavailable}
+            aria-disabled="true"
             title="Résumé unavailable"
-            aria-label="Résumé unavailable"
+            aria-label="Résumé: unavailable, no file"
+            onClick={() => tell(p.name + " · Résumé unavailable")}
           >
-            <FileText size={14} aria-hidden="true" />
-            <span className="sr-only">Résumé unavailable</span>
-          </span>
+            <FileText size={16} aria-hidden="true" />
+          </button>
         )}
         {phone ? (
           <a className={button} href={phone.href} title={phone.display}>
-            <Phone size={13} aria-hidden="true" /> Call
+            <Phone size={16} aria-hidden="true" /> Call
             <span className="sr-only"> {phone.display}</span>
           </a>
         ) : (
-          <span
+          <button
+            type="button"
             className={layout.unavailable}
+            aria-disabled="true"
             title="Phone unavailable"
-            aria-label="Phone unavailable"
+            aria-label="Call: unavailable, no phone number"
+            onClick={() => tell(p.name + " · Phone unavailable")}
           >
-            <Phone size={14} aria-hidden="true" />
-            <span className="sr-only">Phone unavailable</span>
-          </span>
+            <Phone size={16} aria-hidden="true" />
+          </button>
         )}
         <button className={button} onClick={() => open(p, "follow_up")}>
           Log call
@@ -989,9 +1089,7 @@ const FunnelCard = memo(function FunnelCard({
               open(
                 p,
                 "cancel_funnel_visit",
-                appointments
-                  .filter((b) => (b.visitId ?? b.id) === (v.visitId ?? v.id))
-                  .map((b) => b.id),
+                appointments.filter((b) => (b.visitId ?? b.id) === (v.visitId ?? v.id)).map((b) => b.id),
               )
             }
           >

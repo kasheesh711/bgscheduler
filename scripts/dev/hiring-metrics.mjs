@@ -693,6 +693,8 @@ export async function runMetrics({ root, out, chrome }) {
             }
             for (const el of document.querySelectorAll("#root, #root *")) if (el.scrollTop) el.scrollTop = 0;
             window.scrollTo(0, 0);
+            // Closed boxes (the funnel's stage table, chart, notes and contact details) hold facts too: the dump opens them.
+            if (location.pathname === "/hiring/current-funnel") for (const d of document.querySelectorAll("main details:not([open])")) d.open = true;
           });
           await settle(page);
           fullText = (await page.evaluate(collect, { scope: null })).text;
@@ -712,7 +714,7 @@ export async function runMetrics({ root, out, chrome }) {
         phase("collect");
         const stem = `${surface}-${width}`;
         // Surface E: the report navigation and the Hiring header on each host page, without the page's own section links.
-        const navScope = bundle === "dashboard" ? "[data-workspace] > header, [data-workspace] > div[data-layout]" : "nav[aria-label='Hiring reports'], main section > div > header";
+        const navScope = bundle === "dashboard" ? "[data-workspace] > header, [data-workspace] > div[data-layout]" : bundle === "funnel" ? "nav[aria-label='Hiring reports'], main section > div > div > header" : "nav[aria-label='Hiring reports'], main section > div > header";
         if (surface === "A-overview" || bundle !== "dashboard") {
           const { text: navText, drawnFiles: navFiles, ...nav } = await page.evaluate(collect, { scope: navScope, first: true, exclude: "a[href^='#'], nav[aria-label='ATS report sections']" });
           records.push({ surface: `E-report-nav@${surface}`, viewport: `${width}x${height}`, url: route, scope: navScope, ...nav,
