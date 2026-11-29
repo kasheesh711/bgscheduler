@@ -3,10 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 import { averageValues } from "@/lib/hiring/insights";
 import type { Assessment, PreScreenAssessment } from "@/lib/hiring/scoring";
 import { CandidateInspector } from "../candidate-inspector";
-import type { HiringCandidate } from "../dashboard";
+import type { HiringRecord } from "../dashboard";
 import { Pentagon } from "../pentagon";
 import { NO_FILTER } from "../dashboard";
 import { CRITERION_LABELS, SubjectChart, type Insights } from "../pipeline-charts";
+
+// The panel draws its list row and its one-candidate read; here both are the same object.
+const both = (c: unknown) => ({ candidate: c as HiringRecord, record: c as HiringRecord });
 
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 
@@ -27,7 +30,7 @@ const assessment = (extra: { brief?: string; briefSummary?: string } = {}): Asse
 const inspect = (profileAssessment: Assessment, preScreenAssessment: PreScreenAssessment | null = null) =>
   renderToStaticMarkup(
     <CandidateInspector
-      candidate={
+      {...both(
         {
           id: "c1",
           name: "Sam",
@@ -40,8 +43,7 @@ const inspect = (profileAssessment: Assessment, preScreenAssessment: PreScreenAs
           profileAssessment,
           preScreenAssessment,
           universityAssessment: null,
-        } as unknown as HiringCandidate
-      }
+        })}
       seekJobId="1"
       weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
       busy={false}
@@ -187,9 +189,8 @@ describe("CandidateInspector evidence", () => {
     const render = (extra: Record<string, unknown>) =>
       renderToStaticMarkup(
         <CandidateInspector
-          candidate={
-            { id: "c1", name: "Sam", stage: "review", email: "s@example.com", subjects: [], sourceIds: [], paperPassedSubjects: [], profileScore: null, profileAssessment: null, preScreenAssessment: null, universityAssessment: null, preScreen: {}, preScreenHash: "h", ...extra } as unknown as HiringCandidate
-          }
+          {...both(
+            { id: "c1", name: "Sam", stage: "review", email: "s@example.com", subjects: [], sourceIds: [], paperPassedSubjects: [], profileScore: null, profileAssessment: null, preScreenAssessment: null, universityAssessment: null, preScreen: {}, preScreenHash: "h", ...extra })}
           seekJobId="1"
           weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
           busy={false}
@@ -207,7 +208,7 @@ describe("CandidateInspector evidence", () => {
   it("draws the pentagon when only a pre-screen assessment exists", () => {
     const html = renderToStaticMarkup(
       <CandidateInspector
-        candidate={
+        {...both(
           {
             id: "c1",
             name: "Sam",
@@ -220,8 +221,7 @@ describe("CandidateInspector evidence", () => {
             profileAssessment: null,
             preScreenAssessment: assessment() as unknown as PreScreenAssessment,
             universityAssessment: null,
-          } as unknown as HiringCandidate
-        }
+          })}
         seekJobId="1"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
         busy={false}

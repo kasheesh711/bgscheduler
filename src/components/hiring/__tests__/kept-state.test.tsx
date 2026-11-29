@@ -10,9 +10,12 @@ import { KeptState, useKeptState } from "../kept-state";
 import { CandidateTable } from "../candidate-table";
 import { AssessmentScreen } from "../assessment-screen";
 import { CandidateInspector } from "../candidate-inspector";
-import type { HiringData } from "../dashboard";
+import type { HiringData, HiringRecord } from "../dashboard";
 import { demoPayload } from "@/lib/hiring/demo";
 import { buildInsights } from "@/lib/hiring/insights";
+
+// The panel draws its list row and its one-candidate read; here both are the same object.
+const both = (c: unknown) => ({ candidate: c as HiringRecord, record: c as HiringRecord });
 
 const now = new Date("2026-11-29T05:00:00Z");
 const data = demoPayload(now) as unknown as HiringData;
@@ -61,7 +64,7 @@ describe("a tab change keeps what the tab showed", () => {
   });
 
   it("keeps an unsaved reason in the open candidate panel", () => {
-    const panel = <CandidateInspector candidate={first} seekJobId="1" weights={data.config.profileWeights} busy={false} error="" notice="" command={command} onClose={noop} />;
+    const panel = <CandidateInspector {...both(first)} seekJobId="1" weights={data.config.profileWeights} busy={false} error="" notice="" command={command} onClose={noop} />;
     expect(remount({ [`inspector.${first.id}.reason`]: "Kept draft reason" }, panel)).toContain("Kept draft reason");
   });
 });

@@ -1,19 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useKeptState } from "./kept-state";
 import { AnswerText } from "./answer-text";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { criterionValues, STAGE_LABELS } from "@/lib/hiring/insights";
 import { ANSWER_LABELS, DEFAULT_PRE_SCREEN_WEIGHTS, isDecided, RESUME_TYPES, SUBJECTS, type HiringConfig, type Subject } from "@/lib/hiring/model";
 import type { Assessment, PreScreenAssessment } from "@/lib/hiring/scoring";
+import type { ListAssessment } from "@/lib/hiring/list-candidate";
 import { workRightsText } from "@/lib/hiring/seek-view";
 import { preScreenNote, visitText, type CandidateExtras } from "@/lib/hiring/status";
-import type { Command, HiringCandidate } from "./dashboard";
+import type { Command, HiringCandidate, HiringRecord } from "./dashboard";
 import { CRITERION_LABELS, PILL_CLASS, RESULT_CLASS, RESULT_LABELS } from "./pipeline-charts";
 import { Pentagon } from "./pentagon";
 import { phoneView } from "@/lib/hiring/phone";
 import { PdfPages } from "./pdf-pages";
+import { nextRecordRead, readHiringRecord, type RecordRead } from "./record-read";
 import css from "./dashboard.module.css";
 
 const POINTS = { met: 1, partial: 0.5, not_met: 0, unknown: 0 };
@@ -35,7 +37,7 @@ const PRE_SCREEN_PARTS: [Exclude<keyof NonNullable<HiringCandidate["preScreenPar
 ];
 const round = (n: number) => Math.round(n * 10) / 10;
 
-function CandidatePentagon({ profile, pre }: { profile: Assessment | null; pre: PreScreenAssessment | null }) {
+function CandidatePentagon({ profile, pre }: { profile: ListAssessment<Assessment> | null; pre: ListAssessment<PreScreenAssessment> | null }) {
   const result = (a: { criteria: { id: string; result: keyof typeof RESULT_LABELS }[] }, id: string) => a.criteria.find((c) => c.id === id)?.result ?? "unknown";
   const shapes: ComponentProps<typeof Pentagon>["shapes"] = [];
   if (profile) shapes.push({ label: "Profile", values: criterionValues(profile), tone: "profile" });
@@ -139,7 +141,7 @@ function HighSchoolPoints({ candidate, max }: { candidate: HiringCandidate; max:
 }
 
 export function ProfileScoreBreakdown({ candidate, weights, showEvidence }: {
-  candidate: HiringCandidate;
+  candidate: HiringRecord;
   weights: HiringConfig["profileWeights"];
   showEvidence?: boolean;
 }) {
@@ -167,6 +169,61 @@ export function ProfileScoreBreakdown({ candidate, weights, showEvidence }: {
   );
 }
 
+/**
+ * The full record of one candidate (evidence, reasons, notes) from the one-candidate read. A new `version` (the list row
+ * of a new list load) reads it again. A failed re-read keeps the last record and sets `failed`; `retry` reads again.
+ */
+export function useHiringRecord(id: string, version: unknown) {
+  const [read, setRead] = useState<RecordRead>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const request = new AbortController();
+    void readHiringRecord(id, request.signal).then((fresh) => {
+      if (!request.signal.aborted) setRead((last) => nextRecordRead(last, id, fresh));
+    });
+    return () => request.abort();
+  }, [id, version, attempt]);
+  const same = read?.id === id ? read : undefined;
+  return { record: same?.record ?? null, failed: !!same?.failed, retry: () => setAttempt((n) => n + 1) };
+}
+
+/** Loading, or a failed read with Try again. Draws nothing once a record is in and the newest read did not fail. */
+export function RecordStatus({ record, failed, retry }: { record: HiringRecord | null; failed: boolean; retry: () => void }) {
+  if (failed) return (
+    <p role="alert" className={css.inspectorText}>
+      Could not load the score details.{" "}
+      <button type="button" className={css.inlineLink} onClick={retry}>Try again</button>
+    </p>
+  );
+  return record ? null : <p role="status" className={css.inspectorText}>Loading score details…</p>;
+}
+
+/** The score breakdown of a list row, drawn once its full record is read. While a new person loads it keeps the last height. */
+export function RecordBreakdown({ candidate, weights, showEvidence }: {
+  candidate: HiringCandidate;
+  weights: HiringConfig["profileWeights"];
+  showEvidence?: boolean;
+}) {
+  const { record, failed, retry } = useHiringRecord(candidate.id, candidate);
+  const box = useRef<HTMLDivElement>(null);
+  const height = useRef(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    if (!record) el.style.minHeight = `${height.current}px`;
+    else {
+      el.style.minHeight = "";
+      height.current = el.offsetHeight;
+    }
+  }, [record]);
+  return (
+    <div ref={box}>
+      <RecordStatus record={record} failed={failed} retry={retry} />
+      {record && <ProfileScoreBreakdown candidate={record} weights={weights} showEvidence={showEvidence} />}
+    </div>
+  );
+}
+
 export function SeekApplicationReview({ candidate, config }: { candidate: HiringCandidate; config: HiringConfig }) {
   const score = candidate.profileScore === null ? "Not scored" : `${round(candidate.profileScore)}/100`;
   const goodCall = candidate.callReview?.good;
@@ -190,7 +247,7 @@ export function SeekApplicationReview({ candidate, config }: { candidate: Hiring
           </section>
           <section className={css.reviewEvidence} aria-label="SEEK intake score" tabIndex={0}>
             {!candidate.profileAssessment && <h3>SEEK intake score <span className={css.mutedCell}>Not scored</span></h3>}
-            <ProfileScoreBreakdown candidate={candidate} weights={config.profileWeights} showEvidence />
+            <RecordBreakdown candidate={candidate} weights={config.profileWeights} showEvidence />
             <dl className={css.facts}>
               <div>
                 <dt>Current profile minimum</dt>
@@ -401,8 +458,15 @@ export function CandidateInspector({
   resumeOpen = false,
   onResumeToggle,
   retentionMonths = 12,
+  record,
+  recordFailed = false,
+  onRetryRecord = () => {},
 }: {
   candidate: HiringCandidate;
+  /** The one-candidate read: evidence, reasons and notes. Null until it lands. */
+  record: HiringRecord | null;
+  recordFailed?: boolean;
+  onRetryRecord?: () => void;
   extras?: CandidateExtras;
   /** Queue place and limit, or the profile gate reasons. */
   hold?: { short: string; long: string[] } | null;
@@ -501,7 +565,7 @@ export function CandidateInspector({
         </p>
         {candidate.hasSourceText === false && <p className={css.inspectorNote}>No source text</p>}
         {candidate.callReview?.notes?.text && <div className={css.inspectorNote}><strong>HR call notes</strong><p style={{ whiteSpace: "pre-wrap" }}>{candidate.callReview.notes.text}</p></div>}
-        {candidate.reviewNote && <p className={css.inspectorNote}>{candidate.reviewNote}</p>}
+        {record?.reviewNote && <p className={css.inspectorNote}>{record.reviewNote}</p>}
         {candidate.preScreen && candidate.preScreenHash && !candidate.preScreenAssessment && (
           <p className={css.inspectorNote}>Pre-screen could not be scored. Its evidence could not be verified.</p>
         )}
@@ -538,23 +602,26 @@ export function CandidateInspector({
         {(candidate.profileAssessment || candidate.preScreenAssessment) && (
           <CandidatePentagon profile={candidate.profileAssessment} pre={candidate.preScreenAssessment} />
         )}
-        {candidate.profileAssessment && (
+        {(candidate.profileAssessment || candidate.preScreenAssessment || university) && (
+          <RecordStatus record={record} failed={recordFailed} retry={onRetryRecord} />
+        )}
+        {record?.profileAssessment && (
           <AssessmentBlock
             title="Profile evidence"
-            score={candidate.profileScore}
-            assessment={candidate.profileAssessment}
+            score={record.profileScore}
+            assessment={record.profileAssessment}
             weights={weights}
           />
         )}
         {candidate.preScreenAssessment && (
           <>
-            <AssessmentBlock
+            {record?.preScreenAssessment && <AssessmentBlock
               title="Pre-screen evidence"
-              score={candidate.preScreenScore}
-              assessment={candidate.preScreenAssessment}
+              score={record.preScreenScore}
+              assessment={record.preScreenAssessment}
               weights={preWeights}
-              points={candidate.preScreenParts ?? undefined}
-            />
+              points={record.preScreenParts ?? undefined}
+            />}
             {candidate.preScreenParts && (
               <section className={css.inspectorSection}>
                 <h3 className={css.inspectorHeading}>
@@ -618,8 +685,8 @@ export function CandidateInspector({
               </span>
             </h3>
             <p className={css.inspectorText}>{university.name ?? "University not confirmed"}</p>
-            <p className={css.inspectorText}>{university.reason}</p>
-            {university.sources.map((href) => (
+            {record?.universityAssessment && <p className={css.inspectorText}>{record.universityAssessment.reason}</p>}
+            {record?.universityAssessment?.sources.map((href) => (
               <a className={css.sourceLink} href={href} key={href} target="_blank" rel="noreferrer">
                 Source
               </a>

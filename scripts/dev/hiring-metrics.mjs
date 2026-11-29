@@ -122,6 +122,7 @@ async function serverData(root) {
       export { approvedOffers, resumeAts, settings } from "@/lib/hiring/service"; export { paperChecks } from "@/lib/hiring/paper-check";
       export { availabilityFraction, highSchoolFraction, highSchoolMatch, preScreenPoints, profileScore, workRightsAccepted, workRightsPenalty } from "@/lib/hiring/scoring";
       export { headWeekMocks } from "@/lib/hiring/limits"; export { FUNNEL_AUDIT_ACTIONS, windowStart } from "@/lib/hiring/funnel";
+      export { listCandidate } from "@/lib/hiring/list-candidate";
       export { getTableName } from "drizzle-orm";` },
     bundle: true, outfile: out, packages: "external", platform: "node", format: "esm", tsconfig: path.join(root, "tsconfig.json"), logLevel: "error",
     plugins: [stubPlugin({ "server-only": "", "next/cache": "export const revalidateTag = () => {}; export const revalidatePath = () => {};",
@@ -156,8 +157,10 @@ async function serverData(root) {
       return { id: p.id, subject: p.subject, status: p.status, source: p.source, marks: p.marks, updatedAt: p.updatedAt, records: 1, candidateId: c.id, name: c.name,
         profileAssessment: c.profileAssessment, universityAssessment: c.universityAssessment, workRightsAnswer: c.workRightsAnswer, preScreen: c.preScreen };
     }), ...excluded.values()];
-    const payload = dashboardPayload(world, config, offers, checks, s, now);
-    return { config, funnel, ats, atsByCandidate, paperRows, paperChecks: checks, payload, unknown,
+    const full = dashboardPayload(world, config, offers, checks, s, now);
+    // GET /api/hiring sends list rows (the server's own listCandidate); the one-candidate read sends the full row.
+    const payload = { ...full, candidates: full.candidates.map(s.listCandidate) };
+    return { config, funnel, ats, atsByCandidate, paperRows, paperChecks: checks, payload, records: full.candidates, unknown,
       counts: { candidates: world.candidates.length, active: world.candidates.filter((c) => !["soft_rejected", "stopped", "no_reply", "no_booking", "rejected", "hired"].includes(c.stage)).length,
         funnelRows: funnel.rows.length, finalPapers: final.length, paperGroups: new Set(final.map((p) => ["EFL/ESL", "English Literature"].includes(p.subject) ? "English Language" : p.subject)).size,
         backtestPairs: ats.backtest.pairs.length } };
@@ -533,6 +536,43 @@ async function findAction(page, kind, surface, content) {
   return row ? { el: row, label: (await row.innerText()).split("\n")[0].slice(0, 40) } : { reason: "No candidate row to open." };
 }
 
+/** Waits until the panel's one-candidate read has landed (no "Loading score details…" left in it). */
+const loaded = (page, scope) => page.waitForFunction((scope) => ![...document.querySelectorAll(`${scope} [role=status]`)]
+  .some((el) => el.textContent.includes("Loading score details")), scope, { timeout: 30000, polling: 50 }).catch(() => {});
+
+/** Text of three open-candidate panels on this surface, written to <out>/detail/. Picks people by which assessments they have. */
+async function dumpPanels(page, { origin, surface, out, payload, settle }) {
+  mkdirSync(path.join(out, "detail"), { recursive: true });
+  const people = payload.candidates.slice().sort((a, b) => a.id.localeCompare(b.id));
+  const write = (name, text) => writeFileSync(path.join(out, "detail", `${surface}-${name}.txt`), text + "\n");
+  if (surface === "A-overview") {
+    const picks = [people.find((c) => c.profileAssessment && c.preScreenAssessment), people.find((c) => c.profileAssessment && !c.preScreen),
+      people.find((c) => !c.profileAssessment)].filter(Boolean);
+    for (const [i, c] of picks.entries()) {
+      await page.goto(`${origin}/hiring?view=overview&candidate=${c.id}`);
+      const panel = "aside[aria-label^='Candidate ']:not([aria-label='Candidate record'])";
+      await page.waitForSelector(panel, { timeout: 30000 }).catch(() => {});
+      await loaded(page, panel);
+      await settle(page);
+      write(`record-${i + 1}`, (await page.evaluate(collect, { scope: panel })).text);
+    }
+  } else {
+    await page.goto(`${origin}/hiring?view=prescreen`);
+    await page.getByRole("button", { name: /^All$/ }).click({ timeout: 10000 }).catch(() => {});
+    await settle(page);
+    const ids = await page.$$eval("button[data-review-id]", (buttons) => buttons.slice(0, 3).map((b) => b.getAttribute("data-review-id")));
+    for (const [i, id] of ids.entries()) {
+      await page.click(`button[data-review-id="${id}"]`, { timeout: 10000 }).catch(() => {});
+      await page.waitForSelector("dialog[open] #prescreen-name", { timeout: 30000 }).catch(() => {});
+      await loaded(page, "dialog[open]");
+      await settle(page);
+      write(`review-${i + 1}`, (await page.evaluate(collect, { scope: "dialog[open]" })).text);
+      await page.keyboard.press("Escape");
+      await settle(page, 300);
+    }
+  }
+}
+
 /** Run every surface at every viewport. Writes <out>/metrics.json, shots/, text/, summary.md. */
 export async function runMetrics({ root, out, chrome }) {
   const started = Date.now();
@@ -579,7 +619,7 @@ export async function runMetrics({ root, out, chrome }) {
     if (url.pathname.startsWith("/bundle/")) return send("text/javascript", bundles[path.basename(url.pathname, ".js")].js);
     if (url.pathname === "/api/hiring" && url.searchParams.get("capacity") === "1") return send("application/json", capacity);
     if (url.pathname === "/api/hiring" && url.searchParams.get("record") === "1")
-      return send("application/json", JSON.stringify({ candidate: data.payload.candidates.find((c) => c.id === url.searchParams.get("candidateId")) ?? null }));
+      return send("application/json", JSON.stringify({ candidate: data.records.find((c) => c.id === url.searchParams.get("candidateId")) ?? null }));
     // The extracted résumé text of one person, and the name search: the shapes of the real GET branches.
     if (url.pathname === "/api/hiring" && url.searchParams.has("candidateId"))
       return send("application/json", JSON.stringify({ id: url.searchParams.get("candidateId"), profileText: "Sample extracted resume text. ".repeat(80) }));
@@ -656,6 +696,14 @@ export async function runMetrics({ root, out, chrome }) {
           await settle(page);
           fullText = (await page.evaluate(collect, { scope: null })).text;
           await open();
+        }
+        // Open-candidate panels, once at 1440: the Overview record and the pre-screen review sheet of three people each, after
+        // their reads land. A before/after diff of these shows that a smaller list payload left the panels' facts the same.
+        // On its own page, so its reads stay out of this surface's byte counts.
+        if (width === 1440 && (surface === "A-overview" || surface === "F-prescreen")) {
+          const side = await context.newPage();
+          await dumpPanels(side, { origin, surface, out, payload: data.payload, settle });
+          await side.close();
         }
         const { text, drawnFiles, ...measured } = await page.evaluate(collect, { scope: null });
         const record = { surface, viewport: `${width}x${height}`, url: route, ...measured };

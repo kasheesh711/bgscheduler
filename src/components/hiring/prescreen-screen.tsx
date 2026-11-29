@@ -8,7 +8,7 @@ import { preScreenQueue, sentBetween } from "@/lib/hiring/prescreen-view";
 import { workRightsText } from "@/lib/hiring/seek-view";
 import { holdNote, preScreenNote, type CandidateExtras } from "@/lib/hiring/status";
 import { AnswerText } from "./answer-text";
-import { AssessmentBlock, ONSITE_STAGES, ProfileScoreBreakdown, ResumePeek } from "./candidate-inspector";
+import { AssessmentBlock, ONSITE_STAGES, ProfileScoreBreakdown, RecordStatus, ResumePeek, useHiringRecord } from "./candidate-inspector";
 import type { Command, HiringData } from "./dashboard";
 import { useMinute } from "./use-minute";
 import css from "./dashboard.module.css";
@@ -81,6 +81,8 @@ function PreScreenPanel({
   const [announcement, setAnnouncement] = useState("");
   const [refreshFailed, setRefreshFailed] = useState(false);
   const { candidate, email, form } = row;
+  // The score details (evidence and reasons) come from the one-candidate read.
+  const { record, failed: recordFailed, retry: retryRecord } = useHiringRecord(candidate.id, candidate);
   const formFailed = form?.status === "failed";
   const waiting = row.group === "waiting";
   const bookedWithoutReply = row.group === "invited" && row.booked && !candidate.preScreen && !candidate.preScreenRepliedAt;
@@ -251,13 +253,15 @@ function PreScreenPanel({
           </section>
           {candidate.preScreenAssessment && <details className={p.evidence}>
             <summary>Form score details</summary>
-            <AssessmentBlock title="AI assessment" score={candidate.preScreenScore} assessment={candidate.preScreenAssessment}
-              weights={config.preScreenWeights} points={candidate.preScreenParts ?? undefined} />
+            <RecordStatus record={record} failed={recordFailed} retry={retryRecord} />
+            {record?.preScreenAssessment && <AssessmentBlock title="AI assessment" score={record.preScreenScore} assessment={record.preScreenAssessment}
+              weights={config.preScreenWeights} points={record.preScreenParts ?? undefined} />}
           </details>}
           <details className={p.evidence}>
             <summary>SEEK score details</summary>
             {!candidate.profileAssessment && <p className={p.note}>Not scored</p>}
-            <ProfileScoreBreakdown candidate={candidate} weights={config.profileWeights} />
+            <RecordStatus record={record} failed={recordFailed} retry={retryRecord} />
+            {record && <ProfileScoreBreakdown candidate={record} weights={config.profileWeights} />}
             <dl className={css.facts}>
               <div><dt>Profile minimum</dt><dd>{config.profileThreshold}/100</dd></div>
               <div><dt>HR call minimum</dt><dd>{config.callThreshold === null ? "Calls off" : `${config.callThreshold}/100`}</dd></div>

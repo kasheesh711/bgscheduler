@@ -19,7 +19,7 @@ import {
   type SeekFilter,
 } from "@/lib/hiring/seek-view";
 import { preScreenNote, type CandidateExtras } from "@/lib/hiring/status";
-import { PhoneLink, ProfileScoreBreakdown, ResumePeek, SeekLinks } from "./candidate-inspector";
+import { PhoneLink, RecordBreakdown, ResumePeek, SeekLinks } from "./candidate-inspector";
 import type { Command, HiringCandidate, HiringData } from "./dashboard";
 import { PILL_CLASS } from "./pipeline-charts";
 import css from "./dashboard.module.css";
@@ -206,7 +206,7 @@ export function SeekPanel({
             <ResumePeek candidate={candidate} months={data.config.resumeRetentionMonths} />
           </section>
           <div>
-            <ProfileScoreBreakdown candidate={candidate} weights={data.config.profileWeights} />
+            <RecordBreakdown candidate={candidate} weights={data.config.profileWeights} />
           </div>
         </div>
       </div>

@@ -16,7 +16,7 @@ import { buildFunnel } from "@/lib/hiring/funnel";
 import { dedupePriority, headDaysNotice } from "@/lib/hiring/rules";
 import { candidateExtras, holdNote } from "@/lib/hiring/status";
 import { campaignNames } from "@/lib/hiring/seek-view";
-import type { dashboard } from "@/lib/hiring/service";
+import type { dashboard, hiringCandidateRecord } from "@/lib/hiring/service";
 import { HIRING_REPORTS, HIRING_VIEWS as VIEWS, hiringReportHref, restoreHiringScroll, saveHiringScroll } from "./hiring-report-nav";
 import { CandidateTable, focusCandidateResults } from "./candidate-table";
 import { EvidenceChart, LimitMeters, ScoreChart, SubjectChart } from "./pipeline-charts";
@@ -27,6 +27,7 @@ import type { CapacityReport } from "@/lib/hiring/capacity";
 import { DemoBar, useDemoState, type DemoView } from "./demo-bar";
 import { demoFetchInstalled, installDemoFetch } from "@/lib/hiring/demo";
 import { KeptState } from "./kept-state";
+import { nextRecordRead, readHiringRecord, type RecordRead } from "./record-read";
 import { TabSkeleton } from "./tab-skeleton";
 import css from "./dashboard.module.css";
 import nav from "./pipeline-nav.module.css";
@@ -117,6 +118,8 @@ export type HiringData = Awaited<ReturnType<typeof dashboard>> & {
   google: { connected: boolean; email: string; lastError: string | null; callCalendar: "readable" | "reconnect" | "unreadable" };
 };
 export type HiringCandidate = HiringData["candidates"][number];
+/** One candidate with everything the open panels show (evidence, reasons, notes), from `?candidateId=…&record=1`. */
+export type HiringRecord = Awaited<ReturnType<typeof hiringCandidateRecord>>;
 export type PreScreenFilter = "all" | "Queued" | "Sent" | "Replied" | "No reply" | "Visit booked";
 export type CandidateFilter = {
   stage: Stage | "all" | "ready";
@@ -302,7 +305,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   }, [demo, param, hash, reviewLink, loaded, giftOnly, head, headParam]);
   const [selected, setSelected] = useState<string | null>(search.get("candidate"));
   const [recordAttempt, setRecordAttempt] = useState(0);
-  const [fetchedRecord, setFetchedRecord] = useState<{ id: string; data: HiringData; attempt: number; candidate: HiringCandidate | null } | null>(null);
+  const [recordRead, setRecordRead] = useState<RecordRead | null>(null);
   const [assessmentVisit, setAssessmentVisit] = useState<string | null>(null);
   // The candidate whose résumé viewer is open. It loads the file only on request.
   const [resumeFor, setResumeFor] = useState<string | null>(null);
@@ -345,6 +348,18 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     return value;
   }
   const reload = async () => { await load(true); };
+  /**
+   * The list reload after a command, with the open record read beside it so the row and the panel change together.
+   * If they disagree on the revision (a write landed between the two reads), the list loads once more.
+   */
+  async function reloadWithRecord(keepConfig: boolean): Promise<HiringData> {
+    const id = openRecordId.current;
+    const [value, fresh] = await Promise.all([load(keepConfig), id ? readHiringRecord(id) : Promise.resolve(null)]);
+    if (!id) return value;
+    setRecordRead((last) => nextRecordRead(last, id, fresh));
+    const row = value.candidates.find((c) => c.id === id) ?? value.assessmentCandidates?.find((c) => c.id === id);
+    return fresh && row && fresh.revision !== row.revision ? load(keepConfig) : value;
+  }
   // In demo mode a new step is a new payload.
   useEffect(() => {
     // One quiet retry before an error: a short outage then never shows (critic review, round 22).
@@ -394,12 +409,12 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
         saved = headDaysNotice(value.affectedVisits === undefined ? 0 : value.affectedVisits);
       }
       if (onReload) {
-        onReload(await load(true).catch(() => null));
+        onReload(await reloadWithRecord(true).catch(() => null));
         return true;
       }
       setNotice(saved);
       // The save is done. If only the reload fails, say so, and do not call the save a failure.
-      await load(action !== "settings").catch(() => setError("Saved, but the page could not refresh. Reload this page."));
+      await reloadWithRecord(action !== "settings").catch(() => setError("Saved, but the page could not refresh. Reload this page."));
       return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not save.";
@@ -484,27 +499,23 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     focusCandidateResults();
   }
 
-  const localCandidate = data?.candidates.find((c) => c.id === selected) ?? data?.assessmentCandidates?.find((c) => c.id === selected);
-  const recordId = view === "overview" && !localCandidate ? selected : null;
+  // The list holds no evidence or notes. The panel draws from the list row at once and fills them from the one-candidate
+  // read, which starts with the page (it needs no list) and again with each list reload after a command.
+  const recordId = view === "overview" ? selected : null;
+  const openRecordId = useRef(recordId);
+  openRecordId.current = recordId;
   useEffect(() => {
-    if (!recordId || !data) return;
+    if (!recordId) return;
     const request = new AbortController();
-    async function readRecord(id: string, snapshot: HiringData) {
-      let candidate: HiringCandidate | null = null;
-      try {
-        const response = await fetch(`/api/hiring?candidateId=${encodeURIComponent(id)}&record=1`, { cache: "no-store", signal: request.signal });
-        if (response.ok) ({ candidate } = await response.json());
-      } catch {
-        // A failed read stays in the panel with a retry.
-      }
-      if (!request.signal.aborted) setFetchedRecord({ id, data: snapshot, attempt: recordAttempt, candidate });
-    }
-    void readRecord(recordId, data);
+    void readHiringRecord(recordId, request.signal).then((fresh) => {
+      if (!request.signal.aborted) setRecordRead((last) => nextRecordRead(last, recordId, fresh));
+    });
     return () => request.abort();
-  }, [data, recordAttempt, recordId]);
-  const sameRecord = fetchedRecord?.id === selected ? fetchedRecord : null;
-  const recordPending = !!recordId && (sameRecord?.data !== data || sameRecord?.attempt !== recordAttempt);
-  const candidate = localCandidate ?? sameRecord?.candidate;
+  }, [recordAttempt, recordId]);
+  const sameRecord = recordRead?.id === selected ? recordRead : null;
+  const recordPending = !!recordId && !sameRecord;
+  const listRow = selected ? data?.candidates.find((c) => c.id === selected) ?? data?.assessmentCandidates?.find((c) => c.id === selected) : undefined;
+  const candidate = listRow ?? sameRecord?.record ?? undefined;
   // Next.js commits pushState in a transition. In one transition, the panel mounts visible, so it can take focus.
   const openRecord = (id: string) =>
     startTransition(() => {
@@ -873,12 +884,15 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             <CandidateInspector
               key={candidate.id}
               candidate={candidate}
+              record={sameRecord?.record ?? null}
+              recordFailed={!!sameRecord?.failed}
+              onRetryRecord={() => setRecordAttempt((attempt) => attempt + 1)}
               extras={extras.get(candidate.id)}
               hold={holds.get(candidate.id)}
               seekJobId={data.config.seekJobs[0].jobId}
               weights={data.config.profileWeights}
               preWeights={data.config.preScreenWeights}
-              busy={busy || recordPending}
+              busy={busy}
               error={error}
               notice={notice}
               command={command}
