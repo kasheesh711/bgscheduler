@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { BUSY_BLOCKS, type CapacityReport, type HiringNeed } from "@/lib/hiring/capacity";
@@ -40,18 +40,25 @@ export function currentStageRows(data: HiringData, report: FunnelReport, now: Da
 
 const count = (n: number, singular: string) => `${n} ${singular}${n === 1 ? "" : "s"}`;
 
-export function OverviewPriorities({ data, capacity, report, now, stages }: {
+export function OverviewPriorities({ data, capacity, report, now, stages, more }: {
   data: HiringData;
   capacity: CapacityReport | null;
   report: FunnelReport;
   now: Date;
   stages: ReturnType<typeof currentStageRows>;
+  /** The Overview's next disclosure (pipeline details), drawn on the same row as the staffing one. */
+  more?: ReactNode;
 }) {
   const [evidence, setEvidence] = useState<Evidence | null>(null);
   const [earlier, setEarlier] = useKeptState("overview.priorities.earlier", false);
   const [showStages, setShowStages] = useKeptState("overview.priorities.stages", false);
   const [showSubjects, setShowSubjects] = useKeptState("overview.priorities.subjects", false);
   const dialog = useRef<HTMLDialogElement>(null);
+  // The stage chart starts open on a wide screen and closed on a phone, so the candidate list is near the top there.
+  // Both boxes keep what the user chose across a tab change.
+  const [chartOpen, setChartOpen] = useKeptState("overview.priorities.chartOpen",
+    () => typeof window === "undefined" || window.matchMedia("(min-width: 720px)").matches);
+  const [panelsOpen, setPanelsOpen] = useKeptState("overview.priorities.panelsOpen", false);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidates = useMemo(() => new Map(data.candidates.map(c => [c.id, c])), [data]);
   const subjects = useMemo(() => {
@@ -106,15 +113,15 @@ export function OverviewPriorities({ data, capacity, report, now, stages }: {
         <p className={css.eyebrow}>Pipeline follow-up</p>
         <h2 id="ov-now">{stalled ? `Review the ${stalled.name.toLowerCase()} queue` : gap ? `Check ${gap.name} staffing` : "No confirmed priority"}</h2>
         {stalled ? <>
-          <p><strong>{stalled.overdue.length} {stalled.overdue.length === 1 ? "candidate has" : "candidates have"} waited over {stalled.limit} days.</strong> The median wait in this stage is {stalled.median} days among candidates with a dated event.</p>
+          <p><strong>{stalled.overdue.length} {stalled.overdue.length === 1 ? "candidate has" : "candidates have"} waited over {stalled.limit} days.</strong></p>
           <button type="button" className={css.heroButton} onClick={event => inspect({ title: `Overdue in ${stalled.name}`, description: `Confirmed waits longer than ${stalled.limit} days in the current stage.`, ids: stalled.overdue, wait: true }, event.currentTarget)}>Inspect waiting candidates <span aria-hidden>→</span></button>
         </> : gap ? <>
           <p>Capacity calls for {count(gap.hire!, "tutor")}. {count(gap.applicants.length, "applicant")} {gap.applicants.length === 1 ? "lists" : "list"} the subject. Booked paper assessments cover {count(gap.booked.length, "candidate")}.</p>
           <button type="button" className={css.heroButton} onClick={event => inspectSubject(gap, event.currentTarget)}>Inspect subject evidence <span aria-hidden>→</span></button>
         </> : <p>{undated ? `${count(undated, "candidate")} ${undated === 1 ? "has" : "have"} no dated stage event to establish a wait. ` : "No dated wait exceeds its stage limit. "}{capacity && !capacity.stale && subjects.some(s => s.gap !== null) ? "Review the subject counts and staffing evidence below." : "Staffing evidence is insufficient to rank a subject."}</p>}
       </div>
-      <div className={css.chart}>
-        <h3>Open candidates by stage</h3>
+      <details open={chartOpen} onToggle={event => setChartOpen(event.currentTarget.open)} className={css.chart}>
+        <summary className={css.chartSummary}><h3>Open candidates by stage</h3></summary>
         <p className={css.legend}><span><i />Open</span><span><i className={css.hatched} />Overdue</span><span><i className={css.undated} />Undated</span></p>
         {(showStages ? stages : stages.slice(0,4)).map(s => <div className={css.chartRow} key={s.name}>
           <button type="button" aria-label={`${s.name}: ${s.ids.length} now`} onClick={event => inspect({ title: s.name, description: "Loaded candidates currently in this stage.", ids: s.ids }, event.currentTarget)}>{s.name}</button>
@@ -124,9 +131,13 @@ export function OverviewPriorities({ data, capacity, report, now, stages }: {
           </div>
         </div>)}
         {stages.length > 4 && <button type="button" className={css.explain} onClick={() => setShowStages(!showStages)}>{showStages ? "Show fewer stages" : `Show all ${stages.length} stages`}</button>}
-        <details><summary>How to read this chart</summary><p>Each bar counts the loaded candidates in one current stage. Stripes show waits beyond the existing stage limit. A grey segment has no dated event. An import date cannot establish stage entry. New and In review have no overdue limit. After a booked visit, the decision clock starts at the visit.</p></details>
-      </div>
+        <details><summary>How to read this chart</summary>{stalled && <p>Median wait in the {stalled.name} stage: {stalled.median} days (candidates with a dated event).</p>}<p>Each bar counts the loaded candidates in one current stage. Stripes show waits beyond the existing stage limit. A grey segment has no dated event. An import date cannot establish stage entry. New and In review have no overdue limit. After a booked visit, the decision clock starts at the visit.</p></details>
+      </details>
     </div>
+    {/* Closed by default (rung 7), so the candidate list is on the first screen. The summary carries the headline facts. */}
+    <div className={css.disclosureRow}>
+    <details className={css.panelsBox} open={panelsOpen} onToggle={event => setPanelsOpen(event.currentTarget.open)}>
+    <summary>Staffing{gap ? `: ${gap.name} gap, ${gap.hire} needed, ${gap.booked.length} booked` : ""} · Invitations{comparable ? `: ${weeks[0].ids.length} then ${weeks[1].ids.length}` : ""}</summary>
     <div className={css.panels}>
       <section className={css.panel} aria-labelledby="subject-coverage">
         <h3 id="subject-coverage">Staffing by subject</h3>
@@ -151,6 +162,9 @@ export function OverviewPriorities({ data, capacity, report, now, stages }: {
         </> : <p className={css.unavailable}><strong>Comparison unavailable</strong><br/>{report.capped ? "The candidate read reached its limit." : `There is no dated send before ${weeks[0].label.split("–")[0]} to establish the start of this history.`}</p>}
         <details><summary>What this comparison measures</summary><p>Each week counts the initial pre-screen invitations marked sent for loaded candidates. A send timestamp records activity. A bulk import records when a row entered the system. It cannot establish applications, conversions or waiting times for that week.</p></details>
       </section>
+    </div>
+    </details>
+    {more}
     </div>
     {report.capped && <p className={css.note}>The read reached its limit of {PAYLOAD_ROW_CAP} candidates. Counts cover only the loaded records.</p>}
     <dialog ref={dialog} aria-labelledby="hiring-evidence" className={css.dialog} onClose={() => opener.current?.focus()}

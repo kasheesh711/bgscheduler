@@ -30,7 +30,7 @@ export const HIRING_REPORTS = {
 } as const;
 
 type Report = keyof typeof HIRING_REPORTS;
-const REPORT_SHORT: Record<Report, string> = { "current-funnel": "Funnel", "paper-results": "Paper", "ats-outcomes": "ATS" };
+export const REPORT_SHORT: Record<Report, string> = { "current-funnel": "Funnel", "paper-results": "Paper", "ats-outcomes": "ATS" };
 
 export function hiringReportHref(report: Report, from: string | null) {
   return `/hiring/${report}${from ? `?from=${from}` : ""}`;

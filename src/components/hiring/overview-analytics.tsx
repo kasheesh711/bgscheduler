@@ -70,7 +70,7 @@ export function OverviewAnalytics({
   const scoreOf = useMemo(() => new Map(data.candidates.map((c) => [c.id, c.profileScore])), [data]);
   return (
     <div className={css.board}>
-      <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} />
+      <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} more={
       <details className={css.moreDetails}>
       <summary>Pipeline details, send queues and candidate groups</summary>
       <div className={css.detailGrid}>
@@ -133,6 +133,7 @@ export function OverviewAnalytics({
       </div>
       </div>
       </details>
+      } />
     </div>
   );
 }

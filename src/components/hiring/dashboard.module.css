@@ -73,11 +73,21 @@
 }
 .subtitle { color: var(--muted); }
 /* Room for the wrapped subtitle on a phone, so the page does not jump when the data arrives. */
-@media (max-width: 719px) { .topbar:not([data-compact]) .subtitle { min-height: 2.9em; } }
-@media (max-width: 374px) { .topbar:not([data-compact]) .subtitle { min-height: 4.35em; } }
+@media (max-width: 719px) {
+  .topbar, .topbar:not([data-compact]) { padding: 4px 16px; gap: 4px 12px; }
+  .topbar[data-overview] { flex-wrap: nowrap; min-height: 55px; }
+  .topbar:not([data-compact]) > div:first-child { flex-direction: column; align-items: flex-start; }
+  .topbar:not([data-compact]) .title { font-size: 26px; }
+  .alert { padding: 4px 10px; font-size: 13px; line-height: 1.4; }
+  .topbar:not([data-compact]) .subtitle:not(.statusSubtitle) { min-height: 2.9em; }
+  .alert { margin-inline: 16px; }
+}
 .purpose { margin: 0; padding: 8px 24px 0; color: var(--support); }
-.overviewPurpose { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
-.surface .findCandidate { min-height: 38px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--accent-text); font-weight: 600; }
+/* Title and status share a line (rung 7), so the header is one row. */
+.topbar:not([data-compact]) { padding-block: 4px; }
+.topbar:not([data-compact]) > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; min-width: 0; }
+.topbar:not([data-compact]) .title { font-size: 28px; }
+.surface .findCandidate { flex-shrink: 0; white-space: nowrap; min-height: 44px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--accent-text); font-weight: 600; }
 .surface .findCandidate:hover { background: var(--tint); }
 .notice { margin-left: auto; color: var(--good); }
 .viewSwitch { display: flex; flex-wrap: wrap; max-width: 100%; gap: 2px; padding: 2px; border-radius: 18px; background: var(--tint); }
@@ -92,7 +102,7 @@
 @media (width <= 480px) {
   .surface .stepMenu > summary, .surface .stepMenu button { font-size: 16px; }
 }
-.alert { margin: 8px 24px 0; padding: 8px 12px; border-radius: 8px; background: #fdecec; color: var(--danger); }
+.alert { margin: 6px 24px 0; padding: 6px 12px; border-radius: 8px; background: #fdecec; color: var(--danger); }
 .loading { padding: 32px 24px; color: var(--muted); }
 
 /* Page grid */
@@ -211,7 +221,7 @@
 .surface .subjectRow { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: center; gap: 2px 8px; width: 100%; min-height: 36px; border-radius: 4px; text-align: left; transition: background-color 150ms; }
 .surface .subjectRow:hover, .surface .subjectRow[aria-pressed="true"] { background: var(--tint); }
 .subjectLabel { min-width: 0; line-height: 1.35; }
-.subjectTag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; background: #fbeccd; color: var(--warn); font-size: 11px; font-weight: 500; white-space: nowrap; }
+.subjectTag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; background: #fbeccd; color: var(--warn); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .subjectFacts { grid-column: 1 / -1; color: var(--muted); overflow-wrap: anywhere; font-size: 12px; line-height: 1.4; }
 .scoreRanges { margin-top: 6px; }
 .scoreRanges summary { cursor: pointer; }
@@ -809,7 +819,7 @@
 .funnelTrack { height: 12px; margin-bottom: 3px; overflow: hidden; border-radius: 3px; background: var(--tint); }
 .funnelTrack span { display: block; min-width: 2px; height: 100%; border-radius: 0 4px 4px 0; background: var(--primary); }
 .funnelTrack[data-flag] span { background: var(--blocked); }
-.funnelFlag { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--blocked); border-radius: 4px; background: color-mix(in srgb, var(--blocked) 14%, transparent); color: var(--ink); font-size: 11px; white-space: nowrap; }
+.funnelFlag { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--blocked); border-radius: 4px; background: color-mix(in srgb, var(--blocked) 14%, transparent); color: var(--ink); font-size: 12px; white-space: nowrap; }
 .funnelNote { margin-top: 6px; color: var(--muted); font-size: 12px; }
 @media (min-width: 1600px) { .funnelGrid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
 
@@ -865,3 +875,45 @@
 .primary.retry[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
 .surface:is([data-offer], [data-prescreen]) .loading { font-size: 14px; }
 @media (max-width: 719px) { .retry.offerRetry, .offerLoadAlert, .surface:is([data-offer], [data-prescreen]) .loading { font-size: 16px; } }
+
+/* Overview candidate table (rung 7, 30 Nov 2026): text wraps instead of being cut, and on a phone each row is a card
+   with the name, stage, score, days in stage and next action. Hidden columns are in the candidate record. */
+.table.candidateTable td { max-width: 260px; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; }
+.table.candidateTable td.nextCell { min-width: 160px; overflow-wrap: normal; }
+.candidateTable .nameButton, .candidateTable .email { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; }
+.table.candidateTable td.candidateCell { min-width: 120px; }
+.candidateTable .email { overflow-wrap: anywhere; }
+.phoneLabel { display: none; color: var(--muted); }
+.scoreBar { position: relative; display: block; width: 56px; height: 5px; border-radius: 999px;
+  background: linear-gradient(to right, var(--stone-dark) var(--score), var(--line) var(--score)); }
+.scoreBar[data-pass] { background: linear-gradient(to right, var(--ink) var(--score), var(--line) var(--score)); }
+.scoreBar::after { content: ""; position: absolute; top: -2px; left: var(--threshold); width: 1px; height: 9px; background: var(--accent-text); }
+/* The target of Find candidate: 44 px high, on its own row above the chips. */
+.surface .candidateSearch { flex: 0 1 260px; height: 44px; font-size: 16px; }
+/* Desktop: the stage chips wrap beside the search instead of running off the row. */
+@media (min-width: 720px) { .tableTools .tabs.fadeTabs { flex-wrap: wrap; row-gap: 2px; } }
+@media (max-width: 719px) {
+  .tableTools .fadeTabs { padding-inline-end: 32px; mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); scrollbar-width: thin; }
+  .surface .tabs.fadeTabs button { min-height: 44px; }
+  .table.candidateTable, .candidateTable tbody { display: block; }
+  .candidateTable thead tr { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 0 16px; }
+  .surface .table.candidateTable th, .surface .table.candidateTable th:first-child { position: static; padding: 0; border: 0; }
+  .surface .candidateTable th button { min-height: 44px; }
+  .candidateTable tbody tr { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 2px 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+  .surface .table.candidateTable td, .surface .table.candidateTable td:first-child { max-width: none; padding: 0; border: 0; }
+  .surface .table.candidateTable td:not(.wideOnly, .widestOnly) { display: block; }
+  .surface .table.candidateTable td.phoneCell { display: block; text-align: left; }
+  .surface .table.candidateTable td.nextCell { grid-column: 1 / -1; }
+  .phoneLabel { display: inline; }
+  .surface .candidateSearch { flex: 1 1 100%; }
+  .surface .table.candidateTable th.phoneSort { display: block; }
+  .candidateTable thead tr::before { content: "Sort:"; align-self: center; color: var(--muted); }
+  .candidateTable .nameButton, .candidateTable .inlineLink { min-height: 44px; }
+  .candidateTable tr[data-more-rows] { display: block; }
+}
+.alertMore { display: inline; }
+/* A 44 px target that does not make its line taller. */
+.alertMore > summary { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; vertical-align: middle; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.alertMore[open] p { margin: 4px 0 0; }
+/* The Find candidate button and the phone status line arrive with the data: their room is kept from the first paint. */
+.topbar[data-overview] { min-height: 53px; }

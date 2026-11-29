@@ -14,13 +14,12 @@ import { assessmentRows } from "@/lib/hiring/assessment-view";
 import { buildInsights, readyToInvite } from "@/lib/hiring/insights";
 import { buildFunnel } from "@/lib/hiring/funnel";
 import { dedupePriority, headDaysNotice } from "@/lib/hiring/rules";
-import { candidateExtras, holdNote } from "@/lib/hiring/status";
+import { candidateExtras, holdNote, workerWarning } from "@/lib/hiring/status";
 import { campaignNames } from "@/lib/hiring/seek-view";
 import type { dashboard, hiringCandidateRecord } from "@/lib/hiring/service";
-import { HIRING_REPORTS, HIRING_VIEWS as VIEWS, hiringReportHref, restoreHiringScroll, saveHiringScroll } from "./hiring-report-nav";
+import { HIRING_REPORTS, HIRING_VIEWS as VIEWS, REPORT_SHORT, hiringReportHref, restoreHiringScroll, saveHiringScroll } from "./hiring-report-nav";
 import { CandidateTable, focusCandidateResults } from "./candidate-table";
 import { EvidenceChart, LimitMeters, ScoreChart, SubjectChart } from "./pipeline-charts";
-import { WorkerBanner } from "./operations-rail";
 import { CapacityScreen } from "./capacity-screen";
 import { OverviewAnalytics } from "./overview-analytics";
 import type { CapacityReport } from "@/lib/hiring/capacity";
@@ -200,7 +199,8 @@ function ToolsMenu({ label, children, className, panelClass, review }: {
 
 /** One line under the tabs, so a new user can name what each tab is for. */
 const PURPOSE: Record<Exclude<HiringView, "hr" | "heads" | "offer" | "prescreen">, string> = {
-  overview: "Where every candidate stands, and who is ready for the next step.",
+  // Rung 7 (30 Nov 2026): the Overview has no purpose line; its one control, Find candidate, sits in the header.
+  overview: "",
   capacity: "Which subjects need new tutors first, from busy-hours use and new students.",
   seek: "Check applications from SEEK and their ATS scores.",
   calls: "HR speaks to the candidate and records the call outcome and notes.",
@@ -211,6 +211,25 @@ const PURPOSE: Record<Exclude<HiringView, "hr" | "heads" | "offer" | "prescreen"
   setup: "Scores, limits, heads and messages. A change applies to every tab.",
   admin: "Who comes when, the paper to print, and where to upload the completed paper.",
 };
+/**
+ * Standing warnings (worker late, visit clashes) as one block: each first sentence shows, the rest is behind one More.
+ * A status, not an alert: they hold for hours and need no interruption on every load (rung 7, 30 Nov 2026).
+ */
+function StandingNotices({ texts }: { texts: (string | false | null | undefined)[] }) {
+  const parts = texts.filter((text): text is string => !!text).map((text) => {
+    const first = /^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text;
+    return [first, text.slice(first.length).trim()] as const;
+  });
+  if (!parts.length) return null;
+  const rest = parts.filter(([, more]) => more);
+  // "More" sits at the end of the last line, so it costs no row of its own.
+  return <div role="status" className={css.alert}>
+    {parts.map(([first], index) => <div key={first}>{first}{index === parts.length - 1 && rest.length > 0 && <>{" "}
+      <details className={css.alertMore}><summary>More</summary>{rest.map(([key, more]) => <p key={key}>{more}</p>)}</details>
+    </>}</div>)}
+  </div>;
+}
+
 /** The browser remembers a role screen, so /hiring opens on it the next time. */
 const ROLE_KEY = "hiring-role-view";
 function remember(name: string | null) {
@@ -566,14 +585,15 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   </div>;
   const reportLinks = (phone: boolean) => (
     <div className={`${nav.toolGroup} ${nav.reportGroup}`} role="group" aria-label="Reports">
-      <span className={nav.groupLabel}>Hiring reports</span>
+      {/* The group's aria-label names it; a visible label cost a row on a phone. */}
+      {!phone && <span className={nav.groupLabel}>Hiring reports</span>}
       {(["current-funnel", "paper-results", "ats-outcomes"] as const).map((report) => {
         const descriptionId = `hiring-${phone ? "phone" : "desktop"}-${report}-task`;
         return <Link key={report} href={hiringReportHref(report, reportFrom)} prefetch={false} scroll={false}
           aria-label={HIRING_REPORTS[report]} aria-describedby={descriptionId}
           target={newReportTab ? "_blank" : undefined} rel={newReportTab ? "noopener" : undefined}
           onNavigate={() => saveHiringScroll(scrollKey, surface.current)}>
-          <span>{HIRING_REPORTS[report]}<small id={descriptionId} className={phone ? "sr-only" : undefined}>{REPORT_HINTS[report]}</small></span>
+          <span>{phone ? REPORT_SHORT[report] : HIRING_REPORTS[report]}<small id={descriptionId} className="sr-only">{REPORT_HINTS[report]}</small></span>
         </Link>;
       })}
     </div>
@@ -626,7 +646,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     <KeptState value={kept}>
     <div ref={surface} data-workspace className={`${css.surface} ${serif.variable}`} data-heads-review={view === "heads" || view === "review" ? "" : undefined} data-offer={offer ? "" : undefined} data-prescreen={prescreen ? "" : undefined}>
       {demo && <DemoBar onStep={(name: DemoView) => setView(name, true)} briefOpen={briefOpen} setBriefOpen={setBriefOpen} />}
-      <header className={css.topbar} data-compact={view === "hr" || view === "heads" || giftReview || compactQueue ? "" : undefined} data-heads={view === "heads" ? "" : undefined}>
+      <header className={css.topbar} data-compact={view === "hr" || view === "heads" || giftReview || compactQueue ? "" : undefined} data-heads={view === "heads" ? "" : undefined} data-overview={view === "overview" ? "" : undefined}>
         <div>
           <h1 className={css.title}>
             {giftReview ? VIEWS[view] : <>Tutor <em>hiring</em></>}
@@ -652,6 +672,11 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           {/* Rules and setup shows these beside its Save button, where they are in view. */}
           {view === "setup" || prescreen ? "" : notice}
         </div>
+        {view === "overview" && data && <button type="button" className={css.findCandidate} onClick={() => {
+          const input = document.getElementById("hiring-candidate-search");
+          input?.focus({ preventScroll: true });
+          input?.scrollIntoView({ block: "center", inline: "nearest" });
+        }}>Find candidate</button>}
         {role ? (
           // Heads see only their own list (Kevin, 24 Nov 2026). Staff, and a head with no page limit (Kevin, 25 Nov 2026),
           // keep the way to the full dashboard.
@@ -672,11 +697,12 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
         )}
       </header>
       {!role && <header className={`${nav.toolsBar} ${demo || view === "setup" ? "" : nav.stickyTools}`} data-layout={toolsLayout} data-empty-mobile={giftReview || (view === "review" && !loaded) ? "" : undefined}>
-        <div className={nav.desktop}>{tools}</div>
+        {/* One row on a wide screen: the tools, then the steps (rung 7, 30 Nov 2026). */}
+        <div className={nav.desktop}>{tools}<div className={nav.workflowBar}>{workflow}</div></div>
         {!giftReview && (view !== "review" || loaded) && <div className={nav.mobileBar}>
           {!demo && <nav className={nav.phoneReports} aria-label="Hiring reports">{reportLinks(true)}</nav>}
           <ToolsMenu className={`${nav.mobile} ${css.stepMenu}`} panelClass={nav.phonePanel} review={view === "review"}
-            label={<span className={nav.mobileLabel}>Tools and steps<small><span aria-hidden="true">✓ </span>{step ? `${step} ${VIEWS[view]}` : VIEWS[view]}</small></span>}>
+            label={<span className={nav.mobileLabel}>Tools<span className={nav.narrowHide}> and steps</span><small><span aria-hidden="true">✓ </span>{step ? `${step} ${VIEWS[view]}` : VIEWS[view]}</small></span>}>
             <nav className={nav.tools} aria-label="Hiring tools">
               {workspace}
               <div className={nav.phoneStaff} role="group" aria-label="More tools">
@@ -688,16 +714,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           </ToolsMenu>
         </div>}
       </header>}
-      {!role && <div className={`${nav.desktop} ${nav.workflowBar}`} data-layout={toolsLayout}>{workflow}</div>}
       {view !== "hr" && view !== "heads" && view !== "offer" && view !== "prescreen" && !giftReview && PURPOSE[view] && (
-        <p className={view === "overview" ? `${css.purpose} ${css.overviewPurpose}` : css.purpose}>
-          {PURPOSE[view]}
-          {view === "overview" && data && <button type="button" className={css.findCandidate} onClick={() => {
-            const input = document.getElementById("hiring-candidate-search");
-            input?.focus({ preventScroll: true });
-            input?.scrollIntoView({ block: "center", inline: "nearest" });
-          }}>Find candidate</button>}
-        </p>
+        <p className={css.purpose}>{PURPOSE[view]}</p>
       )}
       {/* A head's failed first load has its own message and retry below. */}
       {error && view !== "setup" && !prescreen && !offerLoadFailed && !(view === "heads" && !data) && (
@@ -710,20 +728,18 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           {data.workerError}
         </p>
       )}
-      {!role && data && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} />}
       {!role && view !== "setup" && data && data.configProblems.length > 0 && (
         <p role="alert" className={css.alert}>
           The saved rules have a problem, so the worker has stopped. Open Rules and setup. {data.configProblems.join(" ")}
         </p>
       )}
-      {/* The assessment calendar explains its own clashes and old data. */}
-      {view !== "hr" && data && (clashes.size > 0 || data.visitClashes.stale) && (
-        <p role="alert" className={css.alert}>
-          {clashes.size > 0
-            ? `${clashes.size} booked visit${clashes.size === 1 ? "" : "s"} now clash${clashes.size === 1 ? "es" : ""} with a Wise class, leave or sit-in. The app did not move ${clashes.size === 1 ? "it" : "them"}. Staff must act. See the calendar under Paper test.`
-            : "Wise data is old or missing, so visit clashes may not show. Check the calendar under Paper test."}
-        </p>
-      )}
+      {data && <StandingNotices texts={[
+        !role && workerWarning(data.config.enabled, data.workerAt),
+        // The assessment calendar explains its own clashes and old data.
+        view !== "hr" && (clashes.size > 0
+          ? `${clashes.size} booked visit${clashes.size === 1 ? "" : "s"} now clash${clashes.size === 1 ? "es" : ""} with a Wise class, leave or sit-in. The app did not move ${clashes.size === 1 ? "it" : "them"}. Staff must act. See the calendar under Paper test.`
+          : data.visitClashes.stale && "Wise data is old or missing, so visit clashes may not show. Check the calendar under Paper test."),
+      ]} />}
       {/* Outside the main load: this tab reads its own endpoint, so it opens at once and survives a failed load. */}
       <div hidden={view !== "capacity"} className={css.viewPane}>
         <CapacityScreen active={view === "capacity"} onReport={setCapacity} />

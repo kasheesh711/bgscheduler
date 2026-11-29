@@ -695,6 +695,10 @@ export async function runMetrics({ root, out, chrome }) {
             window.scrollTo(0, 0);
             // Closed boxes (the funnel's stage table, chart, notes and contact details) hold facts too: the dump opens them.
             if (["/hiring/current-funnel", "/hiring/ats-outcomes"].includes(location.pathname)) for (const d of document.querySelectorAll("main details:not([open])")) d.open = true;
+            // The Overview's stage chart (closed on a phone) and its staffing and invitation panels (closed) too.
+            for (const d of document.querySelectorAll("section[aria-label='Hiring priorities'] details:not([open])")) d.open = true;
+            // The standing warnings' "More" holds the rest of each warning.
+            for (const d of document.querySelectorAll("[data-workspace] > [role=status] details:not([open])")) d.open = true;
           });
           await settle(page);
           fullText = (await page.evaluate(collect, { scope: null })).text;

@@ -131,12 +131,23 @@
 
 .mobileBar { display: none; }
 
-.workflowBar {
-  display: block;
-  flex-shrink: 0;
-  padding: 0 24px 8px;
-  border-bottom: 1px solid var(--line);
+/* Desktop: the tools and the steps share one wrapping row in the tools bar. */
+@media (width >= 720px) {
+  .toolsBar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; border-bottom: 1px solid var(--line); }
+  .toolsBar .tools { flex: 0 1 auto; }
+  .toolsBar .tools .moreTools { margin-inline-start: 0; }
+  /* Each group's aria-label names it; the visible labels would push the steps to a second row. */
+  .toolsBar .groupLabel { display: none; }
+  /* Tight enough that the tools and the five steps share one row at 1440 px. */
+  .toolsBar .tools { gap: 4px 10px; }
+  .toolsBar .toolGroup + .toolGroup { padding-inline-start: 8px; }
+  .toolsBar .tools :is(a, summary) { padding-inline: 6px; }
+  .toolsBar .workflowBar .steps > li > button { gap: 5px; padding: 0 6px; }
 }
+.workflowBar { flex: 1 1 auto; min-width: 0; }
+.workflowBar .workflow { border-top: 0; }
+.workflowBar .steps { display: flex; flex-wrap: wrap; gap: 0 2px; padding: 0; }
+.workflowBar .steps > li > button { padding: 0 8px; white-space: nowrap; align-items: center; }
 
 :is(.toolsBar, .workflowBar)[data-layout="compact"] { padding-inline: 16px; font-size: 14px; }
 :is(.toolsBar, .workflowBar)[data-layout="review"] {
@@ -236,18 +247,15 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  .phoneReports { min-width: 0; flex: 1 1 min(100%, 13rem); }
-  .phoneReports .reportGroup {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.4rem), 1fr));
-    align-content: start;
-    column-gap: 3px;
-  }
-  .phoneReports .groupLabel { grid-column: 1 / -1; line-height: 1.2; }
+  /* Short report names (the full name is each link's aria-label), at least 8 px apart, beside the menu. */
+  .mobileBar { align-items: center; }
+  .phoneReports { min-width: 0; flex: 0 1 auto; }
+  .phoneReports .reportGroup { display: flex; flex-wrap: nowrap; gap: 8px; }
   .phoneReports a {
-    min-height: 48px;
-    min-width: 48px;
-    padding-inline: 5px;
+    min-height: 44px;
+    min-width: 44px;
+    padding-inline: 4px;
+    justify-content: center;
     font-size: 0.875rem;
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -292,14 +300,14 @@
   }
   .backFull { display: none; }
   .backShort { display: inline; }
-  .mobile { display: block; align-self: center; min-width: 0; max-width: 100%; }
+  .mobile { display: block; flex: 0 1 auto; align-self: center; min-width: 0; max-width: 100%; }
   .mobile > summary {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 9px;
-    min-height: 48px;
-    padding: 4px 9px;
+    min-height: 44px;
+    padding: 2px 9px;
     border: 1px solid var(--line);
     border-radius: 8px;
     background: var(--tint);
@@ -324,8 +332,9 @@
 }
 
 @media (width < 350px) {
-  .phoneReports a { font-size: 0.8125rem; }
-  .phoneReports { flex-basis: min(100%, 11.5rem); }
+  .phoneReports a { font-size: 0.8125rem; padding-inline: 2px; }
+  .mobile > summary { gap: 4px; padding-inline: 6px; }
+  .narrowHide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* The four report links fit one row at 320 px only with their short names. */
   .reportFull { display: none; }
   .reportShort { display: inline; }

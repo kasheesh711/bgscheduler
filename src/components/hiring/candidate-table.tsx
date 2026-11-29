@@ -86,8 +86,8 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
     !c.workRightsAnswer ? "Rights unknown" : !c.workRightsAccepted && "Rights not accepted",
   ].filter(Boolean);
   return (
-    <tr aria-rowindex={index} data-candidate-id={c.id} data-selected={isSelected ? "" : undefined} onClick={() => onSelect(c.id)}>
-      <td className={css.candidateCell}>
+    <tr role="row" aria-rowindex={index} data-candidate-id={c.id} data-selected={isSelected ? "" : undefined} onClick={() => onSelect(c.id)}>
+      <td role="cell" className={css.candidateCell}>
         <button
           type="button"
           className={css.nameButton}
@@ -110,7 +110,7 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           }}
         >Résumé</button>
       </td>
-      <td className={c.stage === "stopped" ? css.mutedCell : undefined}>
+      <td role="cell" className={c.stage === "stopped" ? css.mutedCell : undefined}>
         {STAGE_LABELS[c.stage]}
         {isReady && <span className={css.readyWord}>Ready</span>}
         {step?.stuck && !step.importDateOnly && (
@@ -130,28 +130,24 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
         )}
         {hold && <span className={`${css.holdNote} ${css.stageHold}`}>{hold!.short}</span>}
       </td>
-      <td>
+      <td role="cell">
         {c.profileScore === null ? (
           <span className={css.mutedCell}>Not scored</span>
         ) : (
           <span className={css.scoreCell}>
             <span className={css.num}>{Math.round(c.profileScore * 10) / 10}</span>
-            <span className={css.scoreTrack} aria-hidden="true">
-              <span
-                className={c.profileScore >= threshold ? css.barPass : css.barBelow}
-                style={{ width: `${c.profileScore}%` }}
-              />
-              <i style={{ left: `${threshold}%` }} />
-            </span>
+            {/* One element: the bar and the threshold mark are drawn by CSS, so the phone labels fit the DOM budget. */}
+            <span className={css.scoreBar} data-pass={c.profileScore >= threshold ? "" : undefined} aria-hidden="true"
+              style={{ "--score": `${c.profileScore}%`, "--threshold": `${threshold}%` } as React.CSSProperties} />
           </span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${css.num}`}>
-        {step && !step.importDateOnly ? `${Math.round(step.daysInStage * 10) / 10} d` : <span className={css.mutedCell}>Unknown</span>}
+      <td role="cell" className={`${css.wideOnly} ${css.phoneCell} ${css.num}`} >
+        <span className={css.phoneLabel}>In stage: </span>{step && !step.importDateOnly ? `${Math.round(step.daysInStage * 10) / 10} d` : <span className={css.mutedCell}>Unknown</span>}
       </td>
-      <td className={css.widestOnly} title={rule?.next}>{rule?.next ?? <span className={css.mutedCell}>–</span>}</td>
-      <td className={css.widestOnly} title={rule?.owner}>{rule?.owner ?? <span className={css.mutedCell}>–</span>}</td>
-      <td className={`${css.wideOnly} ${css.preCell}`}>
+      <td role="cell" className={`${css.widestOnly} ${css.phoneCell} ${css.nextCell}`} ><span className={css.phoneLabel}>Next action: </span>{rule?.next ?? <span className={css.mutedCell}>–</span>}</td>
+      <td role="cell" className={css.widestOnly} title={rule?.owner}>{rule?.owner ?? <span className={css.mutedCell}>–</span>}</td>
+      <td role="cell" className={`${css.wideOnly} ${css.preCell}`}>
         {extra && (
           <>
             <span className={`${css.pill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>
@@ -164,17 +160,17 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           </span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${css.xwide}`}>
+      <td role="cell" className={`${css.wideOnly} ${css.xwide}`}>
         {c.preScreenScore === null ? (
           <span className={css.mutedCell}>–</span>
         ) : (
           <span className={css.num}>{Math.round(c.preScreenScore * 10) / 10}</span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${extra?.visit ? "" : css.mutedCell}`}>
+      <td role="cell" className={`${css.wideOnly} ${extra?.visit ? "" : css.mutedCell}`}>
         {extra?.visit ? visitText(extra.visit) : "–"}
       </td>
-      <td className={css.wideOnly}>
+      <td role="cell" className={css.wideOnly}>
         {c.profileAssessment ? (
           <span className={css.dots}>
             {CRITERIA.map((id) => {
@@ -195,7 +191,7 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           <span className={css.mutedCell}>–</span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${css.xwide} ${css.truncate}`} title={c.universityAssessment?.name ?? undefined}>
+      <td role="cell" className={`${css.wideOnly} ${css.xwide} ${css.truncate}`} title={c.universityAssessment?.name ?? undefined}>
         {c.universityAssessment ? (
           <>
             {c.universityAssessment.name ?? "Not confirmed"}
@@ -207,12 +203,12 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           <span className={css.mutedCell}>–</span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${css.truncate}`} title={c.subjects.join(", ")}>
+      <td role="cell" className={`${css.wideOnly} ${css.truncate}`} title={c.subjects.join(", ")}>
         {c.subjects.slice(0, 2).join(", ") || <span className={css.mutedCell}>–</span>}
         {c.subjects.length > 2 && <span className={css.points}>+{c.subjects.length - 2}</span>}
       </td>
-      <td className={`${css.wideOnly} ${css.xwide} ${css.mutedCell} ${css.truncate}`}>{flags.join(", ")}</td>
-      <td className={`${css.wideOnly} ${css.xwide} ${css.mutedCell}`}>{shortDate(c.updatedAt)}</td>
+      <td role="cell" className={`${css.wideOnly} ${css.xwide} ${css.mutedCell} ${css.truncate}`}>{flags.join(", ")}</td>
+      <td role="cell" className={`${css.wideOnly} ${css.xwide} ${css.mutedCell}`}>{shortDate(c.updatedAt)}</td>
     </tr>
   );
 });
@@ -342,7 +338,16 @@ export function CandidateTable({
   return (
     <section id="candidate-table" className={css.tableSection} aria-label="Candidates">
       <div className={css.tableTools}>
-        <div className={css.tabs} role="group" aria-label="Filter by stage">
+        <input
+          className={`${css.search} ${css.candidateSearch}`}
+          type="search"
+          id="hiring-candidate-search"
+          placeholder="Search name, email or stage"
+          aria-label="Search candidates"
+          value={query}
+          onChange={(e) => updateTools({ ...tools, query: e.target.value })}
+        />
+        <div className={`${css.tabs} ${css.fadeTabs}`} role="group" aria-label="Filter by stage">
           {tabs.map(([value, label, count]) => (
             <button
               key={value}
@@ -354,18 +359,9 @@ export function CandidateTable({
             </button>
           ))}
         </div>
-        <input
-          className={css.search}
-          type="search"
-          id="hiring-candidate-search"
-          placeholder="Search name, email or stage"
-          aria-label="Search candidates"
-          value={query}
-          onChange={(e) => updateTools({ ...tools, query: e.target.value })}
-        />
       </div>
       <div className={css.tableTools}>
-        <div className={css.tabs} role="group" aria-label="Filter by pre-screen status">
+        <div className={`${css.tabs} ${css.fadeTabs}`} role="group" aria-label="Filter by pre-screen status">
           {PRE_SCREEN_FILTERS.map((value, i) => (
             <button
               key={value}
@@ -401,11 +397,11 @@ export function CandidateTable({
         )}
       </p>
       <div ref={scroller} className={css.tableScroll}>
-        <table className={css.table} aria-rowcount={rows.length + 1}>
-          <thead>
-            <tr aria-rowindex={1}>
+        <table role="table" className={`${css.table} ${css.candidateTable}`} aria-rowcount={rows.length + 1}>
+          <thead role="rowgroup">
+            <tr role="row" aria-rowindex={1}>
               {COLUMNS.map(([key, label]) => (
-                <th
+                <th role="columnheader"
                   key={key}
                   aria-sort={sort.key === key ? (sort.descending ? "descending" : "ascending") : "none"}
                 >
@@ -423,28 +419,28 @@ export function CandidateTable({
                   </button>
                 </th>
               ))}
-              <th className={css.wideOnly} aria-sort={sort.key === "days" ? (sort.descending ? "descending" : "ascending") : "none"}>
+              <th role="columnheader" className={`${css.wideOnly} ${css.phoneSort}`} aria-sort={sort.key === "days" ? (sort.descending ? "descending" : "ascending") : "none"}>
                 <button type="button" onClick={() => updateSort({ key: "days", descending: sort.key === "days" ? !sort.descending : true })}>
                   Days in stage
                   <span aria-hidden="true">{sort.key === "days" ? (sort.descending ? " ↓" : " ↑") : ""}</span>
                 </button>
               </th>
-              <th className={css.widestOnly}>Next action</th>
-              <th className={css.widestOnly}>Owner</th>
-              <th className={css.wideOnly}>Pre-screen</th>
-              <th className={`${css.wideOnly} ${css.xwide}`}>Pre-screen score</th>
-              <th className={css.wideOnly}>Visit</th>
-              <th className={css.wideOnly} title="Degree, Subject, Curriculum, Teaching, English">
+              <th role="columnheader" className={css.widestOnly}>Next action</th>
+              <th role="columnheader" className={css.widestOnly}>Owner</th>
+              <th role="columnheader" className={css.wideOnly}>Pre-screen</th>
+              <th role="columnheader" className={`${css.wideOnly} ${css.xwide}`}>Pre-screen score</th>
+              <th role="columnheader" className={css.wideOnly}>Visit</th>
+              <th role="columnheader" className={css.wideOnly} title="Degree, Subject, Curriculum, Teaching, English">
                 <span className={css.evidenceHead}>
                   {CRITERIA.map((id) => (
                     <abbr key={id} title={CRITERION_LABELS[id]}>{CRITERION_LABELS[id][0]}</abbr>
                   ))}
                 </span>
               </th>
-              <th className={`${css.wideOnly} ${css.xwide}`}>University</th>
-              <th className={css.wideOnly}>Subjects</th>
-              <th className={`${css.wideOnly} ${css.xwide}`}>Flags</th>
-              <th className={`${css.wideOnly} ${css.xwide}`} aria-sort={sort.key === "updated" ? (sort.descending ? "descending" : "ascending") : "none"}>
+              <th role="columnheader" className={`${css.wideOnly} ${css.xwide}`}>University</th>
+              <th role="columnheader" className={css.wideOnly}>Subjects</th>
+              <th role="columnheader" className={`${css.wideOnly} ${css.xwide}`}>Flags</th>
+              <th role="columnheader" className={`${css.wideOnly} ${css.xwide}`} aria-sort={sort.key === "updated" ? (sort.descending ? "descending" : "ascending") : "none"}>
                 <button
                   type="button"
                   onClick={() => updateSort({ key: "updated", descending: sort.key === "updated" ? !sort.descending : true })}
@@ -455,13 +451,13 @@ export function CandidateTable({
               </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {rows.slice(0, drawn).map((c, i) => (
               <CandidateRow key={c.id} index={i + 2} c={c} extra={extras.get(c.id)} step={pipeline[c.id]} hold={holds.get(c.id)}
                 timing={filter.timingEvidence?.[c.id]} isReady={ready.has(c.id)} clash={clashes.has(c.id)}
                 isSelected={selected === c.id} threshold={threshold} weights={weights} onSelect={onSelect} onOpenResume={onOpenResume} />
             ))}
-            {hasMore && <tr ref={more} data-more-rows=""><td colSpan={14}>
+            {hasMore && <tr role="row" ref={more} data-more-rows=""><td role="cell" colSpan={14}>
               <button type="button" className={`${css.secondary} ${css.moreRows}`} onClick={() => setDrawn((n) => n + ROWS_PER_DRAW)}>
                 Show more rows ({rows.length - drawn} left)
               </button>
