@@ -1194,6 +1194,52 @@ try {
       await tab.close();
     }
   });
+  // Only the open tab is mounted (rung 1): what a tab shows must still come back after a change of tab.
+  await check("a tab change keeps the table search, the open candidate, the Paper test search and the staged rejection", async () => {
+    const tab = await context.newPage();
+    const go = (view) => tab.evaluate((view) => window.history.pushState(null, "", `?view=${view}`), view);
+    try {
+      await tab.goto(origin + "/hiring?view=overview&visits=1");
+      await tab.locator("#hiring-candidate-search").fill("Sample Kim");
+      await tab.locator("#candidate-table").getByRole("button", { name: "Sample Kim", exact: true }).click();
+      await tab.getByLabel("Candidate Sample Kim", { exact: true }).waitFor();
+      await tab.getByRole("button", { name: /^Show all \d+ stages$/ }).click();
+      await go("assessment");
+      // A visit opened from the list: after the round trip, Escape closes it and focus returns to its row.
+      const visitRow = tab.locator("li[data-visit-key]").first();
+      const visitKey = await visitRow.getAttribute("data-visit-key");
+      await visitRow.getByRole("button").first().click();
+      const visitPanel = tab.getByRole("complementary", { name: /^Assessment of / });
+      await visitPanel.waitFor();
+      await go("overview");
+      await tab.getByRole("button", { name: "Show fewer stages" }).waitFor();
+      await go("assessment");
+      await visitPanel.waitFor();
+      await tab.keyboard.press("Escape");
+      await visitPanel.waitFor({ state: "detached" });
+      assert.equal(await tab.evaluate(() => document.activeElement?.closest("li")?.dataset.visitKey), visitKey);
+      const lookup = tab.getByRole("search", { name: "Hiring candidates" }).getByRole("searchbox");
+      await lookup.fill("ORAYA@");
+      await go("calls");
+      await tab.getByRole("button", { name: "Review résumés as cards" }).click();
+      await tab.getByRole("button", { name: "← Reject" }).first().click();
+      await tab.getByRole("button", { name: "Confirm 1 rejection" }).waitFor();
+      await go("overview");
+      await tab.getByLabel("Candidate Sample Kim", { exact: true }).waitFor();
+      assert.equal(await tab.locator("#hiring-candidate-search").inputValue(), "Sample Kim");
+      await go("assessment");
+      assert.equal(await lookup.inputValue(), "ORAYA@");
+      await go("calls");
+      await tab.getByRole("button", { name: "Confirm 1 rejection" }).waitFor();
+      // Close after the round trip returns focus to the candidate's row, now a new element.
+      await go("overview");
+      await tab.getByLabel("Candidate Sample Kim", { exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+      assert.equal(await tab.evaluate(() => document.activeElement?.closest("tr")?.dataset.candidateId && document.activeElement.textContent), "Sample Kim");
+      assert.deepEqual(await tab.evaluate(() => window.posted), []);
+    } finally {
+      await tab.close();
+    }
+  });
   await check("the Calls tab lists HR's queue and posts each result", async () => {
     await page.goto(`${origin}/?view=calls`);
     const calls = page.getByRole("region", { name: "Candidates for HR to call" });
@@ -2676,7 +2722,7 @@ try {
       }
 
       async function checkField(field, name, event, before) {
-        const probe = await field.evaluate(async (input, { before, event }) => {
+        const look = () => field.evaluate(async (input, { before, event }) => {
           await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const box = input.getBoundingClientRect();
           const sheet = input.closest("dialog");
@@ -2693,6 +2739,12 @@ try {
               && (event !== "resize" || (innerHeight === 400 && footerPosition === "static"))
               && scrollX === before[0] && scrollY === before[1] };
         }, { before, event });
+        let probe = await look();
+        // One retry once the sheet has settled: a probe taken mid-scroll read a field as covered now and then.
+        if (!probe.visible) {
+          await field.page().waitForTimeout(300);
+          probe = await look();
+        }
         focusObscured.push({ name, event, obscured: !probe.visible, ...probe });
       }
 

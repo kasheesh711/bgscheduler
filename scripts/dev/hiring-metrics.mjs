@@ -641,6 +641,22 @@ export async function runMetrics({ root, out, chrome }) {
         const phase = (name) => { if (process.env.METRICS_TRACE) process.stderr.write(`  ${name} ${Date.now() - last} ms\n`); last = Date.now(); };
         await open();
         phase("load");
+        // The Overview table draws its rows as the reader scrolls near the end. The text dump holds every row, so it comes
+        // from a load scrolled until no row is left to draw (then back to the top); the other measures use a fresh load.
+        let fullText = null;
+        if (await page.$("[data-more-rows]")) {
+          await page.evaluate(async () => {
+            for (let i = 0, more; i < 500 && (more = document.querySelector("[data-more-rows]")); i++) {
+              more.scrollIntoView({ block: "end" });
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            for (const el of document.querySelectorAll("#root, #root *")) if (el.scrollTop) el.scrollTop = 0;
+            window.scrollTo(0, 0);
+          });
+          await settle(page);
+          fullText = (await page.evaluate(collect, { scope: null })).text;
+          await open();
+        }
         const { text, drawnFiles, ...measured } = await page.evaluate(collect, { scope: null });
         const record = { surface, viewport: `${width}x${height}`, url: route, ...measured };
         record.rawColours = surfaceColours(drawnFiles, bundles[bundle].imports, counts, bundle === "dashboard" ? [] : [PAGES[bundle]]);
@@ -654,7 +670,7 @@ export async function runMetrics({ root, out, chrome }) {
             rawColours: surfaceColours(navFiles, bundles[bundle].imports, counts), scriptBytes: null, dataBytes: null });
           writeFileSync(path.join(out, "text", `E-report-nav@${surface}-${width}.txt`), navText + "\n");
         }
-        writeFileSync(path.join(out, "text", `${stem}.txt`), text + "\n");
+        writeFileSync(path.join(out, "text", `${stem}.txt`), (fullText ?? text) + "\n");
         await page.screenshot({ path: path.join(out, "shots", `${stem}.png`), animations: "disabled" });
         phase("shot");
         // Axe on the whole document, as the rubric counts it (serious and critical by rule).
@@ -788,7 +804,7 @@ export async function runMetrics({ root, out, chrome }) {
   const share = (entries, total) => Object.fromEntries(entries.sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, { bytes: n, percent: Math.round((1000 * n) / total) / 10 }]));
   const candidateFields = {};
   for (const c of data.payload.candidates) for (const [k, v] of Object.entries(c)) candidateFields[k] = (candidateFields[k] ?? 0) + bytes(v) + k.length + 4;
-  const meta = { generatedFor: "PROMPT.md rung 0", clock: METRICS_NOW, fixture: data.counts, unansweredQueries: [...new Set(data.unknown)], seconds: Math.round((Date.now() - started) / 1000),
+  const meta = { generatedFor: "PROMPT.md hiring hill climb", clock: METRICS_NOW, fixture: data.counts, unansweredQueries: [...new Set(data.unknown)], seconds: Math.round((Date.now() - started) / 1000),
     shellRawColours: { ...Object.values(shell).reduce((a, c) => ({ raw: a.raw + c.raw, chartPalette: a.chartPalette + c.chartPalette }), { raw: 0, chartPalette: 0 }), perFile: shell,
       note: "The shared shell stylesheets, counted once here and in no surface." },
     // Diagnostic only: where the bytes of the synthetic GET /api/hiring go, to compare with production.
@@ -863,12 +879,14 @@ function summary(meta, records) {
     "U4 raw colours", "U4 chart palette", "U5 sideways px", "U5 targets <44", "E rows", "E chrome px", "E labels <4 px apart", "U6 CLS (load)",
     "U6 slow API: loading / skeleton / CLS", "U6 failed API: error / retry", "U7 axe serious+critical", "U7 contrast",
     "P1 data KB (F only)", "P4 DOM nodes", "P4 hidden mounted", "P2 ready ms median (min–max)", "P5 longest ms per action", "P6 action KB / poll KB / polls hidden"];
-  return `# Hiring metrics (rung 0)\n\nRaw numbers, no scores. Clock ${meta.clock}. Fixture: ${JSON.stringify(meta.fixture)}. ` +
+  return `# Hiring metrics\n\nRaw numbers, no scores. Clock ${meta.clock}. Fixture: ${JSON.stringify(meta.fixture)}. ` +
     `Synthetic GET /api/hiring: ${kb(meta.payloadByteShareNotForScore.totalBytes)} KB.\n\n` +
     `- P1 for A to D and P3 for every route come from the real build (.hillclimb harness routes.json), not from here: this is one esbuild bundle with no route splitting, ` +
     `and B to D send their data in the HTML document. P1 here is only for the F tabs (the synthetic /api/hiring JSON at production size).\n` +
     `- P2 here is the synthetic bundle in Chrome; the real-build P2 is in routes.json. P5 = longest task of each action alone (key = one filter keystroke, hover = a live chart mark, ` +
     `open = open one person, tab = change to the neighbour tab, to Overview = from Capacity to Overview), 4x CPU slow-down.\n` +
+    `- A: the candidate table is windowed (50 rows, more on scroll), so A's U2 words page, U3 cut text and U5 targets <44 count only the drawn rows: ` +
+    `that is not a gain. A's text dump is taken with every row drawn.\n` +
     `- P6: KB of the GETs after one staff action that posts (the synthetic server answers it) / KB after firing each poll timer once / whether a poll still fetches with the tab hidden.\n` +
     `- U4: raw colour literals in the files the surface draws, without the shared shell; shell (dashboard.module.css + pipeline-nav.module.css): ` +
     `${meta.shellRawColours.raw} raw, ${meta.shellRawColours.chartPalette} in a chart palette.\n` +

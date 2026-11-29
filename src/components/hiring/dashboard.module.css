@@ -266,6 +266,7 @@
 .activeFilters { display: flex; flex-shrink: 0; gap: 12px; padding: 4px 24px 0; color: var(--muted); }
 .tableScroll { max-width: 100%; max-height: 70vh; overflow: auto; }
 .table { width: 100%; border-collapse: collapse; }
+.surface .moreRows { min-height: 44px; margin: 6px 0; }
 .table th {
   position: sticky;
   top: 0;

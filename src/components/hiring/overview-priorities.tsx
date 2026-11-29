@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { BUSY_BLOCKS, type CapacityReport, type HiringNeed } from "@/lib/hiring/capacity";
 import { bookingKnownAt, CLOSED_STAGES, PAYLOAD_ROW_CAP, percentile, roundTo, STUCK_RULES, type FunnelReport } from "@/lib/hiring/funnel";
@@ -47,9 +48,9 @@ export function OverviewPriorities({ data, capacity, report, now, stages }: {
   stages: ReturnType<typeof currentStageRows>;
 }) {
   const [evidence, setEvidence] = useState<Evidence | null>(null);
-  const [earlier, setEarlier] = useState(false);
-  const [showStages, setShowStages] = useState(false);
-  const [showSubjects, setShowSubjects] = useState(false);
+  const [earlier, setEarlier] = useKeptState("overview.priorities.earlier", false);
+  const [showStages, setShowStages] = useKeptState("overview.priorities.stages", false);
+  const [showSubjects, setShowSubjects] = useKeptState("overview.priorities.subjects", false);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidates = useMemo(() => new Map(data.candidates.map(c => [c.id, c])), [data]);

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { candidateExtras, type CandidateExtras } from "@/lib/hiring/status";
+import { buildFunnel } from "@/lib/hiring/funnel";
 import { CandidateInspector } from "../candidate-inspector";
 import { CandidateTable, matchesFilter } from "../candidate-table";
 import { NO_FILTER, type HiringCandidate, type HiringData } from "../dashboard";
@@ -327,7 +328,7 @@ describe("CandidateTable pipeline columns", () => {
   const html = renderToStaticMarkup(
     <CandidateTable
       candidates={[people[0], people[1], people[3], person("z", { stage: "stopped" })]}
-      funnelData={funnelData}
+      funnel={buildFunnel(funnelData, new Date())}
       insights={insights}
       ready={new Set()}
       extras={extras}

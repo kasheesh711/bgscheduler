@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 
-import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { Instrument_Serif } from "next/font/google";
 import { signIn } from "next-auth/react";
@@ -11,30 +12,93 @@ import { headName } from "@/lib/hiring/run-sheet";
 import { GOOGLE_FREEBUSY_SCOPE, GOOGLE_SCOPES, type HiringConfig, type Stage, type Subject } from "@/lib/hiring/model";
 import { assessmentRows } from "@/lib/hiring/assessment-view";
 import { buildInsights, readyToInvite } from "@/lib/hiring/insights";
+import { buildFunnel } from "@/lib/hiring/funnel";
 import { dedupePriority, headDaysNotice } from "@/lib/hiring/rules";
 import { candidateExtras, holdNote } from "@/lib/hiring/status";
 import { campaignNames } from "@/lib/hiring/seek-view";
 import type { dashboard } from "@/lib/hiring/service";
 import { HIRING_REPORTS, HIRING_VIEWS as VIEWS, hiringReportHref, restoreHiringScroll, saveHiringScroll } from "./hiring-report-nav";
-import { CandidateInspector } from "./candidate-inspector";
 import { CandidateTable, focusCandidateResults } from "./candidate-table";
 import { EvidenceChart, LimitMeters, ScoreChart, SubjectChart } from "./pipeline-charts";
-import { AssessmentScreen } from "./assessment-screen";
-import { OperationsRail, WorkerBanner } from "./operations-rail";
-import { AdminScreen, HeadsScreen, HrScreen, HiringReviewScreen, TodayCalls } from "./role-screens";
-import { PreScreenScreen } from "./prescreen-screen";
-import { CallsScreen } from "./calls-screen";
+import { WorkerBanner } from "./operations-rail";
 import { CapacityScreen } from "./capacity-screen";
 import { OverviewAnalytics } from "./overview-analytics";
 import type { CapacityReport } from "@/lib/hiring/capacity";
 import { DemoBar, useDemoState, type DemoView } from "./demo-bar";
 import { demoFetchInstalled, installDemoFetch } from "@/lib/hiring/demo";
-import { RunSheetScreen } from "./run-sheet-screen";
-import { SeekScreen } from "./seek-screen";
-import { SetupPanel } from "./setup-panel";
+import { KeptState } from "./kept-state";
 import { TabSkeleton } from "./tab-skeleton";
 import css from "./dashboard.module.css";
 import nav from "./pipeline-nav.module.css";
+
+// Each tab's code loads apart from the dashboard. The dashboard starts the open tab's load beside its data load (`preload`),
+// and the skeleton names the tab and has its shape, so nothing waits twice or moves when the code arrives.
+const once = <T,>(load: () => Promise<T>) => {
+  let promise: Promise<T> | undefined;
+  // A failed load (a deploy replaced the file) is not kept, so the next try fetches again.
+  return () => (promise ??= load().catch((error) => {
+    promise = undefined;
+    throw error;
+  }));
+};
+/** A tab whose code did not load says so and offers a reload, instead of the whole page failing. */
+class TabError extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <div role="alert" className={css.loading}>
+        <p>Could not load this tab.</p>
+        <button type="button" className={`${css.primary} ${css.retry}`} onClick={() => window.location.reload()}>Reload the page</button>
+      </div>
+    ) : this.props.children;
+  }
+}
+const CHUNKS = {
+  seek: once(() => import("./seek-screen")),
+  calls: once(() => Promise.all([import("./calls-screen"), import("./role-screens")])),
+  roles: once(() => import("./role-screens")),
+  prescreen: once(() => import("./prescreen-screen")),
+  visitday: once(() => import("./run-sheet-screen")),
+  assessment: once(() => import("./assessment-screen")),
+  // One unit, so the email-log jump does not land before the panel has its height.
+  setup: once(() => Promise.all([import("./setup-panel"), import("./operations-rail")])),
+  inspector: once(() => import("./candidate-inspector")),
+};
+const CHUNK_OF: Partial<Record<string, keyof typeof CHUNKS>> = {
+  seek: "seek", calls: "calls", prescreen: "prescreen", visitday: "visitday", assessment: "assessment", setup: "setup",
+  hr: "roles", admin: "roles", heads: "roles", mock: "roles", review: "roles", offer: "roles",
+};
+const skeleton = (name: string) => function Loading() {
+  return <TabSkeleton label={`Loading hiring: ${name}…`} />;
+};
+const SeekScreen = dynamic(() => CHUNKS.seek().then((m) => m.SeekScreen), { loading: skeleton(VIEWS.seek) });
+const CallsScreen = dynamic(() => CHUNKS.calls().then(([m]) => m.CallsScreen), { loading: skeleton(VIEWS.calls) });
+const TodayCalls = dynamic(() => CHUNKS.calls().then(([, m]) => m.TodayCalls), { loading: () => null });
+const AdminScreen = dynamic(() => CHUNKS.roles().then((m) => m.AdminScreen), { loading: skeleton(VIEWS.admin) });
+const HeadsScreen = dynamic(() => CHUNKS.roles().then((m) => m.HeadsScreen), { loading: skeleton(VIEWS.heads) });
+const HrScreen = dynamic(() => CHUNKS.roles().then((m) => m.HrScreen), { loading: skeleton(VIEWS.hr) });
+const HiringReviewScreen = dynamic(() => CHUNKS.roles().then((m) => m.HiringReviewScreen), { loading: skeleton(VIEWS.review) });
+const PreScreenScreen = dynamic(() => CHUNKS.prescreen().then((m) => m.PreScreenScreen), { loading: skeleton(VIEWS.prescreen) });
+const RunSheetScreen = dynamic(() => CHUNKS.visitday().then((m) => m.RunSheetScreen), { loading: skeleton(VIEWS.visitday) });
+const AssessmentScreen = dynamic(() => CHUNKS.assessment().then((m) => m.AssessmentScreen), { loading: skeleton(VIEWS.assessment) });
+// Rules and setup with its rail, as one unit: the email-log jump lands only once the whole tab has its height.
+const SetupTab = dynamic(() => CHUNKS.setup().then(([{ SetupPanel }, { OperationsRail }]) => function SetupTab({ rail, meters, ...panel }:
+  ComponentProps<typeof SetupPanel> & { rail: ComponentProps<typeof OperationsRail> | null; meters: ReactNode }) {
+  return <>
+    <SetupPanel {...panel} />
+    {/* Moved from the Overview (25 Nov 2026): send limits and system state, beside the rules that set them. */}
+    {rail && <div className={css.layout}>
+      <div className={css.main}>{meters}</div>
+      <OperationsRail {...rail} />
+    </div>}
+  </>;
+}), { loading: skeleton(VIEWS.setup) });
+const CandidateInspector = dynamic(() => CHUNKS.inspector().then((m) => m.CandidateInspector), {
+  loading: () => <aside className={css.inspector} aria-label="Candidate record"><p role="status" className={css.loading}>Loading candidate record…</p></aside>,
+});
 
 const serif = Instrument_Serif({
   variable: "--font-instrument-serif",
@@ -203,6 +267,13 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   const compactQueue = offer || prescreen;
   const offerLoadFailed = offer && (data ? data.offers == null : !!error);
   const loaded = !!data;
+  // Start the open tab's code beside the data load, not after it.
+  useEffect(() => {
+    const chunk = CHUNK_OF[view] ?? (view === "overview" ? "inspector" : undefined);
+    if (chunk) void CHUNKS[chunk]();
+  }, [view]);
+  // The Calls "oldest" count reads this clock, set once per page load, as when the hidden tab mounted with the data.
+  const [loadedAt] = useState(() => Date.now());
   const [overviewOpened, setOverviewOpened] = useState(false);
   useEffect(() => {
     if (loaded && view === "overview") setOverviewOpened(true);
@@ -235,18 +306,33 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   const [assessmentVisit, setAssessmentVisit] = useState<string | null>(null);
   // The candidate whose résumé viewer is open. It loads the file only on request.
   const [resumeFor, setResumeFor] = useState<string | null>(null);
+  // Stable, so a table row redraws only when its own facts change.
+  const openResume = useCallback((id: string) => {
+    setSelected(id);
+    setResumeFor(id);
+  }, []);
   const [filter, setFilter] = useState<CandidateFilter>(NO_FILTER);
   const [previousResults, setPreviousResults] = useState<{ filter: CandidateFilter; opener: HTMLElement | null } | null>(null);
   // Read once by the Capacity tab; the Overview forecast compares with its hire-now numbers.
   const [capacity, setCapacity] = useState<CapacityReport | null>(null);
   // Head ticks not saved yet. They live here, not in the setup panel, so a tab switch does not drop them.
   const [dayDrafts, setDayDrafts] = useState<Record<string, boolean[]>>({});
+  // Only the open tab is mounted. What each tab shows (its search, filters, open item) waits here for its return.
+  const [kept] = useState(() => new Map<string, unknown>());
+  useEffect(() => {
+    // The panel of another candidate starts fresh, as a new panel did before.
+    for (const key of [...kept.keys()]) if (key.startsWith("inspector.") && !key.startsWith(`inspector.${selected}.`)) kept.delete(key);
+  }, [kept, selected]);
 
   const configLoaded = useRef(false);
   async function load(keepConfig = false): Promise<HiringData> {
     const response = await fetch("/api/hiring", { cache: "no-store" });
     const value = await response.json();
     if (!response.ok) throw new Error(value.error);
+    // The open tab's code, started beside the request, is in before its data shows.
+    const chunk = CHUNK_OF[view];
+    // A slow or failed file never holds the data back for long; the tab then shows its own skeleton or error.
+    if (chunk) await Promise.race([CHUNKS[chunk]().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
     setData(value);
     // A candidate decision must not discard setup edits that are not yet saved.
     if (!keepConfig || !configLoaded.current) {
@@ -366,6 +452,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     () => data && needsInsights ? buildInsights(data, observedAt, ready.size) : null,
     [data, needsInsights, observedAt, ready],
   );
+  // Built once per load for the Overview table and analytics, which each built it before.
+  const funnel = useMemo(() => data && showOverview ? buildFunnel(data, observedAt) : null, [data, showOverview, observedAt]);
   const extras = useMemo(
     () =>
       data
@@ -522,6 +610,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   if ((param === "hr" && hash === null) || (reviewLink && !loaded && !error)) return <TabSkeleton label="Loading hiring…" />;
 
   return (
+    <KeptState value={kept}>
     <div ref={surface} data-workspace className={`${css.surface} ${serif.variable}`} data-heads-review={view === "heads" || view === "review" ? "" : undefined} data-offer={offer ? "" : undefined} data-prescreen={prescreen ? "" : undefined}>
       {demo && <DemoBar onStep={(name: DemoView) => setView(name, true)} briefOpen={briefOpen} setBriefOpen={setBriefOpen} />}
       <header className={css.topbar} data-compact={view === "hr" || view === "heads" || giftReview || compactQueue ? "" : undefined} data-heads={view === "heads" ? "" : undefined}>
@@ -674,9 +763,10 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           <TabSkeleton label={view === "heads" ? "Loading your hiring list…" : `Loading hiring: ${VIEWS[view]}…`} hidden={view === "capacity"} />
         )
       ) : (
-        <>
+        <TabError key={view}>
         {view === "setup" && (
-          <SetupPanel
+          <SetupTab rail={insights && { data, insights, busy, connect, onSelect: openRecord, messageKey }}
+            meters={<LimitMeters usage={data.usage} headMocks={data.headMocks} config={data.config} tutors={data.tutors} />}
             data={data}
             config={config}
             revision={configRevision}
@@ -690,18 +780,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             notice={notice}
           />
         )}
-        {/* Moved from the Overview (25 Nov 2026): send limits and system state, beside the rules that set them. */}
-        {view === "setup" && insights && (
-          <div className={css.layout}>
-            <div className={css.main}>
-              <LimitMeters usage={data.usage} headMocks={data.headMocks} config={data.config} tutors={data.tutors} />
-            </div>
-            <OperationsRail data={data} insights={insights} busy={busy} connect={connect} onSelect={openRecord}
-              messageKey={messageKey} />
-          </div>
-        )}
-        {/* Hidden, not unmounted, for the same reason: a tab switch keeps the filters and the open résumé. */}
-        <div hidden={view !== "seek"} className={css.viewPane}>
+        {/* Only the open tab is mounted; its filters and open item wait in `kept` (see kept-state.tsx). */}
+        {view === "seek" && <div className={css.viewPane}>
           <SeekScreen
             data={data}
             extras={extras}
@@ -710,11 +790,11 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             command={command}
             busy={busy}
           />
-        </div>
-        <div hidden={view !== "calls"} className={css.viewPane}>
-          {view === "calls" && <TodayCalls data={data} command={command} busy={busy} />}
-          <CallsScreen data={data} extras={extras} holds={holds} onOpenRecord={openRecord} command={command} busy={busy} />
-        </div>
+        </div>}
+        {view === "calls" && <div className={css.viewPane}>
+          <TodayCalls data={data} command={command} busy={busy} />
+          <CallsScreen loadedAt={loadedAt} data={data} extras={extras} holds={holds} onOpenRecord={openRecord} command={command} busy={busy} />
+        </div>}
         {prescreen && <PreScreenScreen data={data} extras={extras} command={command} busy={busy}
           reload={() => load(true)} onOpenEmailLog={openEmailLog} onOpenOverview={() => setView("overview")} />}
         {view === "hr" && <HrScreen data={data} command={command} busy={busy} linkedReview={linkedReview} onOpenResults={() => setView("assessment", true)} />}
@@ -732,18 +812,19 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               setView("assessment");
             }} />
         )}
-        <div hidden={view !== "visitday"} className={css.viewPane}>
+        {view === "visitday" && <div className={css.viewPane}>
           <RunSheetScreen data={data} />
-        </div>
-        <div hidden={view !== "assessment"} className={css.viewPane}>
-          <AssessmentScreen data={data} selectedVisit={assessmentVisit} onSelectVisit={setAssessmentVisit} onOpenRecord={openRecord} command={command} reload={reload} busy={busy} active={view === "assessment"} />
-        </div>
-        {/* Keep the Overview state after its first visit, including its search, sort and open résumé. */}
-        {showOverview && insights && <div className={css.layout} hidden={view !== "overview"}>
+        </div>}
+        {view === "assessment" && <div className={css.viewPane}>
+          <AssessmentScreen data={data} selectedVisit={assessmentVisit} onSelectVisit={setAssessmentVisit} onOpenRecord={openRecord} command={command} reload={reload} busy={busy} />
+        </div>}
+        {/* The Overview search, sort and open résumé come back after a tab change (`kept`, `selected`, `resumeFor`). */}
+        {view === "overview" && insights && funnel && <div className={css.layout}>
           <div className={css.main}>
             <OverviewAnalytics
               data={data}
               now={observedAt}
+              funnel={funnel}
               capacity={capacity}
               onOpen={setSelected}
               onShow={(ids, label, opener, timingEvidence) => {
@@ -758,7 +839,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             {/* The table is the main work surface, so it sits right under the meters. The charts follow and read the same filter. */}
             <CandidateTable
               candidates={data.candidates}
-              funnelData={data}
+              funnel={funnel}
               insights={insights}
               ready={ready}
               extras={extras}
@@ -775,10 +856,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               } : undefined}
               selected={selected}
               onSelect={setSelected}
-              onOpenResume={(id) => {
-                setSelected(id);
-                setResumeFor(id);
-              }}
+              onOpenResume={openResume}
             />
             <div className={css.charts}>
               <ScoreChart
@@ -827,8 +905,9 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             </aside>
           ) : null}
         </div>}
-        </>
+        </TabError>
       )}
     </div>
+    </KeptState>
   );
 }

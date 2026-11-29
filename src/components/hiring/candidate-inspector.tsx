@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import { useKeptState } from "./kept-state";
 import { AnswerText } from "./answer-text";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { criterionValues, STAGE_LABELS } from "@/lib/hiring/insights";
@@ -417,20 +418,28 @@ export function CandidateInspector({
   onResumeToggle?: (open: boolean) => void;
   retentionMonths?: number;
 }) {
-  const [subjects, setSubjects] = useState<Subject[]>(candidate.subjects);
-  const [reason, setReason] = useState("");
+  // The dashboard drops these when another candidate opens, so only a tab change brings them back.
+  const [subjects, setSubjects] = useKeptState<Subject[]>(`inspector.${candidate.id}.subjects`, candidate.subjects);
+  const [reason, setReason] = useKeptState(`inspector.${candidate.id}.reason`, "");
+  const [focused, setFocused] = useKeptState(`inspector.${candidate.id}.focused`, false);
   const sourceText = useSourceText(candidate.id);
   const resumeCheck = useResumeCheck(candidate.id, resumeOpen, candidate.resumeState === "available");
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     // ??= keeps the row button when Strict Mode runs this effect twice.
+    // A return from another tab draws the panel again; only a new opening moves the focus.
+    if (focused) return;
     opener.current ??= document.activeElement as HTMLElement | null;
     heading.current?.focus();
+    setFocused(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount, as before
   }, []);
   function close() {
     onClose();
-    opener.current?.focus();
+    // After a tab change the row that opened the panel is a new element: find it by id, or the table when it is not drawn.
+    const row = document.querySelector<HTMLElement>(`#candidate-table tr[data-candidate-id="${CSS.escape(candidate.id)}"] button`);
+    (opener.current?.isConnected && opener.current !== document.body ? opener.current : row ?? document.getElementById("hiring-candidate-results"))?.focus();
   }
 
   const university = candidate.universityAssessment;

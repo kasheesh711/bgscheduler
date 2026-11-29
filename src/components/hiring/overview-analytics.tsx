@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
-import { bookingKnownAt, buildFunnel, cohortWindow, CLOSED_STAGES, FUNNEL_STEPS, roundTo, STEP_TIMING, type FunnelReport, type FunnelStep, type GroupFunnel } from "@/lib/hiring/funnel";
+import { bookingKnownAt, cohortWindow, CLOSED_STAGES, FUNNEL_STEPS, roundTo, STEP_TIMING, type FunnelReport, type FunnelStep, type GroupFunnel } from "@/lib/hiring/funnel";
 import { buildGems, schoolStrength, type Gem, type GemKind } from "@/lib/hiring/gems";
 import { buildNextEmails, type EmailKind, type NextEmail } from "@/lib/hiring/next-emails";
 import { currentStageRows, OverviewPriorities } from "./overview-priorities";
@@ -25,19 +26,21 @@ const dateLabel = (date: string) => formatInTimeZone(new Date(date), ZONE, "d MM
 export function OverviewAnalytics({
   data,
   now,
+  funnel: report,
   capacity,
   onShow,
   onOpen,
 }: {
   data: HiringData;
   now: Date;
+  /** buildFunnel(data, now), built once by the dashboard for the Overview. */
+  funnel: FunnelReport;
   capacity: CapacityReport | null;
   onShow: Show;
   onOpen: (id: string) => void;
 }) {
-  const report = useMemo(() => buildFunnel(data, now), [data, now]);
   const stages = useMemo(() => currentStageRows(data, report, now), [data, report, now]);
-  const [group, setGroup] = useState("all");
+  const [group, setGroup] = useKeptState("overview.group", "all");
   const value = pickGroup(report, group);
   const g = report.groups[value];
   const cohort = cohortWindow(report, value);
@@ -342,8 +345,8 @@ const LIMIT: Record<string, string> = { perDay: "daily limit", perWeek: "weekly 
 
 /** Bars per day (stacked by email kind, one scale) over the send list. A day bar filters the list. */
 function Emails({ rows, scoreOf, pass, now, workerLate, onOpen, onShow }: { rows: NextEmail[]; scoreOf: Map<string, number | null>; pass: number; now: Date; workerLate: boolean; onOpen: (id: string) => void; onShow: Show }) {
-  const [day, setDay] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
+  const [day, setDay] = useKeptState<string | null>("overview.emails.day", null);
+  const [all, setAll] = useKeptState("overview.emails.all", false);
   const key = (d: Date) => formatInTimeZone(d, ZONE, "yyyy-MM-dd");
   const days = Array.from({ length: 7 }, (_, i) => key(new Date(now.getTime() + i * DAY)));
   const colOf = (r: NextEmail) => (!r.at ? "wait" : days.includes(key(r.at)) ? key(r.at) : "later");
@@ -500,7 +503,7 @@ const GEM_KINDS = Object.keys(GEM) as GemKind[];
 /** Profile score against school strength. Gems are coloured by group; the shaded box is "strong school, under pass". */
 function Gems({ data, observedAt, gems, onShow, onOpen }: { data: HiringData; observedAt: string; gems: Record<GemKind, Gem[]>; onShow: Show; onOpen: (id: string) => void }) {
   const pass = data.config.profileThreshold;
-  const [showPoints, setShowPoints] = useState(false);
+  const [showPoints, setShowPoints] = useKeptState("overview.gems.points", false);
   const kindOf = new Map<string, GemKind>();
   for (const kind of GEM_KINDS) for (const gem of gems[kind]) kindOf.set(gem.id, kind);
   const dots = useMemo(
