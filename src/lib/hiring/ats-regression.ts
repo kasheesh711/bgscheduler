@@ -1,4 +1,5 @@
 import type { atsOutcomes } from "./ats-outcomes";
+import { memoLast } from "./ats-paper-backtest";
 
 export type Outcome = "paper" | "mock" | "decision";
 export type Report = Awaited<ReturnType<typeof atsOutcomes>>;
@@ -84,3 +85,7 @@ export function factorFit(points: Observation[]) {
       high: estimates.length ? Math.max(...estimates) : null, folds: estimates.length };
   }), mae: mean(folds.map(f => f.error)), baseline: mean(folds.map(f => f.baseline)) };
 }
+
+/** The same fits, recomputed only when the numbers they read change (a poll with the same data reuses the result). */
+export const linearFitMemo = memoLast(linearFit, (points: Pick<Observation, "x" | "y">[]) => JSON.stringify(points.map(p => [p.x, p.y])));
+export const factorFitMemo = memoLast(factorFit, (points: Observation[]) => JSON.stringify(points.map(p => [p.y, p.factors])));

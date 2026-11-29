@@ -4,14 +4,17 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { HiringReportJump } from "@/components/hiring/hiring-report-nav";
 import type { atsOutcomes } from "@/lib/hiring/ats-outcomes";
 import { AtsAnalysis } from "./ats-analysis";
+import { Few } from "./ats-paper-backtest";
+import s from "./ats-analysis.module.css";
 import { OwnerSelections } from "./owner-selections";
 import { trialScore } from "@/lib/hiring/ats-trial";
 
 type Report = Awaited<ReturnType<typeof atsOutcomes>>;
 const fmt = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 const changeFmt = new Intl.NumberFormat("en", { maximumFractionDigits: 2, signDisplay: "exceptZero" });
-const panel = "rounded-xl border bg-card p-4 sm:p-6";
-const heading = "text-lg font-semibold tracking-tight";
+const panel = "rounded-lg border bg-card p-4 sm:p-6";
+const card = "rounded-lg border bg-card";
+const heading = "text-xl font-semibold tracking-tight";
 const small = "text-sm text-muted-foreground";
 const select = "mt-1 block min-h-11 w-full rounded-md border bg-background px-2 py-2 text-sm";
 const table = "w-full text-left text-sm tabular-nums [&_td]:p-2 [&_th]:p-2 [&_tr]:border-b";
@@ -79,10 +82,10 @@ export function AtsOutcomes({ initialReport }: { initialReport: Report }) {
   }, [refresh, denied]);
   if (denied) return <p role="alert">Hiring access is required. <a className="underline" href="/login?callbackUrl=%2Fhiring%2Fats-outcomes">Sign in again</a></p>;
   return <>
-    <div className="flex flex-wrap items-center justify-between gap-x-4 rounded-lg border bg-card px-4 text-sm">
-      <p role="status" className="py-2"><strong>{state === "stale" ? "Refresh failed" : state === "checking" ? "Checking for updates…" : "Updates every minute"}</strong>
-        <span className="ml-2 inline-block text-muted-foreground">Last successful read · {bangkokReadTime(report.checkedAt)} Bangkok</span></p>
-      <button className="min-h-11 cursor-pointer font-medium underline underline-offset-4" disabled={state === "checking"} onClick={refresh}>{state === "stale" ? "Retry refresh" : "Refresh now"}</button>
+    <div className="flex items-center justify-between gap-x-3 rounded-lg border bg-card px-3 text-sm max-sm:text-xs sm:flex-wrap sm:gap-x-4 sm:px-4">
+      <p role="status" className="min-w-0 py-2"><strong className={state === "ready" ? "max-sm:sr-only" : ""}>{state === "stale" ? "Refresh failed" : state === "checking" ? "Checking for updates…" : "Updates every minute"}</strong>
+        <span className="text-muted-foreground sm:ml-2 sm:inline-block"><span className="max-sm:sr-only">Last read · </span>{bangkokReadTime(report.checkedAt)} Bangkok</span></p>
+      <button className="min-h-11 shrink-0 cursor-pointer font-medium underline underline-offset-4" disabled={state === "checking"} onClick={refresh}>{state === "stale" ? "Retry refresh" : "Refresh now"}</button>
     </div>
     <ReportBody report={report} />
     <OwnerSelections picks={report.picks} />
@@ -134,15 +137,15 @@ function ReportBody({ report }: { report: Report }) {
     <AtsAnalysis report={report} onTrial={(fromName, toName) => {
       setCutoff(null); setFrom(fromName); setTo(toName); document.getElementById("ats-trial")?.focus();
     }} />
-    <section className="rounded-xl border-l-4 border-l-primary bg-primary/5 p-4 sm:p-6">
+    <section className="rounded-lg border border-l-4 border-l-primary bg-card p-4 sm:p-6">
       <h2 className={heading}>What should we tune?</h2>
-      {above.length ? <p className="mt-3"><strong>{above.filter(c => c.paper === "pass").length} of {above.length}</strong> assessed candidates at or above {threshold} passed a subject paper. {below.length ? <><strong>{below.filter(c => c.paper === "pass").length} of {below.length}</strong> below the cutoff also passed.</> : "There are no settled, scored paper results below the cutoff."}</p> : <p className="mt-3">There are no settled, scored paper results at or above {threshold} yet.</p>}
+      {above.length ? <p className="mt-3"><strong>{above.filter(c => c.paper === "pass").length} of {above.length}</strong> assessed candidates at or above {threshold} passed a subject paper<Few n={above.length}/>. {below.length ? <><strong>{below.filter(c => c.paper === "pass").length} of {below.length}</strong> below the cutoff also passed<Few n={below.length}/>.</> : "There are no settled, scored paper results below the cutoff."}</p> : <p className="mt-3">There are no settled, scored paper results at or above {threshold} yet.</p>}
       {reviewFloor !== null && <div className="mt-3 rounded-lg border border-primary/20 bg-background p-3">
-        <p><strong>Try manual review from {reviewFloor} to below {threshold}.</strong> In the scored paper sample, that band adds {band.filter(c => c.paper === "pass").length} who passed and {band.filter(c => c.paper === "fail").length} who failed. Count future results before widening invitations.</p>
+        <p><strong>Try manual review from {reviewFloor} to below {threshold}.</strong> In the scored paper sample, that band adds {band.filter(c => c.paper === "pass").length} who passed and {band.filter(c => c.paper === "fail").length} who failed<Few n={band.length}/>. Count future results before widening invitations.</p>
         <button type="button" className="mt-1 min-h-11 cursor-pointer text-sm font-medium underline underline-offset-4" onClick={() => { resetTrial(reviewFloor); document.getElementById("ats-trial")?.focus(); }}>Preview cutoff {reviewFloor}</button>
       </div>}
       {flat.length > 0 && <p className="mt-2"><strong>Review the evidence for {flat.map(p => p.name).join(" and ")}.</strong> All {tested.length} assessed candidates received full credit on these criteria, including all {failed.length} who failed their papers. Check what earns full credit before changing the weights.</p>}
-      <p className="mt-2">{accepted.scored === 0 ? "Keep the live cutoff for now. There are no scored hires to show whether a higher cutoff would screen out people BeGifted would hire." : "Compare hires that a trial would screen out with rejections it would screen out before choosing a cutoff."} Only candidates who reached assessment have test results.</p>
+      {accepted.scored === 0 && <p className="mt-2">Keep the live cutoff for now. There are no scored hires to show whether a higher cutoff would screen out people BeGifted would hire.</p>}
     </section>
     <section className={panel}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -150,7 +153,7 @@ function ReportBody({ report }: { report: Report }) {
         <button type="button" className="min-h-11 cursor-pointer rounded-md border px-3 text-sm font-medium hover:bg-muted" onClick={() => resetTrial(threshold)}>Reset trial</button>
       </div>
       <div className="mt-2 rounded-md bg-muted px-3 py-2 text-sm">
-        <p><strong>Preview only.</strong> Trial settings apply to this report. Hiring uses the live cutoff of {threshold} and the current weights.</p>
+        <p><strong>Preview only.</strong> Hiring keeps the live cutoff of {threshold} and the current weights.</p>
         {(trialActive || from) && <a href="/hiring/ats-outcomes#ats-trial" target="_blank" rel="noopener" className="inline-flex min-h-11 items-center font-medium underline underline-offset-4">Open saved settings in a new tab</a>}
       </div>
       <div className="my-4 grid gap-3 sm:grid-cols-3">
@@ -200,18 +203,21 @@ function ReportBody({ report }: { report: Report }) {
         })}</tbody></table>
       <div className="mt-3 text-sm" aria-live="polite">{crossed.length ? <><strong>{crossed.length} crossed the cutoff.</strong> {crossed.map(c => c.name + (c.trial >= cutoff ? " (now above or at cutoff)" : " (now below)")).join(", ")}.</> : "No candidate in this sample crosses the cutoff in this trial."}</div>
     </section>
-    <section className={panel}><h2 className={heading}>Which criteria awarded full points?</h2>
-      <p className={small}>Read each column as candidates with full credit out of scored candidates with that outcome. A subject paper tests subject knowledge. The mock provides separate evidence of teaching ability.</p>
-      {criteriaCounts.length ? <table className={table + " [&_td]:px-1 [&_th]:px-1 max-[360px]:text-xs max-[360px]:[&_td]:px-0.5 max-[360px]:[&_th]:px-0.5 sm:[&_td]:px-2 sm:[&_th]:px-2"}><thead><tr><th>Criterion</th><th>Paper pass</th><th>Paper fail</th><th>Hired</th><th>Rejected</th></tr></thead>
-        <tbody>{criteriaCounts.map(p => <tr key={p.name}><th scope="row" className="font-normal">{p.name} <span className={small}>({p.max})</span></th><td>{passed.length ? p.pass + " / " + passed.length : "—"}</td><td>{failed.length ? p.fail + " / " + failed.length : "—"}</td><td>{accepted.scored ? p.hire + " / " + accepted.scored : "—"}</td><td>{rejected.scored ? p.reject + " / " + rejected.scored : "—"}</td></tr>)}</tbody></table> : <p>No scored assessments yet.</p>}
-    </section>
+    <section className={card} aria-labelledby="ats-criteria-title"><h2 id="ats-criteria-title" className={heading + " px-4 pt-4 sm:px-6"}>Which criteria awarded full points?</h2>
+    <details className={s.more + " mt-2"}><summary>Table <span>· {criteriaCounts.length} criteria by outcome</span></summary>
+      <p>Read each column as candidates with full credit out of scored candidates with that outcome. A subject paper tests subject knowledge. The mock provides separate evidence of teaching ability.</p>
+      {criteriaCounts.length ? <div><table className={table + " text-foreground [&_td]:px-1 [&_th]:px-1 [&_th]:align-bottom sm:[&_td]:px-2 sm:[&_th]:px-2"}><thead><tr><th scope="col">Criterion</th><th scope="col">Paper pass</th><th scope="col">Paper fail</th><th scope="col">Hired</th><th scope="col">Rejected</th></tr></thead>
+        <tbody>{criteriaCounts.map(p => <tr key={p.name}><th scope="row" className="font-normal">{p.name} <span className={small}>({p.max})</span></th><td>{passed.length ? p.pass + " / " + passed.length : "—"}</td><td>{failed.length ? p.fail + " / " + failed.length : "—"}</td><td>{accepted.scored ? p.hire + " / " + accepted.scored : "—"}</td><td>{rejected.scored ? p.reject + " / " + rejected.scored : "—"}</td></tr>)}</tbody></table></div> : <p>No scored assessments yet.</p>}
+    </details></section>
     <section className={panel}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 id="candidate-evidence" tabIndex={-1} className={heading}>Candidate evidence</h2>
         <HiringReportJump id="ats-evidence-owner-link" fragment="owner-selections" className="inline-flex min-h-11 items-center text-sm underline underline-offset-4">Open owner selections</HiringReportJump>
       </div>
-      <p className={small}>{accepted.total} confirmed hires · {rejected.total} confirmed rejections · {tested.length} scored candidates with settled paper results. Expand a name to check its scores.</p>
-      <label className="mt-3 block text-sm font-medium">Find candidate by name<input type="search" value={candidateName} onChange={e => setCandidateName(e.target.value)} aria-controls="ats-candidate-list" className={select + " sm:max-w-xs"}/></label>
+      <details className={s.more + " -mx-4 mt-2 sm:-mx-6"}><summary>All {cases.length} candidates <span>· {accepted.total} confirmed hires · {rejected.total} confirmed rejections · {tested.length} scored candidates with settled paper results</span></summary>
+      <div>
+      <p>Expand a name to check its scores.</p>
+      <label className="mt-3 block text-sm font-medium text-foreground">Find candidate by name<input type="search" value={candidateName} onChange={e => setCandidateName(e.target.value)} aria-controls="ats-candidate-list" className={select + " sm:max-w-xs"}/></label>
       <div role="status" className="mt-1 text-sm text-muted-foreground">{nameQuery && (evidence.length ? evidence.length + " of " + cases.length + " candidates" : "No candidates match this name.")}</div>
       <div id="ats-candidate-list">
       {evidence.map(c => {
@@ -226,7 +232,9 @@ function ReportBody({ report }: { report: Report }) {
         </div></details>;
       })}
       </div>
+      </div>
+      </details>
     </section>
-    <p className={small}>This review applies today’s weights to the latest résumé assessments. Paper passes include current head overrides. A candidate counts once per outcome and can appear in both a paper and a final decision row. Final decisions require a matching Hire or Reject record. Excluded from the final comparison: {report.softRejected} automatic soft rejections and {report.stageOnly} stage-only records.</p>
+    <details className={card + " " + s.more + " border-t"}><summary>How it’s calculated <span>· {report.softRejected} automatic soft rejections excluded</span></summary><p>{accepted.scored > 0 && "Compare hires that a trial would screen out with rejections it would screen out before choosing a cutoff. "}Only candidates who reached assessment have test results. This review applies today’s weights to the latest résumé assessments. Paper passes include current head overrides. A candidate counts once per outcome and can appear in both a paper and a final decision row. Final decisions require a matching Hire or Reject record. Excluded from the final comparison: {report.softRejected} automatic soft rejections and {report.stageOnly} stage-only records.</p></details>
   </>;
 }

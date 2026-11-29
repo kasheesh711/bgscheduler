@@ -7,7 +7,7 @@ import { checkRubric, rubricTotals } from "./marking-sheet";
 import { paperChecks } from "./paper-check";
 import { resumeAts, settings } from "./service";
 import { highSchoolFraction, profileParts, PROFILE_CRITERIA } from "./scoring";
-import { paperBacktest, type PaperPair } from "./ats-paper-backtest";
+import { paperBacktestMemo, type PaperPair } from "./ats-paper-backtest";
 import { summarizeScores } from "./ats-trial";
 
 async function ownerPicks(db: Database) {
@@ -93,7 +93,7 @@ export async function atsOutcomes(db: Database) {
       mark:settled.reduce((sum,r)=>sum+r.percent,0)/settled.length, subjects:settled.map(r=>r.subject) });
   }
   return {
-    backtest: {pairs, paperCount, missingAts, fit:paperBacktest(pairs, dimensions.map(d=>d.weight))},
+    backtest: {pairs, paperCount, missingAts, fit:paperBacktestMemo(pairs, dimensions.map(d=>d.weight))},
     accepted: cohort("hired"), rejected: cohort("rejected"),
     cases, dimensions, picks, checkedAt: new Date().toISOString(), threshold: config.profileThreshold, softRejected: soft.total,
     stageOnly: rows.filter((row) => (row.stage === "hired" || row.stage === "rejected") && !row.confirmed).length,

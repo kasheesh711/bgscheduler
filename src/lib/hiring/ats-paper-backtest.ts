@@ -62,3 +62,18 @@ export function paperBacktest(pairs: PaperPair[], saved: number[]) {
     savedMae: held.length ? held.reduce((a,b)=>a+b.savedError,0)/held.length : null,
     baseline: held.length ? held.reduce((a,b)=>a+b.baseline,0)/held.length : null };
 }
+
+/** Single-slot memo for a pure function: while the key is unchanged, return the last result (the same object).
+ * The key holds only the numbers the function reads, never names, so this is not a candidate-data cache. */
+export function memoLast<A extends unknown[], R>(fn: (...args: A) => R, key: (...args: A) => string) {
+  let lastKey: string | undefined, last: R;
+  return (...args: A): R => {
+    const k = key(...args);
+    if (k !== lastKey) { last = fn(...args); lastKey = k; }
+    return last;
+  };
+}
+
+/** paperBacktest reads only these pair fields and their order. A 60-second poll with the same papers does not search again. */
+export const paperBacktestMemo = memoLast(paperBacktest, (pairs: PaperPair[], saved: number[]) =>
+  JSON.stringify([pairs.map(p => [p.fractions, p.penalty, p.saved, p.mark]), saved]));

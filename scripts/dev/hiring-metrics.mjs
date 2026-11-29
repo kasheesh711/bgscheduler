@@ -685,7 +685,7 @@ export async function runMetrics({ root, out, chrome }) {
         // The Overview table draws its rows as the reader scrolls near the end. The text dump holds every row, so it comes
         // from a load scrolled until no row is left to draw (then back to the top); the other measures use a fresh load.
         let fullText = null;
-        if (await page.$("[data-more-rows]")) {
+        if (await page.$("[data-more-rows]") || route === "/hiring/ats-outcomes") {
           await page.evaluate(async () => {
             for (let i = 0, more; i < 500 && (more = document.querySelector("[data-more-rows]")); i++) {
               more.scrollIntoView({ block: "end" });
@@ -694,7 +694,7 @@ export async function runMetrics({ root, out, chrome }) {
             for (const el of document.querySelectorAll("#root, #root *")) if (el.scrollTop) el.scrollTop = 0;
             window.scrollTo(0, 0);
             // Closed boxes (the funnel's stage table, chart, notes and contact details) hold facts too: the dump opens them.
-            if (location.pathname === "/hiring/current-funnel") for (const d of document.querySelectorAll("main details:not([open])")) d.open = true;
+            if (["/hiring/current-funnel", "/hiring/ats-outcomes"].includes(location.pathname)) for (const d of document.querySelectorAll("main details:not([open])")) d.open = true;
           });
           await settle(page);
           fullText = (await page.evaluate(collect, { scope: null })).text;
