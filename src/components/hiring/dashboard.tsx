@@ -348,6 +348,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     return value;
   }
   const reload = async () => { await load(true); };
+  const [retryFocus, setRetryFocus] = useState(false);
+  const clearRetryFocus = useCallback(() => setRetryFocus(false), []);
   /**
    * The list reload after a command, with the open record read beside it so the row and the panel change together.
    * If they disagree on the revision (a write landed between the two reads), the list loads once more.
@@ -756,11 +758,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
                 setRetrying(true);
                 load(true).then(() => {
                   setError("");
-                  // The list, or the open area when an empty list hides it on a laptop (Sol review, round 21).
-                  window.requestAnimationFrame(() => {
-                    const list = document.getElementById("hiring-list");
-                    (list && list.offsetParent !== null ? list : document.getElementById("open-item"))?.focus();
-                  });
+                  // HeadsScreen moves focus when it is drawn: its code can arrive after the data.
+                  setRetryFocus(true);
                 }).catch((e) => setError(e.message)).finally(() => setRetrying(false));
               }}>Try again</button>
               <p role="status">{retrying ? "Loading your hiring list…" : "If it fails again, ask BeGifted admin."}</p>
@@ -813,7 +812,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           setAssessmentVisit(id);
           setView("assessment", true);
         }} />}
-        {(view === "heads" || view === "mock") && <HeadsScreen data={data} head={view === "heads" ? data.viewerHead : undefined} open={linkedReview} reload={reload} />}
+        {(view === "heads" || view === "mock") && <HeadsScreen data={data} head={view === "heads" ? data.viewerHead : undefined} open={linkedReview} reload={reload} focusOnMount={retryFocus} onFocused={clearRetryFocus} />}
         {(view === "review" || view === "offer") && (
           <HiringReviewScreen key={view} data={data} offers={view === "offer"} linkedReview={linkedReview} reload={reload}
             onOpenEmailLog={openEmailLog}
