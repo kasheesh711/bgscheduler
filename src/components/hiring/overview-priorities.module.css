@@ -70,3 +70,5 @@
 @media(max-width:840px) { .hero,.panels {grid-template-columns:minmax(0,1fr);} .hero{gap:10px;padding:14px 16px;} .chart{border-left:0;border-top:1px solid #8cbdcc5c;padding:4px 0 0;} .panel{padding:17px 14px;} .chartRow{margin:7px 0;} }
 @media(max-width:400px) { .hero {padding:12px 14px;} .finding h2{font-size:24px;} .panel th,.panel td{padding:4px 3px;} .panel thead th{font-size:12px;} .panel tbody{font-size:12px;} }
 .disclosureRow > details > summary { padding-block: 13px; }
+/* The staffing gap joins this summary when the Capacity read lands, which wraps it to a second line on a phone: keep that line from the first paint. */
+@media (max-width: 719px) { .priorities .panelsBox > summary { min-height: calc(26px + 2lh); } }
