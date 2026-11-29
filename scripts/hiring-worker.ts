@@ -7,7 +7,7 @@ import { z } from "zod";
 import { loadEnvConfig } from "@next/env";
 import { getDb } from "../src/lib/db";
 import { hiringCandidates, hiringOutbox, hiringSettings } from "../src/lib/db/schema";
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, ne, or } from "drizzle-orm";
 import {
   LEGACY_SEEK_JOB_ID,
   configSchema,
@@ -33,6 +33,11 @@ import { connectSeek, importSeek, readSeekPhones } from "./hiring-seek";
 const phoneTried = new Set<string>();
 /** Twelve panels with the 10-second watch pause add about two minutes to a 15-minute cycle. */
 const PHONE_READS_PER_CYCLE = 12;
+/**
+ * A watch cycle that runs longer than this is taken as hung (26 Nov 2026: a dropped connection left one cycle waiting
+ * for 15 hours). The process exits and launchd KeepAlive starts a new one. Normal cycles take about 15 minutes.
+ */
+const CYCLE_LIMIT_MS = 2 * 60 * 60 * 1000;
 /** Failed phone walks in a row for each closed ad. After three, that ad is left alone until the worker restarts. */
 const phoneWalkFailures = new Map<string, number>();
 
@@ -89,7 +94,9 @@ async function main() {
       const others = await db
         .select({ key: hiringOutbox.key })
         .from(hiringOutbox)
-        .where(and(inArray(hiringOutbox.status, ["pending", "failed", "uncertain", "processing"]), ne(hiringOutbox.key, key)));
+        // A pending row held until later (a rejection waiting for 18:00) is not in the way.
+        .where(and(inArray(hiringOutbox.status, ["pending", "failed", "uncertain", "processing"]), ne(hiringOutbox.key, key),
+          or(ne(hiringOutbox.status, "pending"), isNull(hiringOutbox.nextAttemptAt), lte(hiringOutbox.nextAttemptAt, new Date()))));
       const refusal = sendOneRefusal(candidate?.stage, await form(), others.map((o) => o.key));
       if (refusal) throw new Error(refusal);
       const { sent } = await requestDelivery({ mode: "one", key });
@@ -97,6 +104,13 @@ async function main() {
       return;
     }
     do {
+      const hung =
+        mode === "--watch"
+          ? setTimeout(() => {
+              console.error("A worker cycle ran over two hours. The worker stops so that launchd starts it again.");
+              void killChildren(children).finally(() => process.exit(1));
+            }, CYCLE_LIMIT_MS)
+          : undefined;
       try {
         const { config } = await settings(db);
         // A stored config that breaks a rule stops the worker with a message Kevin can act on. A save repairs it.
@@ -230,6 +244,8 @@ async function main() {
           .catch(() => {});
         if (mode === "--once") throw new Error(message);
         console.error(message);
+      } finally {
+        clearTimeout(hung);
       }
       if (mode === "--watch" && !stop)
         for (let i = 0; i < 90 && !stop; i++)

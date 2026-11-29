@@ -3,12 +3,14 @@ import { getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pg-proxy";
 import * as schema from "@/lib/db/schema";
 import type { Database } from "@/lib/db";
-import { DEFAULT_WEIGHTS, type HiringConfig } from "../model";
+import { type HiringConfig } from "../model";
 import type { Assessment } from "../scoring";
 import { callEntries, callQueue, preScreenEntries, preScreenQueue, type FormCandidate } from "../queue";
 import { RUBRIC_ITEMS } from "../marking-sheet";
 import { briefView, dashboard, NOT_BLANK_PATTERN } from "../service";
 import { bookingToken } from "../tokens";
+// The weights before the high-school part (24 Nov 2026). These tests pin scores made with them.
+const DEFAULT_WEIGHTS = { degree: 10, subject: 10, curriculum: 20, teaching: 20, english: 20, prestige: 20, school: 0 };
 
 const assessment = (result: "met" | "partial"): Assessment => ({
   criteria: (["degree", "subject", "curriculum", "teaching", "english"] as const).map((id) => ({
@@ -23,6 +25,9 @@ const assessment = (result: "met" | "partial"): Assessment => ({
 });
 const row = (id: string, a: Assessment | null, createdAt: string): FormCandidate => ({
   id,
+  stage: "new",
+  broughtBackAt: null,
+  softRejectedFrom: null,
   createdAt: new Date(createdAt),
   email: `${id}@example.com`,
   previouslyContacted: false,
@@ -32,6 +37,7 @@ const row = (id: string, a: Assessment | null, createdAt: string): FormCandidate
   queueManual: null,
   callReview: null,
   callInvited: false,
+  callBooked: false,
 });
 const config = {
   callThreshold: 80,
@@ -70,6 +76,9 @@ function fakeDb(answer: unknown[][] = []) {
 }
 const driverRows = rows.map((r) => [
   r.id,
+  r.stage,
+  r.broughtBackAt,
+  r.softRejectedFrom,
   r.createdAt.toISOString().replace("T", " ").replace("Z", "+00"),
   r.email,
   r.previouslyContacted,
@@ -111,7 +120,11 @@ describe("dashboard reads", () => {
     expect(onsite).toBeDefined();
     expect(onsite).not.toMatch(/"profile_text"|"profile_assessment"/);
     // Only people first seen in the funnel window count, so older audit rows are not read.
-    expect(log.find((q) => q.includes('from "hiring_audit" where') && q.includes('"action" in'))).toMatch(/"created_at" >= \$\d+/);
+    expect(log.some((q) => q.includes('from "hiring_audit" where') && q.includes('"action" in') && /"created_at" >= \$\d+/.test(q))).toBe(true);
+    // Gift's list needs only who has a final review packet, never the packet.
+    const packets = log.find((q) => q.startsWith('select "candidate_id" from "hiring_audit"'));
+    expect(packets).toBeDefined();
+    expect(packets).not.toMatch(/"detail"/);
     // Wave 1 holds every read; visitClashes may add one more. Before the change it was about 17.
     expect(waves()).toBeLessThanOrEqual(2);
   });
@@ -130,7 +143,7 @@ describe("brief score status", () => {
     const start = "2026-11-22T05:00:00Z";
     const end = "2026-11-22T06:00:00Z";
     const booking = { id, candidateId: id, subjects: ["Mathematics"], startTime: start, endTime: end };
-    const rubric = { items: Object.fromEntries(RUBRIC_ITEMS.map((key) => [key, 8])), checksDone: complete ? true : null };
+    const rubric = { items: { ...Object.fromEntries(RUBRIC_ITEMS.map((key) => [key, 8])), ...(complete ? {} : { accuracy: null }) } };
     const result = { id, bookingId: id, source: "ai", status, rubric };
     const driverRow = (table: typeof schema.hiringBookings | typeof schema.hiringMockResults, values: Record<string, unknown>) =>
       Object.keys(getTableColumns(table)).map((key) => values[key] ?? null);

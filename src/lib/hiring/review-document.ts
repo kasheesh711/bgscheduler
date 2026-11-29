@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { ITEM_MAX, RUBRIC, rubricItems, rubricTotals, type LevelResult } from "./marking-sheet";
 import { STRESS_ELEMENTS } from "./rubric-guide";
 import type { ReviewPacket } from "./final-review";
-import { VALUE } from "./scoring";
+import { PROFILE_CRITERIA, VALUE } from "./scoring";
 
 const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (char) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
@@ -14,7 +14,7 @@ const percent = (value: number) => Math.min(100, Math.max(0, value));
 const chip = (result: LevelResult, passLabel = "Pass") => `<span class="chip ${result === "passed" ? "pass" : result === "not_passed" ? "below" : ""}">${{
   passed: passLabel, not_passed: "Below pass", pass_mark_missing: "No pass mark", not_done: "Not done",
 }[result]}</span>`;
-const criterionNames = { degree: "Degree", subject: "Subject", curriculum: "Curriculum", teaching: "Teaching", english: "English" };
+const criterionNames = PROFILE_CRITERIA;
 const criterionResults = { met: "Met", partial: "Partly", not_met: "Not met", unknown: "Unknown" };
 const stackColors = ["#2a78d6", "#eb6834", "#199e70", "#c98400", "#d96a97", "#008300"];
 
@@ -64,12 +64,14 @@ function atsBreakdown(ats: ReviewPacket["evidence"]["ats"], atsScore: string) {
   const { weights, prestige, penalty } = ats;
   if (!weights || prestige === undefined || penalty === undefined) return "";
   const parts = Object.entries(criterionNames).map(([id, name]) => {
-    const max = weights[id as keyof typeof weights];
+    const max = weights[id as keyof typeof criterionNames];
     const criterion = ats.criteria.find((entry) => entry.id === id);
     const result = criterion?.result ?? "unknown";
     return { name, status: criterionResults[result], max, earned: max * VALUE[result], evidence: criterion?.evidence };
   });
-  parts.push({ name: "School", status: "", max: weights.prestige, earned: weights.prestige * prestige, evidence: undefined });
+  parts.push({ name: "University", status: "", max: weights.prestige, earned: weights.prestige * prestige, evidence: undefined });
+  // A packet stored before the high-school part has no weight for it and keeps its old rows.
+  if (weights.school) parts.push({ name: "High school", status: "", max: weights.school, earned: weights.school * (ats.school ?? 0), evidence: undefined });
   const gross = parts.reduce((sum, part) => sum + part.earned, 0);
   const barWidth = 304;
   const barX = (value: number) => 8 + barWidth * percent(value) / 100;
@@ -132,8 +134,8 @@ export async function reviewDocument(packet: ReviewPacket, resume: string, paper
   const atsValue = Math.round(ats.score * 10) / 10;
   const atsScore = atsValue.toFixed(1);
   const breakdown = atsBreakdown(ats, `${atsScore} / 100`);
-  const paperPercent = sheet.max ? Math.round(sheet.total / sheet.max * 10_000) / 100 : 0;
-  const levels = sheet.levels.filter(({ max }) => max > 0);
+  const paperPercent = sheet?.max ? Math.round(sheet.total / sheet.max * 10_000) / 100 : 0;
+  const levels = sheet?.levels.filter(({ max }) => max > 0) ?? [];
   const paperTarget = levels.length === 1 ? levels[0].passPercent : null;
   return `<!doctype html>
 <html lang="en" data-begifted-look="private-office"><head><meta charset="utf-8">
@@ -145,6 +147,7 @@ export async function reviewDocument(packet: ReviewPacket, resume: string, paper
 :root{--page:#f7f3ec;--surface:#fffcf7;--ink:#17243b;--muted:#515e6d;--line:#ded8ce;--accent:#ff7518}
 *{box-sizing:border-box}body{max-width:800px;margin:0 auto;padding:40px 24px 56px;background:var(--page);color:var(--ink);font:15px/1.5 Geist,Arial,sans-serif;overflow-wrap:anywhere}
 header{padding-bottom:22px;border-bottom:1px solid var(--line)}
+[data-inline] body{padding:14px 20px 40px}[data-inline] header{padding-bottom:10px}[data-inline] img{width:104px}[data-inline] .eyebrow{margin-top:8px}[data-inline] h1{font-size:30px;margin:6px 0 2px}[data-inline] .candidate{font-size:18px;margin:2px 0 0}[data-inline] section{padding:16px 0}[data-terms] .offerLink,[data-terms] #offer{display:none}.files .jump{display:none}[data-inline] .files .jump{display:inline-flex}[data-inline] .summary{display:flex;flex-direction:column}[data-inline] .summary>h2{order:-2}[data-inline] .summary>.files{order:-1;margin:0 0 12px}
 img{width:145px;height:auto}h1{font-size:clamp(32px,7vw,53px);font-weight:400;line-height:1.08;letter-spacing:-.035em;margin:16px 0 8px}em{font-style:normal}
 .candidate{font-size:21px}h2{font-size:22px;margin:0 0 12px;break-after:avoid}h3{font-size:15px;margin:0;break-after:avoid}
 p{margin:7px 0}section{padding:22px 0;border-bottom:1px solid var(--line)}
@@ -245,16 +248,17 @@ summary{width:fit-content;min-height:44px;padding:10px 0;cursor:pointer}details 
 <header><img alt="BeGifted Education" src="data:image/png;base64,${logo}">
 <p class="eyebrow">Confidential</p>
 <h1>Hiring <em>review</em></h1>
-<p class="candidate">${escape(value.name)}</p><p>${escape(value.subject)} tutor</p><p class="meta">Submitted ${date(packet.at)} by ${escape(packet.author)}</p></header>
-<section><h2>Assessment summary</h2><div class="tiles">
+<p class="candidate">${escape(value.name)}</p><p>${escape(value.subject)} tutor</p><p class="meta">${packet.id === "draft" ? "Preview. Not sent to Gift." : `Submitted ${date(packet.at)} by ${escape(packet.author)}`}</p>
+<p class="offerLink"><a href="#offer" target="_self">View offer terms ↓</a></p></header>
+<section class="summary"><h2>Assessment summary</h2><div class="tiles">
 <div class="tile"><h3>ATS</h3>${gauge(atsValue, " / 100", null, atsScore)}</div>
-<div class="tile"><h3>Paper</h3>${gauge(paperPercent, "%", paperTarget)}
+<div class="tile"><h3>Paper</h3>${sheet ? `${gauge(paperPercent, "%", paperTarget)}
 <p class="paper-detail num"><span>${escape(sheet.total)} / ${escape(sheet.max)}</span>${chip(sheet.result, levels.length > 1 ? "Level passed" : "Pass")}</p>
-${paperTarget === null ? "" : `<p class="paper-detail meta">Pass mark ${escape(paperTarget)}%</p>`}</div>
+${paperTarget === null ? "" : `<p class="paper-detail meta">Pass mark ${escape(paperTarget)}%</p>`}` : `<p>Paper waived</p><p>${escape(value.paperWaiver?.reason ?? "")}</p>`}</div>
 <div class="tile"><h3>Mock</h3>${gauge(mockTotals.percent, "%")}${mockTotals.max === 100 ? "" : `<p class="paper-detail num">${escape(mockTotals.total)} / ${escape(mockTotals.max)}</p>`}</div>
-<div class="tile head-tile"><h3>Head</h3><p><strong>Yes</strong> · ${escape(recommendation.head)}</p></div>
+<div class="tile head-tile"><h3>Head</h3><p><strong>Yes</strong> · ${escape(recommendation.head).replace(/ /g, "&nbsp;")}</p></div>
 </div><p class="guide"><span role="group" aria-label="Score guide">Strong ≥80 · Fair 60 to under 80 · Low &lt;60</span></p>${recommendation.reason ? `<p class="copy">${escape(recommendation.reason)}</p>` : ""}
-<div class="files"><a href="${escape(resume)}">Original résumé</a><a href="${escape(paper)}">Marked exam</a></div></section>
+<div class="files"><a href="${escape(resume)}">Original résumé</a>${sheet ? `<a href="${escape(paper)}">Marked exam</a>` : ""}<a class="jump" href="#paper-results" target="_self">Paper results ↓</a><a class="jump" href="#mock-scores" target="_self">Mock scores ↓</a></div></section>
 <section><h2>${breakdown ? "ATS breakdown" : "Initial ATS assessment"}</h2>
 ${breakdown || `${radar(ats.criteria)}
 <div class="evidence-list">
@@ -267,12 +271,13 @@ ${ats.criteria.map(({ id, result, evidence }) => {
     ? `<div><details><summary>${title} evidence${status}</summary><p class="copy">${escape(evidence)}</p></details></div>`
     : `<div><strong>${title}</strong>${status}</div>`;
 }).join("")}</div>`}</section>
-<section><h2>Paper by level</h2>
+<section id="paper-results"><h2>${sheet ? "Paper by level" : "Paper waiver"}</h2>
+${value.paperWaiver ? `<p>${escape(value.paperWaiver.subject)} · ${escape(value.paperWaiver.by)} · ${escape(value.paperWaiver.at)}</p><p>${escape(value.paperWaiver.reason)}</p>` : ""}
 ${levels.map((level) => `<div class="metric">
 <p class="label"><span>${escape(level.level)}</span><span class="num">${escape(level.scored)} / ${escape(level.max)} · ${escape(level.percent)}%</span></p>
 ${bullet(level.scored / level.max * 100, level.passPercent)}
 <p class="paperNote">${chip(level.result)}${level.passPercent === null ? "" : `<span class="meta num">Pass mark ${escape(level.passPercent)}%</span>`}</p></div>`).join("")}</section>
-<section class="mock-section"><h2>Mock teaching rubric</h2>
+<section id="mock-scores" class="mock-section"><h2>Mock teaching rubric</h2>
 <div class="mock-row mock-axis" aria-hidden="true"><div class="axis-labels">
 ${mockTicks.map((tick) => `<span style="left:${mockX(tick) / 120 * 100}%">${tick}</span>`).join("")}</div></div>
 ${RUBRIC.filter(({ items }) => items.some(([id]) => mockUsed.has(id))).map(({ part, items }) => {
@@ -283,11 +288,10 @@ ${items.map(([id, label]) => `<div class="mock-row mock-item">
 <span>${escape(label)}</span><div class="plot">${mockPlot(mock.rubric.items[id] ?? null)}</div><span class="num">${escape(mock.rubric.items[id] ?? "—")} / ${ITEM_MAX}</span>
 </div>`).join("")}</div>`;
 }).join("")}
-${mockUsed.has("hygiene") ? `<p class="meta">Stress Test ticks: ${escape(STRESS_ELEMENTS.filter(({ key }) => mock.rubric.stressTest?.[key]).map(({ label }) => label).join("; ") || "none")}</p>
-<p class="meta">School's required checks completed: ${mock.rubric.checksDone === true ? "Yes" : mock.rubric.checksDone === false ? "No" : "Not recorded"}</p>` : ""}
+${mockUsed.has("hygiene") ? `<p class="meta">Stress Test ticks: ${escape(STRESS_ELEMENTS.filter(({ key }) => mock.rubric.stressTest?.[key]).map(({ label }) => label).join("; ") || "none")}</p>` : ""}
 <p class="copy">${escape(mock.rubric.comments)}</p></section>
-<section><h2>Pre-screen call</h2><p class="meta">${value.call ? `Call result recorded ${date(value.call)}` : "Call notes supplied by HR"}</p>
+<section><h2>${value.call ? "Pre-screen call" : "Behavioural assessment"}</h2><p class="meta">${value.call ? `Call result recorded ${date(value.call)}` : "Written for the final review"}</p>
 <p class="copy">${escape(packet.behavioral)}</p></section>
-<section><h2>Proposed offer letter</h2><p class="copy">${escape(packet.offer)}</p></section>
+<section id="offer"><h2>Proposed offer letter</h2><p class="copy">${escape(packet.offer)}</p></section>
 </main></body></html>`;
 }

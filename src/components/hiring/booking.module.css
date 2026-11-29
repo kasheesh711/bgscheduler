@@ -1,5 +1,7 @@
 /* Candidate booking page. Its own look on purpose (owner request, 11 Nov 2026): it does not follow the app theme. */
 .page {
+  /* A focused field scrolls clear of the sticky bar at the bottom (Sol r26). */
+  scroll-padding-block: 16px 140px;
   --paper: #f6f1e7;
   --card: #fffdf8;
   --ink: #14213d;
@@ -15,6 +17,8 @@
   --serif: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
   --mono: var(--font-jetbrains-mono), ui-monospace, monospace;
   height: 100%;
+  /* One background however short the content is (Opus r5). */
+  min-height: 100dvh;
   overflow-y: auto;
   background: var(--paper);
   color: var(--ink);
@@ -67,6 +71,8 @@
 }
 .title {
   margin-top: 18px;
+  /* Lining figures, so "R1" never reads as "Rı" in Cormorant (Opus r10). */
+  font-variant-numeric: lining-nums;
   font-family: var(--serif);
   font-size: clamp(38px, 9vw, 56px);
   font-weight: 500;
@@ -126,6 +132,67 @@
   .hero[data-brief] + .sheet {
     max-width: 880px;
   }
+}
+/* The head's paper check shows the paper beside the marks, so it uses the full width. */
+@media (min-width: 1024px) {
+  .hero[data-wide] .heroInner,
+  .hero[data-wide] + .sheet {
+    max-width: 1440px;
+  }
+}
+/* Inside the head's Hiring screen (embed=1) there is no hero: the sheet starts at the top and uses the pane's width. */
+.page[data-bare] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: transparent;
+}
+.page[data-bare] .sheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  max-width: none;
+  margin-top: 0;
+  padding: 0;
+}
+/* No frame, and the facts on one line, so the paper and the marks start near the top (Kevin: "so much white space"). */
+.page[data-bare] .card {
+  flex: 1;
+  min-height: 0;
+  gap: 14px;
+  padding: 14px 20px 32px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+.page[data-bare] .card > .facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 20px;
+}
+.page[data-bare] .card > .facts .answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.page[data-bare] .card > .facts .answers > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.page[data-bare] .card > .facts .answers dd {
+  margin: 0;
+}
+.page[data-bare] .card > .facts .ghost {
+  width: auto;
+  min-height: 44px;
+  padding: 0 14px;
+}
+.page[data-bare] .stepTitle {
+  font-size: 20px;
 }
 @keyframes rise {
   from {
@@ -207,117 +274,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.briefVisit {
-  gap: 12px;
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--paper);
-}
-.briefVisit > :first-child dd {
-  color: var(--ink);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-.briefDetails {
-  gap: 8px 16px;
-}
-@media (min-width: 360px) {
-  .briefVisit {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  }
-  .briefDetails {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.page a.jumpLink {
-  min-height: 44px;
-  text-decoration: none;
-}
-:is(.preScreen, .criterionScore > details) > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
-  list-style: none;
-  cursor: pointer;
-}
-:is(.preScreen, .criterionScore > details) > summary::-webkit-details-marker {
-  display: none;
-}
-:is(.preScreen, .criterionScore > details) > summary::after {
-  content: "";
-  width: 9px;
-  height: 9px;
-  margin-right: 4px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(45deg);
-}
-:is(.preScreen, .criterionScore > details)[open] > summary {
-  margin-bottom: 12px;
-}
-:is(.preScreen, .criterionScore > details)[open] > summary::after {
-  transform: rotate(225deg);
-}
 .facts:global(#scores) {
   scroll-margin-top: max(16px, env(safe-area-inset-top, 0px));
-}
-.rubricPart,
-.criterionScore {
-  display: grid;
-  min-width: 0;
-  gap: 6px;
-}
-.criterionScore > legend {
-  margin-bottom: 2px;
-}
-@media (min-width: 1024px) {
-  .criterionScore {
-    grid-template-columns: minmax(0, 1fr) 380px;
-    align-items: center;
-    gap: 12px;
-  }
-  .criterionScore > legend {
-    /* Place the legend in the grid. */
-    float: left;
-    margin-bottom: 0;
-  }
-}
-.scoreTiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(44px, 1fr));
-  gap: 6px;
-}
-.scoreRow {
-  grid-template-columns: repeat(5, minmax(44px, 1fr));
-  gap: 4px;
-  max-width: 380px;
-}
-.scoreTile {
-  position: relative;
-  display: grid;
-  place-items: center;
-  min-height: 44px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.scoreTile:has(input:enabled):hover {
-  border-color: var(--ink);
-}
-.scoreTile:has(input:disabled) {
-  cursor: default;
-  opacity: 0.65;
-}
-.scoreTile[data-band] {
-  border-color: var(--muted);
-}
-.scoreTile:has(input:checked) {
-  border-color: var(--ink);
-  background-color: var(--ink);
-  color: #fff;
 }
 @media (max-width: 360px) {
   .hero[data-brief] + .sheet .card {
@@ -452,16 +410,14 @@
     box-shadow: 0 0 0 8px rgb(31 122 77 / 0);
   }
 }
+/* Four weeks of dates wrap into rows, so no date is hidden off-screen. */
 .days {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
   gap: 8px;
-  margin: 0 -18px;
-  padding: 2px 18px 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: 2px 0 6px;
 }
 .day {
-  flex: 1 0 56px;
   display: grid;
   justify-items: center;
   gap: 0;
@@ -564,6 +520,10 @@
 textarea.input {
   padding: 12px 16px;
 }
+input[type="file"].input {
+  padding: 13px 16px;
+  font-size: 15px;
+}
 .input:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -627,7 +587,6 @@ textarea.input {
 .day:focus-visible,
 .button:focus-visible,
 .ghost:focus-visible,
-.preScreen > summary:focus-visible,
 .page a:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -661,7 +620,8 @@ textarea.input {
   width: 22px;
   height: 22px;
   margin-top: 1px;
-  border: 1.5px solid #b8ae98;
+  /* 3:1 against white (WCAG 1.4.11, Opus r13). */
+  border: 1.5px solid #8f8571;
   border-radius: 7px;
   background: #fff;
   color: transparent;
@@ -710,17 +670,13 @@ textarea.input {
   margin: 0 -18px;
   padding: 14px 18px;
   border-block: 1px solid var(--line);
-  background: rgb(255 253 248 / 0.92);
-  backdrop-filter: blur(8px);
+  /* Solid: WebKit showed the content through a translucent bar (Opus r6). */
+  background: var(--card);
 }
 @media (min-width: 640px) {
   .confirm {
     margin: 0 -32px;
     padding: 18px 32px;
-  }
-  .days {
-    margin: 0;
-    padding: 2px 0 6px;
   }
 }
 .summary {
@@ -769,6 +725,10 @@ textarea.input {
 }
 .ghost:hover:not(:disabled) {
   background: #f1ebde;
+}
+.button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: progress;
 }
 .button:disabled,
 .ghost:disabled {
@@ -833,6 +793,12 @@ textarea.input {
   color: var(--muted);
   text-align: center;
 }
+/* The LINE link is a full 44 px target, also when it stands alone on its line (Sol r29). */
+.help a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
 
 /* Booked visit: a ticket. */
 .ticket {
@@ -855,6 +821,7 @@ textarea.input {
   background: rgb(255 255 255 / 0.06);
 }
 .ticketDate b {
+  font-variant-numeric: lining-nums tabular-nums;
   font-family: var(--serif);
   font-size: 46px;
   font-weight: 600;
@@ -946,11 +913,6 @@ textarea.input {
 }
 
 /* The heading inside the pre-screen summary keeps the summary look. */
-.summaryHeading {
-  display: inline;
-  margin: 0;
-  font: inherit;
-}
 
 .page[data-brief] {
   scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
@@ -961,67 +923,18 @@ textarea.input {
 .page[data-brief] .note {
   font-size: 14px;
 }
-.page[data-brief] :is(.answers dd, .criterionScore summary, .ghost, .success, .alert, textarea) {
+.page[data-brief] :is(.answers dd, .ghost, .success, .alert, textarea) {
   font-size: 16px;
-}
-.page[data-brief] .briefVisit > :first-child dd {
-  font-size: 20px;
 }
 .page[data-brief] p.success {
   display: block;
 }
-.criterionScore label:has(input[type="checkbox"]) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  color: var(--ink);
-  font-size: 16px;
-}
-.page[data-brief] .criterionScore input[type="checkbox"] {
-  appearance: none;
-  display: grid;
-  place-content: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--ink);
-  border-radius: 6px;
-  background: var(--paper);
-}
-.page[data-brief] .criterionScore input[type="checkbox"]:checked {
-  background: var(--ink);
-}
-.page[data-brief] .criterionScore input[type="checkbox"]:checked::after {
-  content: "";
-  width: 7px;
-  height: 12px;
-  border: solid var(--paper);
-  border-width: 0 2px 2px 0;
-  transform: translateY(-1px) rotate(45deg);
-}
 @media (forced-colors: active) {
   /* The radio is hidden, so the chosen tile must carry the system selection colours. */
-  .scoreTile:has(input:checked) {
-    forced-color-adjust: none;
-    border-color: Highlight;
-    background: Highlight;
-    color: HighlightText;
-  }
   /* forced-color-adjust: none keeps the navy ring too, which cannot be seen on a dark canvas. */
-  .page[data-brief] .scoreTile:has(> input:checked:focus) {
-    outline-color: CanvasText;
-  }
-  .page[data-brief] .criterionScore input[type="checkbox"] {
-    appearance: auto;
-  }
-  .page[data-brief] .criterionScore input[type="checkbox"]:checked::after {
-    content: none;
-  }
 }
 /* Leave space for the sticky Send bar when the browser scrolls a control into view. */
-.page[data-brief] :is(input, select, textarea, button, summary, .scoreRow, .scoreTile, .criterionScore) {
+.page[data-brief] :is(input, select, textarea, button, summary) {
   scroll-margin-bottom: 16px;
 }
 .page[data-brief] :is(a, button, select, textarea, summary, label):is(:focus, :has(> input:focus)) {
@@ -1030,4 +943,34 @@ textarea.input {
 }
 .page:not([data-brief]) :is(input, select, textarea, button):focus-visible {
   scroll-margin-bottom: 200px;
+}
+
+/* The candidate pages with a side rail (candidate.module.css .layout) use more of a wide screen. */
+@media (min-width: 1024px) {
+  .page:has([data-wide-layout]) .heroInner,
+  .page:has([data-wide-layout]) .sheet {
+    max-width: 1040px;
+  }
+  .page:has([data-wide-layout]) .card {
+    padding: 40px 44px;
+  }
+}
+@media (max-width: 359px) {
+  .title {
+    font-size: 34px;
+  }
+}
+
+/* A bar that ends the card fills to the card's bottom edge: no rule over an empty strip (Opus r10). */
+@media (max-width: 1023px) {
+  .card > [data-wide-layout]:last-child [data-confirm]:last-child {
+    margin-bottom: -22px;
+    border-bottom: 0;
+    border-radius: 0 0 24px 24px;
+  }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  .card > [data-wide-layout]:last-child [data-confirm]:last-child {
+    margin-bottom: -32px;
+  }
 }

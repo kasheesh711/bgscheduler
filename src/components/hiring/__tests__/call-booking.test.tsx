@@ -4,7 +4,7 @@ import { BookingShell, CallBooking } from "../booking";
 
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 
-const LINE = "https://lin.ee/OjMHF41";
+const LINE = "https://line.me/R/ti/p/@699fovgg";
 // Thursday 5 November 2026, 09:00 and 09:15 in Bangkok, and Friday 09:00. R1 lasts 30 minutes.
 const slots = [
   { date: "2026-11-05", start: "2026-11-05T02:00:00.000Z", end: "2026-11-05T02:30:00.000Z" },
@@ -26,7 +26,7 @@ const page = (patch = {}) => renderToStaticMarkup(<CallBooking token="t" view={v
 describe("CallBooking", () => {
   it("offers the days, the times of the first day, and a required backup phone field; the button waits for both", () => {
     const html = page();
-    expect(html).toContain("R1: HR Interview");
+    expect(html).toContain("Video call");
     expect(html).toContain("30 minutes on Google Meet with our HR team");
     expect(html).toContain("Google Meet link");
     expect(html).toContain("2 times");
@@ -34,9 +34,9 @@ describe("CallBooking", () => {
     expect(html).toContain(">09:00<");
     expect(html).toContain(">09:15<");
     expect(html).toMatch(/<input[^>]*type="tel"[^>]*required/);
-    expect(html).toContain("Your phone number (backup)");
+    expect(html).toContain("Your phone number");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Confirm R1 interview<\/button>/);
-    expect(html).toContain("contact BeGifted on LINE");
+    expect(html).toContain("Contact BeGifted on LINE");
   });
 
   it("shows a booked R1 interview with one move, and no form until the candidate asks to move", () => {

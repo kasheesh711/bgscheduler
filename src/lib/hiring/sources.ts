@@ -40,7 +40,7 @@ const OLD_FLOW_STAGES: Stage[] = ["paper_invited", "paper_booked", "paper_passed
  * them. A separate mock can use an older stage name after an app-booked onsite paper.
  */
 export const isNewFlow = (candidate: { stage: Stage; visitSubject?: string | null }, appFormSent: boolean) =>
-  NEW_FLOW_STAGES.includes(candidate.stage) ||
+  candidate.stage === "mock_invited" || NEW_FLOW_STAGES.includes(candidate.stage) ||
   (!!candidate.visitSubject && OLD_FLOW_STAGES.includes(candidate.stage)) ||
   (appFormSent && !OLD_FLOW_STAGES.includes(candidate.stage));
 
@@ -475,6 +475,8 @@ export async function syncTracker(db: Database, config: HiringConfig) {
         .where(eq(s.hiringCandidates.email, email))
         .for("update");
       if (existing) {
+        // An answer given on the booking page stays: booking may already be open on it, and the checks ran on it.
+        if (existing.preScreen?.sourceRow === 0) return;
         // A stored subject choice survives a sheet read that cannot see it (the header was renamed or an older worker).
         const pre: PreScreen =
           existing.preScreen?.testSubject && !read.testSubject ? { ...read, testSubject: existing.preScreen.testSubject } : read;

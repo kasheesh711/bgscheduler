@@ -47,7 +47,7 @@ describe("candidate emails keep their facts", () => {
     for (const part of [email.text, email.html]) {
       expect(part).toContain("Congratulations");
       expect(part).toContain("30 minutes, Google Meet video call");
-      expect(part).toContain("Monday to Friday, 09:00–18:00 (Bangkok time)");
+      expect(part).toContain("Monday to Friday, 13:15–18:00 (Bangkok time)");
       expect(part).toContain("https://bgscheduler.vercel.app/hiring/book/r1");
       expect(part).toContain("How our process works");
       for (const step of ["R1: HR Interview", "Pre-screening questions and visit booking", "Onsite visit: the test", "R2: Final round mock teaching", "Offer"])
@@ -91,16 +91,17 @@ describe("candidate emails keep their facts", () => {
     expect(reminder.subject).toBe("Reminder: book your BeGifted onsite visit");
     expect(reminder.text).not.toContain("Link closes");
     for (const e of [invite, reminder]) {
-      expect(e.text).toContain("Visit: A 2-hour test. If you pass, a 1-hour mock teaching interview on the same day");
-      expect(e.text).toContain("1. Arrive at your booked time\nPlease arrive 10 minutes early.");
-      expect(e.text).toContain("3. We grade your test\nGrading takes 5 to 10 minutes.");
-      expect(e.text).toContain("5. If you pass: mock teaching interview");
+      // Two-day visit (Kevin, 24 Nov 2026): the test any day of the week, the mock teaching on a later weekday.
+      expect(e.text).toContain("Test and mock teaching: A 2-hour test (Monday to Sunday). If you pass, a 1-hour final-round mock teaching interview on the same day or a later day (Monday to Friday)");
+      expect(e.text).toContain("1. The test\nPlease arrive 10 minutes early.");
+      expect(e.text).toContain("3. If you pass: final round mock teaching");
+      expect(e.text).toContain("If you do not pass the test, we cancel this booking.");
       expect(e.text).toContain("What to bring:\n• Photo ID (passport or ID card)\n• Pens\n• A calculator, if your subject uses one");
       expect(e.text).toContain("prepare one lesson in Physics");
-      expect(e.html).toContain("Complete the test");
+      expect(e.html).toContain("If you pass: final round mock teaching");
       expect(e.html).toContain("Photo ID (passport or ID card)");
       expect(e.text).toContain("Location: Gaysorn Amarin Tower");
-      expect(e.text).toContain("Book your visit:\nhttps://bgscheduler.vercel.app/hiring/book/t");
+      expect(e.text).toContain("Book your two times:\nhttps://bgscheduler.vercel.app/hiring/book/t");
       expect(e.text).not.toContain("We will contact you after we grade your paper.");
     }
   });

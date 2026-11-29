@@ -10,7 +10,7 @@ import { hiringEmailAssetUrl, teacherEmailLogoUrl, type HIRING_EMAIL_ASSET_FILES
 import { teacherEmailPublicBaseUrl } from "@/lib/teacher-emails/config";
 import type { Subject } from "./model";
 
-export const HIRING_LINE_URL = "https://lin.ee/OjMHF41";
+export const HIRING_LINE_URL = "https://line.me/R/ti/p/@699fovgg";
 
 const CAMBRIDGE = "https://www.cambridgeinternational.org/programmes-and-qualifications/";
 const syllabus = (title: string, slug: string): EmailResource => ({
@@ -110,7 +110,13 @@ export function mockPrep(subject: string): { paragraphs: string[]; links: EmailR
   };
 }
 
-export const VISIT_LENGTH = "A 2-hour test. If you pass, a 1-hour mock teaching interview on the same day";
+export const VISIT_LENGTH = "A 2-hour test (Monday to Sunday). If you pass, a 1-hour final-round mock teaching interview on the same day or a later day (Monday to Friday)";
+/** A "two-day" visit (Kevin, 24 Nov 2026): the test first, then the final-round mock teaching on the same day (after grading) or a later day. Both are booked together. */
+export const TWO_DAY_STEPS: CompanySection[] = [
+  { heading: "The test", paragraphs: ["Please arrive 10 minutes early. The test is on paper and takes 2 hours. It is closed book: no notes and no phone."] },
+  { heading: "We grade your test", paragraphs: ["We tell you the result before your mock teaching."] },
+  { heading: "If you pass: final round mock teaching", paragraphs: ["A 1-hour mock teaching interview with the head of your subject, on the same day or a later day. Prepare your lesson before your test day. If you do not pass the test, we cancel this booking."] },
+];
 /** The visit day, in order (Kevin, 22 Nov 2026). The mock takes place only after a pass, on the same day. */
 export const VISIT_STEPS: CompanySection[] = [
   { heading: "Arrive at your booked time", paragraphs: ["Please arrive 10 minutes early."] },
@@ -248,4 +254,21 @@ export function hiringEmailHtmlFromText(subject: string, text: string, ...action
     { subject, preheader, title: subject, name: "", paragraphs: [] },
     [{ kind: "copy", paragraphs: paragraphs.flatMap((p) => p.split("\n")) }, ...actions.map((action) => ({ kind: "action" as const, action }))],
   );
+}
+
+/** Kevin, 24 Nov 2026: a paper below the pass mark gets this result email at once, with no person's Send. */
+export function paperResultEmail(input: { name: string; subject: string; checkedByHead: boolean; mockCancelled: boolean }) {
+  return hiringEmail({
+    subject: "Your BeGifted test result",
+    preheader: `The result of your ${input.subject} test at BeGifted.`,
+    title: "Your test result",
+    hero: "visit",
+    name: input.name,
+    paragraphs: [
+      `Thank you for taking the BeGifted ${input.subject} test.`,
+      `We marked your paper carefully${input.checkedByHead ? ", and the head of the subject checked it a second time" : ""}. Your score did not reach our pass mark, so we will not continue with your application at this time.`,
+      ...(input.mockCancelled ? ["We cancelled your mock teaching booking. You do not need to come back for it."] : []),
+      "Thank you for the time you gave to your application. We wish you every success.",
+    ],
+  });
 }

@@ -5,6 +5,7 @@ import type { CompletionEvidence, CoverageRevision, LeaveInterpretation, WorkStu
 import {
   pgTable,
   bigserial,
+  bigint,
   type AnyPgColumn,
   unique,
   primaryKey,
@@ -84,6 +85,13 @@ export const hiringCandidates = pgTable(
     preScreenAssessment: jsonb("pre_screen_assessment").$type<PreScreenAssessment>(),
     /** Set when a person drags this candidate in the pre-screen queue. Null keeps the automatic rank. */
     queueManual: jsonb("queue_manual").$type<import("@/lib/hiring/limits").ManualPlace>(),
+    /** When the worker set this candidate aside as soft rejected (under the pass score, never emailed). */
+    softRejectedAt: timestamp("soft_rejected_at", { withTimezone: true }),
+    /** When a person or the worker brought a soft-rejected candidate back: the pass score no longer holds them. */
+    broughtBackAt: timestamp("brought_back_at", { withTimezone: true }),
+    /** The stage a soft-rejected row came from (new or review) and its note then: a restore returns it there as it was. */
+    softRejectedFrom: text("soft_rejected_from").$type<"new" | "review">(),
+    softRejectedNote: text("soft_rejected_note"),
     callReview: jsonb("call_review").$type<import("@/lib/hiring/limits").CallReview>(),
     /** A person's pre-screen score. The AI assessment stays unchanged. */
     preScreenOverride: jsonb("pre_screen_override").$type<import("@/lib/hiring/limits").ScoreOverride>(),
@@ -92,6 +100,7 @@ export const hiringCandidates = pgTable(
       .$type<Subject[]>()
       .notNull()
       .default([]),
+    paperWaiver: jsonb("paper_waiver").$type<{ subject: Subject; by: string; at: string; reason: string }>(),
     paperPassedAt: timestamp("paper_passed_at", { withTimezone: true }),
     paperRecordedBy: text("paper_recorded_by"),
     inviteExpiresAt: timestamp("invite_expires_at", { withTimezone: true }),
@@ -110,6 +119,13 @@ export const hiringCandidates = pgTable(
     uniqueIndex("hiring_applicant_unique").on(t.applicantId),
   ],
 );
+export const hiringStageEntries = pgTable("hiring_stage_entries", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  candidateId: uuid("candidate_id").notNull().references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  stage: text("stage").notNull(),
+  enteredAt: timestamp("entered_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [index("hiring_stage_entries_candidate").on(t.candidateId, t.enteredAt)]);
+
 export const hiringBookings = pgTable(
   "hiring_bookings",
   {
