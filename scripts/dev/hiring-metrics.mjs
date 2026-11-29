@@ -118,7 +118,7 @@ async function serverData(root) {
   const out = path.join(root, "node_modules/.cache/hiring-metrics/server.mjs");
   await build({
     stdin: { resolveDir: root, loader: "ts", contents: `
-      export { currentFunnel } from "@/lib/hiring/current-funnel"; export { atsOutcomes } from "@/lib/hiring/ats-outcomes";
+      export { currentFunnel } from "@/lib/hiring/current-funnel"; export { funnelView } from "@/lib/hiring/funnel-view"; export { atsOutcomes } from "@/lib/hiring/ats-outcomes";
       export { approvedOffers, resumeAts, settings } from "@/lib/hiring/service"; export { paperChecks } from "@/lib/hiring/paper-check";
       export { availabilityFraction, highSchoolFraction, highSchoolMatch, preScreenPoints, profileScore, workRightsAccepted, workRightsPenalty } from "@/lib/hiring/scoring";
       export { headWeekMocks } from "@/lib/hiring/limits"; export { FUNNEL_AUDIT_ACTIONS, windowStart } from "@/lib/hiring/funnel";
@@ -160,7 +160,7 @@ async function serverData(root) {
     const full = dashboardPayload(world, config, offers, checks, s, now);
     // GET /api/hiring sends list rows (the server's own listCandidate); the one-candidate read sends the full row.
     const payload = { ...full, candidates: full.candidates.map(s.listCandidate) };
-    return { config, funnel, ats, atsByCandidate, paperRows, paperChecks: checks, payload, records: full.candidates, unknown,
+    return { config, funnel, funnelView: s.funnelView(funnel), ats, atsByCandidate, paperRows, paperChecks: checks, payload, records: full.candidates, unknown,
       counts: { candidates: world.candidates.length, active: world.candidates.filter((c) => !["soft_rejected", "stopped", "no_reply", "no_booking", "rejected", "hired"].includes(c.stage)).length,
         funnelRows: funnel.rows.length, finalPapers: final.length, paperGroups: new Set(final.map((p) => ["EFL/ESL", "English Literature"].includes(p.subject) ? "English Language" : p.subject)).size,
         backtestPairs: ats.backtest.pairs.length } };
@@ -629,7 +629,8 @@ export async function runMetrics({ root, out, chrome }) {
         .slice(0, 25).map(({ id, name, email, visitSubject }) => ({ id, name, email, visitSubject })) }));
     }
     if (url.pathname === "/api/hiring") return send("application/json", payload);
-    if (url.pathname === "/api/hiring/current-funnel") return send("application/json", JSON.stringify(data.funnel));
+    // The real GET shapes the report with funnelView, as here.
+    if (url.pathname === "/api/hiring/current-funnel") return send("application/json", JSON.stringify(data.funnelView));
     if (url.pathname === "/api/hiring/ats-outcomes") return send("application/json", JSON.stringify(data.ats));
     if (url.pathname.startsWith("/api/")) { response.writeHead(404); response.end("{}"); return; }
     const page = url.pathname === "/hiring/current-funnel" ? "funnel" : url.pathname === "/hiring/paper-results" ? "paper" : url.pathname === "/hiring/ats-outcomes" ? "ats" : "dashboard";
