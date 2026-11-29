@@ -1,0 +1,1 @@
+.few { margin-left:4px; padding:0 4px; border:1px solid var(--border); border-radius:calc(var(--radius) * .8); font-size:.75rem; font-weight:500; color:var(--muted-foreground) }

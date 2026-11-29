@@ -3,13 +3,10 @@
 import { replayWeights } from "@/lib/hiring/ats-paper-backtest";
 import type { Report } from "@/lib/hiring/ats-regression";
 import s from "./ats-analysis.module.css";
+import { Few } from "./few";
 
 const correlation = (v: number | null) => v === null ? "Undefined" : v.toFixed(3);
 const decimal = new Intl.NumberFormat("en", {maximumFractionDigits:1});
-/** A count under this many people is marked "few", as on the funnel page. */
-const FEW = 5;
-/** Put it at the end of its clause: "… passed (few)." Nothing for zero people. */
-export const Few = ({ n }: { n: number }) => n > 0 && n < FEW ? <> <span className={s.few} role="img" aria-label="(few: small sample)" title="Fewer than 5 people">(few)</span></> : null;
 
 /** The page's verdict, unchanged: the same three outcomes under the same conditions. */
 export function backtestVerdict(fit: Report["backtest"]["fit"]) {

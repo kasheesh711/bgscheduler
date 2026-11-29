@@ -51,7 +51,6 @@
 .verdict { padding:16px 20px 0 }
 .question { font-size:.875rem; font-weight:600; color:var(--muted-foreground) }
 .recommendation { font-size:1.25rem; letter-spacing:-.02em; font-weight:650; line-height:1.3; margin:4px 0 6px }
-.few { margin-left:4px; padding:0 4px; border:1px solid var(--border); border-radius:calc(var(--radius) * .8); font-size:.75rem; font-weight:500; color:var(--muted-foreground) }
 .correlation { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:12px 0 4px }
 .correlation button { cursor:pointer; border:1px solid var(--border); border-radius:var(--radius); text-align:left; padding:8px 12px; min-height:44px; background:var(--card) }
 .correlation button:hover { border-color:var(--primary) }

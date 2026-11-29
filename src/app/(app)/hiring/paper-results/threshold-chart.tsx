@@ -12,8 +12,8 @@ const periods = [
   ["earlier", "2011–19", "2011–2019 earlier format"],
   ["all", "All years", "2011–2026 all 15 sittings"],
 ] as const;
-const choiceStyle = "min-h-10 rounded-md border px-2 text-sm aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-semibold focus-visible:outline-2 focus-visible:outline-primary";
-const selectStyle = "mt-1 block w-full rounded-md border bg-background px-2 py-2 text-sm font-normal";
+const choiceStyle = "min-h-11 rounded-md border px-2 text-sm aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-semibold focus-visible:outline-2 focus-visible:outline-primary";
+const selectStyle = "mt-1 block min-h-11 w-full rounded-md border bg-background px-2 py-2 text-sm font-normal";
 
 export function ThresholdChart() {
   const [routeIndex, setRouteIndex] = useState(0);
@@ -47,7 +47,7 @@ export function ThresholdChart() {
         <legend className="text-sm font-medium">Grade</legend>
         <div className="mt-1 flex flex-wrap gap-1">
           {grades.map((grade, i) => <button key={grade} type="button" aria-label={"Grade " + grade} aria-pressed={gradeIndex === i}
-            className={choiceStyle + " min-w-10"} onClick={() => setGradeIndex(i)}>{grade}</button>)}
+            className={choiceStyle + " min-w-11"} onClick={() => setGradeIndex(i)}>{grade}</button>)}
         </div>
       </fieldset>
     </div>
@@ -60,7 +60,7 @@ export function ThresholdChart() {
         </div>
       </fieldset>}
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 className="font-semibold">{series.length === 5 ? "Five-year" : series.length + "-sitting average"} {grades[gradeIndex]} threshold</h3><strong className="text-2xl tabular-nums text-primary">{average === null ? "Unavailable" : average.toFixed(1) + "%"}</strong>
+        <h3 className="font-semibold">{series.length === 5 ? "Five-year" : series.length + "-sitting average"} {grades[gradeIndex]} threshold</h3><strong className="text-xl tabular-nums text-primary">{average === null ? "Unavailable" : average.toFixed(1) + "%"}</strong>
         <span className="text-sm text-muted-foreground">{average === null ? "Published in " + available.length + " of " + series.length + " series" : average === benchmark ? "At the hiring benchmark" : Math.abs(average - benchmark).toFixed(1) + " points " + (average > benchmark ? "above" : "below") + " the hiring benchmark"}</span>
       </div>
       <div className="mt-3 rounded-lg border px-3 py-2" aria-label="Selected Cambridge year" role="group">
@@ -81,16 +81,16 @@ export function ThresholdChart() {
             <span>Papers {components.replace(", ", " + ")}</span><strong className="tabular-nums">{marks[gradeIndex]}/{year.max}</strong>
           </li>)}
         </ul>}
-        <a className="mt-1 inline-flex min-h-10 items-center text-sm text-primary underline underline-offset-4" href={year.source} target="_blank" rel="noreferrer">Open {year.year} Cambridge table <span className="ml-1 text-xs text-muted-foreground">(new tab)</span></a>
+        <a className="mt-1 inline-flex min-h-11 items-center text-sm text-foreground underline underline-offset-4" href={year.source} target="_blank" rel="noreferrer">Open {year.year} Cambridge table <span className="ml-1 text-xs text-muted-foreground">(new tab)</span></a>
       </div>
       {route.code === "0500" && <p className="mt-2 text-sm text-muted-foreground">
-        {aggregate ? "Each distinct pair of written exams counts once per June series. Before 2020, Core and Extended offered different grades. Only pairs that offered the selected grade count." : writtenEnglish && (period === "earlier" || period === "all") ? "The 2011–2019 written route used papers 22 and 32, worth 100 weighted marks. From 2021 the June exams used papers 12 and 22, worth 160." : route.years[0].components === "12, 22" ? "Paper 12 (Reading) and Paper 22 (Directed Writing and Composition)." : "Paper 12 (Reading) and Component 03 (Coursework Portfolio)."} The optional speaking test has a separate grade. <a className="underline underline-offset-4" href="https://www.cambridgeinternational.org/Images/635230-2024-2026-syllabus.pdf">0500 syllabus</a>
+        {aggregate ? "Each distinct pair of written exams counts once per June series. Before 2020, Core and Extended offered different grades. Only pairs that offered the selected grade count." : writtenEnglish && (period === "earlier" || period === "all") ? "The 2011–2019 written route used papers 22 and 32, worth 100 weighted marks. From 2021 the June exams used papers 12 and 22, worth 160." : route.years[0].components === "12, 22" ? "Paper 12 (Reading) and Paper 22 (Directed Writing and Composition)." : "Paper 12 (Reading) and Component 03 (Coursework Portfolio)."} The optional speaking test has a separate grade. <a className="inline-flex min-h-11 items-center underline underline-offset-4" href="https://www.cambridgeinternational.org/Images/635230-2024-2026-syllabus.pdf">0500 syllabus</a>
       </p>}
       {writtenEnglish && period === "all" && <p className="mt-1 text-xs text-muted-foreground">Each sitting has equal weight. Cambridge cancelled the <a className="underline" href="https://www.cambridgeinternational.org/news/news-details/view/update-from-cambridge-international-on-may-june-2020-exams-20200323/">June 2020 series</a>. The June 2010 table lists component thresholds only.</p>}
-      <div className="overflow-x-auto">
-      <div className="relative ml-9 mr-1 mb-7 mt-6 h-40 border-b sm:h-48" style={{ minWidth: series.length * 36 }}>
+      <div className="-mx-2 overflow-x-auto sm:mx-0">
+      <div className="relative mb-7 ml-6 mt-6 h-40 border-b sm:ml-9 sm:mr-1 sm:h-48" style={{ minWidth: series.length * 44 }}>
         {[0, 50, 100].map(value => <div key={value} className="absolute inset-x-0 border-t border-border" style={{ bottom: value + "%" }}>
-          <span className="absolute right-full mr-2 -translate-y-1/2 text-xs text-muted-foreground">{value}%</span></div>)}
+          <span className="absolute right-full mr-1 -translate-y-1/2 text-xs text-muted-foreground sm:mr-2">{value}<span className={value === 100 ? undefined : "max-sm:hidden"}>%</span></span></div>)}
         <div className="absolute inset-0 grid" style={{ gridTemplateColumns: "repeat(" + series.length + ", minmax(0, 1fr))" }}>
           {series.map((s) => <button type="button" key={s.year} aria-pressed={year.year === s.year}
             aria-label={`Inspect June ${s.year}, grade ${grades[gradeIndex]}, ${s.percent === null ? "unavailable" : s.percent.toFixed(1) + " percent"}`}

@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { HiringReportJump } from "@/components/hiring/hiring-report-nav";
 import type { atsOutcomes } from "@/lib/hiring/ats-outcomes";
 import { AtsAnalysis } from "./ats-analysis";
-import { Few } from "./ats-paper-backtest";
+import { Few } from "./few";
 import s from "./ats-analysis.module.css";
 import { OwnerSelections } from "./owner-selections";
 import { trialScore } from "@/lib/hiring/ats-trial";
