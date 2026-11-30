@@ -117,7 +117,7 @@ try {
     assert.equal(chooser, false);
     await shot("paper");
   });
-  await check("6 the head sends scores and Yes on the candidate page", async () => {
+  await check("6 the head sends scores and Hire on the candidate page", async () => {
     await next();
     // Staff pick a head from a list since the 24 Nov 2026 Heads screens.
     await page.getByRole("combobox", { name: "Head" }).selectOption({ label: "Kru Peat" });
@@ -126,11 +126,15 @@ try {
     const brief = page.getByRole("dialog", { name: "The head’s candidate page" });
     await brief.getByRole("heading", { name: NAME }).waitFor();
     await shot("brief");
-    // The top score of every item: one slider each since the one-screen score sheet (24 Nov 2026).
-    for (const slider of await brief.getByRole("slider").all()) await slider.fill(await slider.getAttribute("max") ?? "10");
+    // The top score of every item: one typed box each since 30 Nov 2026. The 0 key is 10 and moves focus to the next box.
+    const boxes = brief.locator("[data-score-box]");
+    await boxes.first().focus();
+    for (let i = 0, n = await boxes.count(); i < n; i += 1) await page.keyboard.press("0");
+    assert.equal(await boxes.evaluateAll((all) => all.every((box) => box.value === "10") && all.length), 14);
     await shot("brief-scored");
     await brief.getByRole("button", { name: /^Send/ }).first().click();
-    await brief.getByRole("button", { name: /^Yes/ }).first().click();
+    // One pair of words for every head since 30 Nov 2026: Hire and Reject ("Yes, send for final review" before).
+    await brief.getByRole("button", { name: "Hire", exact: true }).click();
     await page.waitForFunction(() => document.querySelector("[aria-current=step]")?.textContent?.includes("Final review"));
   });
   await check("7 HR sends the packet and Gift approves", async () => {
@@ -149,7 +153,8 @@ try {
     const gift = page.locator("article", { hasText: NAME }).first();
     await gift.getByRole("button", { name: /packet/i }).first().click();
     await shot("review-packet");
-    await gift.getByRole("button", { name: /Approve and send offer/ }).click();
+    // "Approve and send offer" became "Hire" on 30 Nov 2026. It unlocks when the packet is on the page.
+    await gift.getByRole("button", { name: "Hire", exact: true }).click();
     await page.waitForFunction(() => document.querySelector("[aria-current=step]")?.textContent?.includes("Offer and signing"));
   });
   await check("8 the offer shows as approved", async () => {
@@ -160,8 +165,12 @@ try {
   await check("the analytics board shows on the Overview", async () => {
     await page.getByRole("button", { name: "Full dashboard" }).click().catch(() => undefined);
     await page.getByRole("navigation", { name: "Hiring tools" }).first().getByRole("link", { name: "Overview" }).click();
-    // The pipeline board became the stage chart of the 25 Nov 2026 Overview analytics (e7bd6ff9).
-    await page.getByRole("heading", { name: "Open candidates by stage" }).waitFor();
+    // The pipeline board became the stage chart of the 25 Nov 2026 Overview analytics (e7bd6ff9), under the heading
+    // "Open candidates by stage". A later Overview change on main put the "Hiring priorities" board there, with the
+    // stages under its "Pipeline" heading (this check failed on main before this update).
+    const board = page.getByRole("region", { name: "Hiring priorities" });
+    await board.getByRole("heading", { name: "Pipeline" }).waitFor();
+    assert.ok(await board.getByRole("button", { pressed: true }).count() >= 1, "no stage is lit on the Overview board");
     await shot("pipeline");
   });
   assert.deepEqual(errors, [], "page errors");

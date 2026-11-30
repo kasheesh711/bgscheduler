@@ -78,7 +78,7 @@ export function DemoBar({ onStep, briefOpen, setBriefOpen }: { onStep: (view: De
             ) : (
               <>
                 <p>{step.say}</p>
-                <p className={css.act}>{state.step === 6 && state.packet ? "This is Gift’s screen now. Read the packet, then select Approve and send offer." : step.act}</p>
+                <p className={css.act}>{state.step === 6 && state.packet ? "This is Gift’s screen now. Read the packet, then select Hire." : step.act}</p>
               </>
             )}
           </div>
