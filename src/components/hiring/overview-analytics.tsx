@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { bookingKnownAt, cohortWindow, CLOSED_STAGES, FUNNEL_STEPS, roundTo, STEP_TIMING, type FunnelReport, type FunnelStep, type GroupFunnel } from "@/lib/hiring/funnel";
@@ -9,6 +9,7 @@ import { buildNextEmails, type EmailKind, type NextEmail } from "@/lib/hiring/ne
 import { currentStageRows, OverviewPriorities } from "./overview-priorities";
 import type { CapacityReport } from "@/lib/hiring/capacity";
 import { ZONE } from "@/lib/hiring/model";
+import { campaignNames } from "@/lib/hiring/seek-view";
 import { groupOptions, pickGroup } from "./funnel-panel";
 import type { HiringData } from "./dashboard";
 import css from "./overview-analytics.module.css";
@@ -30,6 +31,7 @@ export function OverviewAnalytics({
   capacity,
   onShow,
   onOpen,
+  children,
 }: {
   data: HiringData;
   now: Date;
@@ -38,6 +40,8 @@ export function OverviewAnalytics({
   capacity: CapacityReport | null;
   onShow: Show;
   onOpen: (id: string) => void;
+  /** The candidate table, drawn right under the pipeline chart. */
+  children?: ReactNode;
 }) {
   const stages = useMemo(() => currentStageRows(data, report, now), [data, report, now]);
   const [group, setGroup] = useKeptState("overview.group", "all");
@@ -69,8 +73,7 @@ export function OverviewAnalytics({
   const paused = !data.config.enabled || !data.config.deliveryEnabled;
   const scoreOf = useMemo(() => new Map(data.candidates.map((c) => [c.id, c.profileScore])), [data]);
   return (
-    <div className={css.board}>
-      <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} />
+    <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} frame={css.board} after={
       <details className={css.moreDetails}>
       <summary>Pipeline details, send queues and candidate groups</summary>
       <div className={css.detailGrid}>
@@ -133,7 +136,7 @@ export function OverviewAnalytics({
       </div>
       </div>
       </details>
-    </div>
+    }>{children}</OverviewPriorities>
   );
 }
 
@@ -181,7 +184,7 @@ function Pulse({ data, report, stages, now, onShow }: { data: HiringData; report
   return (
     <div className={css.pulse}>
       <div className={css.total}>
-        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns{report.capped ? " · newest only, counts can be low" : ""}</span>
+        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns: SEEK {campaignNames(data.config.seekJobs)} · Threshold {data.config.profileThreshold}/100{report.capped ? " · newest only, counts can be low" : ""}</span>
       </div>
       <p className={css.basis}>Counts use all loaded candidates at {dateLabel(report.now)}. Open and Offer stage use all candidates as the denominator. Score uses scored candidates. Score left counts open candidates out of those who met the threshold. Confirmed overdue uses candidates with a dated event and an active wait limit. {undated} have no dated event for that limit.</p>
       {items.map((item) => (

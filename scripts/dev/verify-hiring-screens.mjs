@@ -1203,7 +1203,7 @@ try {
       await tab.locator("#hiring-candidate-search").fill("Sample Kim");
       await tab.locator("#candidate-table").getByRole("button", { name: "Sample Kim", exact: true }).click();
       await tab.getByLabel("Candidate Sample Kim", { exact: true }).waitFor();
-      await tab.getByRole("button", { name: /^Show all \d+ stages$/ }).click();
+      await tab.getByLabel("Bangkok weeks").selectOption("earlier");
       await go("assessment");
       // A visit opened from the list: after the round trip, Escape closes it and focus returns to its row.
       const visitRow = tab.locator("li[data-visit-key]").first();
@@ -1212,7 +1212,7 @@ try {
       const visitPanel = tab.getByRole("complementary", { name: /^Assessment of / });
       await visitPanel.waitFor();
       await go("overview");
-      await tab.getByRole("button", { name: "Show fewer stages" }).waitFor();
+      assert.equal(await tab.getByLabel("Bangkok weeks").inputValue(), "earlier");
       await go("assessment");
       await visitPanel.waitFor();
       await tab.keyboard.press("Escape");

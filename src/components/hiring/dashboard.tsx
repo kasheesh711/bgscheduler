@@ -200,7 +200,8 @@ function ToolsMenu({ label, children, className, panelClass, review }: {
 
 /** One line under the tabs, so a new user can name what each tab is for. */
 const PURPOSE: Record<Exclude<HiringView, "hr" | "heads" | "offer" | "prescreen">, string> = {
-  overview: "Where every candidate stands, and who is ready for the next step.",
+  // The Overview's chart names its own purpose.
+  overview: "",
   capacity: "Which subjects need new tutors first, from busy-hours use and new students.",
   seek: "Check applications from SEEK and their ATS scores.",
   calls: "HR speaks to the candidate and records the call outcome and notes.",
@@ -570,10 +571,10 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       {(["current-funnel", "paper-results", "ats-outcomes"] as const).map((report) => {
         const descriptionId = `hiring-${phone ? "phone" : "desktop"}-${report}-task`;
         return <Link key={report} href={hiringReportHref(report, reportFrom)} prefetch={false} scroll={false}
-          aria-label={HIRING_REPORTS[report]} aria-describedby={descriptionId}
+          aria-label={HIRING_REPORTS[report]} aria-describedby={view === "overview" ? undefined : descriptionId}
           target={newReportTab ? "_blank" : undefined} rel={newReportTab ? "noopener" : undefined}
           onNavigate={() => saveHiringScroll(scrollKey, surface.current)}>
-          <span>{HIRING_REPORTS[report]}<small id={descriptionId} className={phone ? "sr-only" : undefined}>{REPORT_HINTS[report]}</small></span>
+          <span>{HIRING_REPORTS[report]}{view !== "overview" && <small id={descriptionId} className={phone ? "sr-only" : undefined}>{REPORT_HINTS[report]}</small>}</span>
         </Link>;
       })}
     </div>
@@ -632,7 +633,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             {giftReview ? VIEWS[view] : <>Tutor <em>hiring</em></>}
           </h1>
           {/* Always one line, so the tabs below do not move down when the data arrives. */}
-          {!giftReview && !compactQueue && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
+          {!giftReview && !compactQueue && !(view === "overview" && data) && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
             {role ? (
               view === "heads" && data?.viewerHead ? nickname(headName(data.viewerHead, data.tutors)) : view === "heads" && head ? "My list" : VIEWS[view]
             ) : data ? (
@@ -645,9 +646,14 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               "\u00a0"
             )}
           </p>}
-          {!role && !giftReview && paused && <p className={compactQueue ? css.subtitle : css.mobileStatus}>{paused}</p>}
+          {!role && !giftReview && paused && <p className={compactQueue || view === "overview" ? css.subtitle : css.mobileStatus}>{paused}</p>}
           {view !== "heads" && !compactQueue && data?.reviewAccess?.hr && <Link className="mt-2 inline-block text-sm underline underline-offset-4" href="/hiring/onboarding">Tutor onboarding and Experts access</Link>}
         </div>
+        {view === "overview" && data && <button type="button" className={css.findCandidate} onClick={() => {
+          const input = document.getElementById("hiring-candidate-search");
+          input?.focus({ preventScroll: true });
+          input?.scrollIntoView({ block: "center", inline: "nearest" });
+        }}>Find candidate</button>}
         <div role="status" className={css.notice}>
           {/* Rules and setup shows these beside its Save button, where they are in view. */}
           {view === "setup" || prescreen ? "" : notice}
@@ -690,14 +696,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       </header>}
       {!role && <div className={`${nav.desktop} ${nav.workflowBar}`} data-layout={toolsLayout}>{workflow}</div>}
       {view !== "hr" && view !== "heads" && view !== "offer" && view !== "prescreen" && !giftReview && PURPOSE[view] && (
-        <p className={view === "overview" ? `${css.purpose} ${css.overviewPurpose}` : css.purpose}>
-          {PURPOSE[view]}
-          {view === "overview" && data && <button type="button" className={css.findCandidate} onClick={() => {
-            const input = document.getElementById("hiring-candidate-search");
-            input?.focus({ preventScroll: true });
-            input?.scrollIntoView({ block: "center", inline: "nearest" });
-          }}>Find candidate</button>}
-        </p>
+        <p className={css.purpose}>{PURPOSE[view]}</p>
       )}
       {/* A head's failed first load has its own message and retry below. */}
       {error && view !== "setup" && !prescreen && !offerLoadFailed && !(view === "heads" && !data) && (
@@ -710,7 +709,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           {data.workerError}
         </p>
       )}
-      {!role && data && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} />}
+      {!role && data && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} short={view === "overview"} />}
       {!role && view !== "setup" && data && data.configProblems.length > 0 && (
         <p role="alert" className={css.alert}>
           The saved rules have a problem, so the worker has stopped. Open Rules and setup. {data.configProblems.join(" ")}
@@ -719,7 +718,10 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       {/* The assessment calendar explains its own clashes and old data. */}
       {view !== "hr" && data && (clashes.size > 0 || data.visitClashes.stale) && (
         <p role="alert" className={css.alert}>
-          {clashes.size > 0
+          {view === "overview" ? <>
+            {clashes.size > 0 ? `${clashes.size} booked visit${clashes.size === 1 ? "" : "s"} clash${clashes.size === 1 ? "es" : ""} with Wise` : "Wise clash data is old"}
+            {" · "}<button type="button" className={css.alertLink} onClick={() => switchView("assessment")}>Paper test</button>
+          </> : clashes.size > 0
             ? `${clashes.size} booked visit${clashes.size === 1 ? "" : "s"} now clash${clashes.size === 1 ? "es" : ""} with a Wise class, leave or sit-in. The app did not move ${clashes.size === 1 ? "it" : "them"}. Staff must act. See the calendar under Paper test.`
             : "Wise data is old or missing, so visit clashes may not show. Check the calendar under Paper test."}
         </p>
@@ -845,29 +847,30 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
                 });
                 showTableFilter({ ...NO_FILTER, ids: [...ids], label, timingEvidence });
               }}
-            />
-            {/* The table is the main work surface, so it sits right under the meters. The charts follow and read the same filter. */}
-            <CandidateTable
-              candidates={data.candidates}
-              funnel={funnel}
-              insights={insights}
-              ready={ready}
-              extras={extras}
-              holds={holds}
-              clashes={clashes}
-              weights={data.config.profileWeights}
-              threshold={data.config.profileThreshold}
-              filter={filter}
-              setFilter={setFilter}
-              onReturnFromFinding={filter.ids && previousResults ? () => {
-                setFilter(previousResults.filter);
-                setPreviousResults(null);
-                previousResults.opener?.focus();
-              } : undefined}
-              selected={selected}
-              onSelect={setSelected}
-              onOpenResume={openResume}
-            />
+            >
+              {/* The table is the main work surface, so it sits right under the pipeline chart. The charts follow and read the same filter. */}
+              <CandidateTable
+                candidates={data.candidates}
+                funnel={funnel}
+                insights={insights}
+                ready={ready}
+                extras={extras}
+                holds={holds}
+                clashes={clashes}
+                weights={data.config.profileWeights}
+                threshold={data.config.profileThreshold}
+                filter={filter}
+                setFilter={setFilter}
+                onReturnFromFinding={filter.ids && previousResults ? () => {
+                  setFilter(previousResults.filter);
+                  setPreviousResults(null);
+                  previousResults.opener?.focus();
+                } : undefined}
+                selected={selected}
+                onSelect={setSelected}
+                onOpenResume={openResume}
+              />
+            </OverviewAnalytics>
             <div className={css.charts}>
               <ScoreChart
                 insights={insights}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { BUSY_BLOCKS, type CapacityReport, type HiringNeed } from "@/lib/hiring/capacity";
@@ -19,13 +19,13 @@ export function currentStageRows(data: HiringData, report: FunnelReport, now: Da
   const confirmed = data.bookings.filter(b => b.status === "confirmed" && bookingKnownAt(b, now));
   const ahead = new Set(confirmed.filter(b => new Date(b.startTime) > now).map(b => b.candidateId));
   const visited = new Set(confirmed.filter(b => new Date(b.startTime) <= now).map(b => b.candidateId));
-  return STUCK_RULES.filter(rule => !closed.has(rule.stage)).flatMap(rule => {
+  return STUCK_RULES.filter(rule => !closed.has(rule.stage)).flatMap((rule, ruleIndex) => {
     const parts = rule.key === "onsite_booked"
       ? [{ name: "Visit ahead", test: (id: string) => ahead.has(id), limit: null },
          { name: "Decision due", test: (id: string) => !ahead.has(id) && visited.has(id), limit: rule.days },
          { name: "Onsite booked · date unknown", test: (id: string) => !ahead.has(id) && !visited.has(id), limit: rule.days }]
       : [{ name: rule.label, test: () => true, limit: rule.days }];
-    return parts.flatMap(part => {
+    return parts.flatMap((part, partIndex) => {
       const rows = data.candidates.filter(c => report.byCandidate[c.id]?.stageKey === rule.key && part.test(c.id));
       if (!rows.length) return [];
       const timed = part.limit !== null;
@@ -33,24 +33,38 @@ export function currentStageRows(data: HiringData, report: FunnelReport, now: Da
       const overdue = dated.filter(c => report.byCandidate[c.id].stuck).map(c => c.id);
       const unknown = timed ? rows.length - dated.length : 0;
       const median = dated.length ? roundTo(percentile(dated.map(c => report.byCandidate[c.id].daysInStage), .5), 1) : null;
-      return [{ name: part.name, ids: rows.map(c => c.id), overdue, unknown, median, limit: part.limit }];
+      // `order` is the pipeline order, for drawing; the list itself stays sorted by overdue count.
+      return [{ name: part.name, ids: rows.map(c => c.id), overdue, unknown, median, limit: part.limit, order: ruleIndex * 10 + partIndex }];
     });
   }).sort((a,b) => b.overdue.length - a.overdue.length || b.ids.length - a.ids.length);
 }
 
+/** A stage name of 3 words or fewer for the chart, and a small tag; the full name stays in the button's name and title. */
+function shortName(name: string): [string, string?] {
+  if (name.endsWith(" (old flow)")) return [name.slice(0, -" (old flow)".length), "old"];
+  if (name === "Onsite booked · date unknown") return ["Onsite booked", "no date"];
+  if (name === "Mock teaching invited") return ["Mock invited"];
+  if (name.startsWith("New, ")) return ["New", name.slice(5)];
+  return [name];
+}
+
 const count = (n: number, singular: string) => `${n} ${singular}${n === 1 ? "" : "s"}`;
 
-export function OverviewPriorities({ data, capacity, report, now, stages }: {
+export function OverviewPriorities({ data, capacity, report, now, stages, frame, after, children }: {
   data: HiringData;
   capacity: CapacityReport | null;
   report: FunnelReport;
   now: Date;
   stages: ReturnType<typeof currentStageRows>;
+  /** Class of the two frames around the table (the Overview board). */
+  frame: string;
+  /** Drawn after the staffing and invitation panels. */
+  after?: ReactNode;
+  /** The candidate table: a sibling between the two frames, so it keeps its own height and row windowing. */
+  children?: ReactNode;
 }) {
   const [evidence, setEvidence] = useState<Evidence | null>(null);
   const [earlier, setEarlier] = useKeptState("overview.priorities.earlier", false);
-  const [showStages, setShowStages] = useKeptState("overview.priorities.stages", false);
-  const [showSubjects, setShowSubjects] = useKeptState("overview.priorities.subjects", false);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidates = useMemo(() => new Map(data.candidates.map(c => [c.id, c])), [data]);
@@ -100,59 +114,72 @@ export function OverviewPriorities({ data, capacity, report, now, stages }: {
   }
   const demand = evidence?.need?.demand;
   const block = evidence?.need?.blocks.find(b => b.key === evidence.need?.tightest);
-  return <section className={css.priorities} aria-label="Hiring priorities">
+  const ordered = [...stages].sort((a,b) => a.order - b.order);
+  const label = (s: typeof stages[number]) => `${s.name}: ${s.ids.length} open${s.limit !== null ? `, ${s.overdue.length} over ${s.limit} days${s.unknown ? `, ${s.unknown} undated` : ""}` : ""}`;
+  return <>
+  <section className={`${frame} ${css.priorities}`} aria-label="Hiring priorities">
     <div className={css.hero}>
-      <div className={css.finding}>
-        <p className={css.eyebrow}>Pipeline follow-up</p>
-        <h2 id="ov-now">{stalled ? `Review the ${stalled.name.toLowerCase()} queue` : gap ? `Check ${gap.name} staffing` : "No confirmed priority"}</h2>
-        {stalled ? <>
-          <p><strong>{stalled.overdue.length} {stalled.overdue.length === 1 ? "candidate has" : "candidates have"} waited over {stalled.limit} days.</strong> The median wait in this stage is {stalled.median} days among candidates with a dated event.</p>
-          <button type="button" className={css.heroButton} onClick={event => inspect({ title: `Overdue in ${stalled.name}`, description: `Confirmed waits longer than ${stalled.limit} days in the current stage.`, ids: stalled.overdue, wait: true }, event.currentTarget)}>Inspect waiting candidates <span aria-hidden>→</span></button>
-        </> : gap ? <>
-          <p>Capacity calls for {count(gap.hire!, "tutor")}. {count(gap.applicants.length, "applicant")} {gap.applicants.length === 1 ? "lists" : "list"} the subject. Booked paper assessments cover {count(gap.booked.length, "candidate")}.</p>
-          <button type="button" className={css.heroButton} onClick={event => inspectSubject(gap, event.currentTarget)}>Inspect subject evidence <span aria-hidden>→</span></button>
-        </> : <p>{undated ? `${count(undated, "candidate")} ${undated === 1 ? "has" : "have"} no dated stage event to establish a wait. ` : "No dated wait exceeds its stage limit. "}{capacity && !capacity.stale && subjects.some(s => s.gap !== null) ? "Review the subject counts and staffing evidence below." : "Staffing evidence is insufficient to rank a subject."}</p>}
-      </div>
-      <div className={css.chart}>
-        <h3>Open candidates by stage</h3>
-        <p className={css.legend}><span><i />Open</span><span><i className={css.hatched} />Overdue</span><span><i className={css.undated} />Undated</span></p>
-        {(showStages ? stages : stages.slice(0,4)).map(s => <div className={css.chartRow} key={s.name}>
-          <button type="button" aria-label={`${s.name}: ${s.ids.length} now`} onClick={event => inspect({ title: s.name, description: "Loaded candidates currently in this stage.", ids: s.ids }, event.currentTarget)}>{s.name}</button>
-          <div>
-            <div className={css.track} aria-hidden><i style={{width:`${100*(s.ids.length-s.overdue.length-s.unknown)/max}%`}} /><i className={css.hatched} style={{width:`${100*s.overdue.length/max}%`}} /><i className={css.undated} style={{width:`${100*s.unknown/max}%`}} /></div>
-          <span>{s.ids.length} open{s.limit !== null && <> · {s.overdue.length} overdue{s.unknown > 0 && ` · ${s.unknown} undated`}</>}</span>
-          </div>
-        </div>)}
-        {stages.length > 4 && <button type="button" className={css.explain} onClick={() => setShowStages(!showStages)}>{showStages ? "Show fewer stages" : `Show all ${stages.length} stages`}</button>}
-        <details><summary>How to read this chart</summary><p>Each bar counts the loaded candidates in one current stage. Stripes show waits beyond the existing stage limit. A grey segment has no dated event. An import date cannot establish stage entry. New and In review have no overdue limit. After a booked visit, the decision clock starts at the visit.</p></details>
-      </div>
+      <header className={css.heroHead}>
+        <h2 id="ov-now">Pipeline</h2>
+        {report.capped && <span className={css.tag}>First {PAYLOAD_ROW_CAP}</span>}
+        <p className={css.legend} aria-hidden><span><i />Open</span><span><i className={css.late} />Overdue</span>{undated > 0 && <span><i className={css.undated} />Undated</span>}</p>
+        {!stalled && (gap
+          ? <button type="button" className={css.heroButton} aria-label={`Check ${gap.name} staffing: ${count(gap.hire!, "tutor")} needed, ${gap.booked.length} booked`} onClick={event => inspectSubject(gap, event.currentTarget)}>Check {gap.name} <span aria-hidden>→</span></button>
+          : <span className={css.calm}>No overdue</span>)}
+      </header>
+      <ol className={css.stages} role="list" style={{ "--cols": ordered.map(s => s === stalled ? "minmax(0,1.7fr)" : "minmax(0,1fr)").join(" ") } as CSSProperties}>
+        {ordered.map(s => {
+          const rest = s.ids.length - s.overdue.length - s.unknown;
+          const [main, tag] = shortName(s.name);
+          return <li key={s.name} data-focus={s === stalled ? "" : undefined}>
+            <button type="button" className={css.stage} aria-label={label(s)} title={s.name}
+              onClick={event => inspect({ title: s.name, description: "Loaded candidates currently in this stage.", ids: s.ids }, event.currentTarget)}>
+              <span className={css.stageName}>{main}{tag && <small>{tag}</small>}</span>
+              <b className={css.num}>{s.ids.length}</b>
+              <span className={css.bar} aria-hidden style={{ "--h": s.ids.length / max } as CSSProperties}>
+                <i style={{ flexGrow: rest }} /><i className={css.undated} style={{ flexGrow: s.unknown }} /><i className={css.late} style={{ flexGrow: s.overdue.length }} />
+              </span>
+              <span className={css.sub} aria-hidden>
+                {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
+                {s.unknown > 0 && s.unknown < s.ids.length && <small>{s.unknown}</small>}
+              </span>
+            </button>
+            {s === stalled && <div className={css.focus}>
+              <p><span>&gt; {stalled.limit} d</span><span>median {stalled.median} d</span></p>
+              <button type="button" className={css.heroButton} aria-label={`Inspect waiting candidates: ${stalled.overdue.length} in ${stalled.name} over ${stalled.limit} days`}
+                onClick={event => inspect({ title: `Overdue in ${stalled.name}`, description: `Confirmed waits longer than ${stalled.limit} days in the current stage.`, ids: stalled.overdue, wait: true }, event.currentTarget)}>Inspect waiting <span aria-hidden>→</span></button>
+            </div>}
+          </li>;
+        })}
+      </ol>
     </div>
+  </section>
+  {children}
+  <div className={`${frame} ${css.priorities}`}>
     <div className={css.panels}>
       <section className={css.panel} aria-labelledby="subject-coverage">
         <h3 id="subject-coverage">Staffing by subject</h3>
-        <p className={css.note}>{gap ? `${gap.name} has the largest measured gap: ${count(gap.hire!, "tutor")} needed and ${count(gap.booked.length, "candidate")} with a booked paper visit.` : !capacity || capacity.stale ? "Current capacity is unavailable. Applicant numbers alone cannot establish a shortage." : "Compare tutor need with candidates who have booked a paper visit."}</p>
-        <table><thead><tr><th>Subject</th><th>Need</th><th>Applicants</th><th>Booked</th></tr></thead><tbody>
-          {(showSubjects ? subjects : subjects.slice(0,5)).map(s => <tr key={s.name}>
+        {capacity && <p className={css.note}>Need · {dateLabel(instant(capacity.from,0))}–{dateLabel(instant(capacity.to,0))}{capacity.stale && " · stale"}</p>}
+        <table><thead><tr><th>Subject</th><th>Need</th><th>Applicants</th><th>Booked</th><th>Gap</th></tr></thead><tbody>
+          {subjects.map(s => <tr key={s.name} data-gap={s === gap ? "" : undefined}>
             <th scope="row"><button type="button" onClick={event => inspectSubject(s, event.currentTarget)}>{s.name}</button></th>
             <td>{s.hire ?? "Unknown"}</td>
             <td><button type="button" aria-label={`${s.name}: ${s.applicants.length} applicants`} onClick={event => inspect({ title: `${s.name} applicants`, description: "Loaded candidates who list this subject, across all stages.", ids: s.applicants }, event.currentTarget)}>{s.applicants.length}</button></td>
             <td><button type="button" aria-label={`${s.name}: ${s.booked.length} booked candidates`} onClick={event => inspectSubject(s, event.currentTarget)}>{s.booked.length}</button></td>
+            <td>{s.gap ?? "–"}</td>
           </tr>)}
         </tbody></table>
-        {subjects.length > 5 && <button type="button" className={css.explain} onClick={() => setShowSubjects(!showSubjects)}>{showSubjects ? "Show fewer subjects" : `Show all ${subjects.length} subjects`}</button>}
-        <details><summary>How need and supply are measured</summary><p>Need is the Capacity estimate for the next four weeks of busy teaching hours. Applicants list the subject. Booked candidates have a confirmed paper booking for it and are currently in Onsite booked. The gap is need minus booked candidates, down to zero. A booking still requires assessment. Subjects can overlap. A stale or unmeasured need is unknown.</p></details>
       </section>
       <section className={css.panel} aria-labelledby="weekly-sends">
         <h3 id="weekly-sends">Pre-screen invitations sent</h3>
         <label className={css.periodSelect}>Bangkok weeks <select value={earlier ? "earlier" : "recent"} onChange={event => setEarlier(event.target.value === "earlier")}><option value="recent">Last two complete weeks</option><option value="earlier">Previous two complete weeks</option></select></label>
-        {comparable ? <>
-          <div className={css.weekPair}>{weeks.map(w => <button key={w.start} type="button" onClick={event => inspect({ title: `Pre-screen invitations · ${w.label}`, description: "Candidates with a sent pre-screen invitation in this Bangkok week.", ids: w.ids }, event.currentTarget)}><span>{w.label}</span><strong>{w.ids.length}</strong></button>)}</div>
-          <p className={css.change}>{delta > 0 ? `${delta} more` : delta < 0 ? `${-delta} fewer` : "The same number of"} {Math.abs(delta) === 1 ? "invitation" : "invitations"} in the later week.</p>
-        </> : <p className={css.unavailable}><strong>Comparison unavailable</strong><br/>{report.capped ? "The candidate read reached its limit." : `There is no dated send before ${weeks[0].label.split("–")[0]} to establish the start of this history.`}</p>}
-        <details><summary>What this comparison measures</summary><p>Each week counts the initial pre-screen invitations marked sent for loaded candidates. A send timestamp records activity. A bulk import records when a row entered the system. It cannot establish applications, conversions or waiting times for that week.</p></details>
+        {comparable ? <div className={css.weekPair}>
+          {weeks.map(w => <button key={w.start} type="button" onClick={event => inspect({ title: `Pre-screen invitations · ${w.label}`, description: "Candidates with a sent pre-screen invitation in this Bangkok week.", ids: w.ids }, event.currentTarget)}><span>{w.label}</span><strong>{w.ids.length}</strong></button>)}
+          <p className={css.change}><span>Change</span><strong>{delta > 0 ? `+${delta}` : delta}</strong></p>
+        </div> : <p className={css.unavailable}><strong>Comparison unavailable</strong><br/>{report.capped ? `Read limit ${PAYLOAD_ROW_CAP}` : `No send before ${weeks[0].label.split("–")[0]}`}</p>}
       </section>
     </div>
-    {report.capped && <p className={css.note}>The read reached its limit of {PAYLOAD_ROW_CAP} candidates. Counts cover only the loaded records.</p>}
+    {after}
     <dialog ref={dialog} aria-labelledby="hiring-evidence" className={css.dialog} onClose={() => opener.current?.focus()}
       onKeyDown={event => {
         if (event.key !== "Tab" || event.ctrlKey || event.metaKey) return;
@@ -175,5 +202,6 @@ export function OverviewPriorities({ data, capacity, report, now, stages }: {
       })}</ul>
       {evidence && !evidence.ids.length && <p>No candidate records match this selection.</p>}
     </dialog>
-  </section>;
+  </div>
+  </>;
 }
