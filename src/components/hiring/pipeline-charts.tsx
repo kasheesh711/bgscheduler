@@ -167,12 +167,11 @@ export function EvidenceChart({ insights: i }: { insights: Insights }) {
   return (
     <section className={css.panel}>
       <h2 className={css.panelTitle}>Evidence in profiles</h2>
-      <p className={css.panelLede}>
-        {i.weakest
-          ? `${CRITERION_LABELS[i.weakest.id]} has the lowest share met (${i.weakest.counts.met} of ${i.weakest.total}).`
-          : "No recorded criterion results yet"}
+      {/* Facts as tags; how a share is measured is in the Overview's Notes. */}
+      <p className={css.panelTags}>
+        <span>{localDate(new Date(i.observedAt))} BKK</span>
+        <span>{i.weakest ? <>Lowest · {CRITERION_LABELS[i.weakest.id]} {i.weakest.counts.met}/{i.weakest.total}</> : "No results yet"}</span>
       </p>
-      <p className={css.panelLede}>Loaded profiles on {localDate(new Date(i.observedAt))}, Bangkok. Each share divides “Met” results by all recorded results for that criterion.</p>
       <div className={css.evidenceRows}>
         {i.evidence.map((row) => (
           <div
@@ -216,12 +215,10 @@ export function SubjectChart({
   return (
     <section className={`${css.panel} ${css.subjectPanel}`}>
       <h2 className={css.panelTitle}>Subject supply</h2>
-      <p className={css.panelLede}>
-        {i.uncoveredSubjects
-          ? `${i.uncoveredSubjects} subject${i.uncoveredSubjects === 1 ? " has" : "s have"} no interviewer`
-          : "Every subject has an interviewer"}
+      <p className={css.panelTags}>
+        <span>{i.uncoveredSubjects ? <>{i.uncoveredSubjects} no interviewer</> : "All have interviewers"}</span>
+        <span>excl. stopped, hired, rejected</span>
       </p>
-      <p className={css.panelLede}>Supply counts candidates who list the subject in every stage except Stopped, Hired and Rejected. It includes No reply, No booking and Soft rejected. Paper passed counts candidates in those same stages with a recorded pass in the subject. Select a subject to see all matching records under the current table filters.</p>
       <div className={css.subjectRows}>
         {i.subjects.map((row) => (
           <button

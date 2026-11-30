@@ -1130,8 +1130,8 @@ const KNOWN_FAILURES = {
     reason: "HR screen reduced to the final review list on 24 Nov 2026 (no HR team); its résumé toggle and call queue changed.",
     error: /^locator\.click: Timeout[\s\S]*name: 'Show the résumé of Sample Kim'/ },
   "the hiring steps open the correct workspaces on desktop and phone": {
-    reason: "Steps are 5 since 24 Nov 2026 (SEEK intake and HR calls retired); the check still opens ?view=calls and expects 7 steps with HR calls pressed.",
-    error: /^Expected values to be strictly deep-equal[\s\S]*'1Pre-screen form'/ },
+    reason: "Steps part updated 30 Nov 2026 (5 short steps, one phone menu named after the open tab) and passes; the offer part still expects the free-text offer screen replaced by standard letters on 24 Nov 2026 (#352) and needs an owner-confirmed rewrite.",
+    error: /waiting for getByText\(\/Sent Thu 19 Nov, 09:00\/\)/ },
   "the head and Gift screens render on phone and desktop": {
     reason: "Since 8c451f8a (24 Nov 2026) the wait state shows the score sheet first, so 'Check recommendation' is below the fold at 390 px. Owner to say if that is intended.",
     error: /^Check recommendation is not on the first screen at 390 px/ },
@@ -1203,7 +1203,7 @@ try {
       await tab.locator("#hiring-candidate-search").fill("Sample Kim");
       await tab.locator("#candidate-table").getByRole("button", { name: "Sample Kim", exact: true }).click();
       await tab.getByLabel("Candidate Sample Kim", { exact: true }).waitFor();
-      await tab.getByRole("button", { name: /^Show all \d+ stages$/ }).click();
+      await tab.getByLabel("Bangkok weeks").selectOption("earlier");
       await go("assessment");
       // A visit opened from the list: after the round trip, Escape closes it and focus returns to its row.
       const visitRow = tab.locator("li[data-visit-key]").first();
@@ -1212,7 +1212,7 @@ try {
       const visitPanel = tab.getByRole("complementary", { name: /^Assessment of / });
       await visitPanel.waitFor();
       await go("overview");
-      await tab.getByRole("button", { name: "Show fewer stages" }).waitFor();
+      assert.equal(await tab.getByLabel("Bangkok weeks").inputValue(), "earlier");
       await go("assessment");
       await visitPanel.waitFor();
       await tab.keyboard.press("Escape");
@@ -1668,21 +1668,22 @@ try {
     assert.equal(await page.evaluate(() => localStorage.getItem("hiring-role-view")), null);
   });
   await check("the hiring steps open the correct workspaces on desktop and phone", async () => {
-    await page.goto(`${origin}/?view=calls&pipeline=1`);
+    // Five steps since 24 Nov 2026 (SEEK intake and HR calls retired); short labels in one nav row since 30 Nov 2026,
+    // each with its full name as the button's name.
+    await page.goto(`${origin}/?view=prescreen&pipeline=1`);
     const workflow = page.getByRole("navigation", { name: "Hiring steps" });
     const tools = page.getByRole("navigation", { name: "Hiring tools" });
-    assert.deepEqual(await workflow.getByRole("button").allTextContents(),
-      ["1SEEK intake", "2HR calls", "3Pre-screen form", "4Paper test", "5Mock teaching", "6Final review", "7Offer & signing"]);
+    assert.deepEqual(await workflow.getByRole("button").allTextContents(), ["1Pre-screen", "2Paper", "3Mock", "4Review", "5Offer"]);
     assert.ok(await tools.getByRole("link", { name: "Visit schedule" }).isVisible());
-    assert.equal(await workflow.getByRole("button", { name: "HR calls" }).getAttribute("aria-pressed"), "true");
-    await page.getByRole("region", { name: "Candidates for HR to call" }).waitFor();
+    assert.equal(await workflow.getByRole("button", { name: "Pre-screen form" }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("region", { name: "Pre-screen responses" }).waitFor();
     const menu = page.locator('header details:has(nav[aria-label="Hiring steps"]) > summary');
     for (const width of [1440, 768, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await shot(page, `hiring-workflow-${width}`);
       if (width === 390) {
         assert.equal(await workflow.isVisible(), false);
-        assert.equal(await menu.textContent(), "2 HR calls");
+        assert.equal(await menu.textContent(), "1 Pre-screen, hiring menu");
         await menu.press("Enter");
       }
       assert.ok(await workflow.evaluate((nav) => nav.scrollWidth <= nav.clientWidth));

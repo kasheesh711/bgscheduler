@@ -813,8 +813,11 @@ function ItemPane({ item, data, readOnly, reload, onSigned }: { item: HeadItem; 
  * The Heads screen. `head` is the head who is signed in (or the one a preview shows): their list only, with no name to
  * choose. Without it (Kevin, or the Mock teaching tab), a menu picks the head and the browser remembers the choice.
  */
-export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, reload }: {
+export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, reload, focusOnMount, onFocused }: {
   data: HiringData;
+  /** Set after a retried first load: this screen mounts later than the retry settles (its code loads on demand). */
+  focusOnMount?: boolean;
+  onFocused?: () => void;
   readOnly?: boolean;
   head?: string | null;
   /** A candidate id from Gift's review email link: that final review is open on arrival. */
@@ -872,6 +875,13 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
     reloadRef.current = reload;
   }, [reload]);
   const canReload = !!reload;
+  // The list, or the open area when an empty list hides it on a laptop (Sol review, round 21). Runs once this screen is drawn.
+  useEffect(() => {
+    if (!focusOnMount) return;
+    const list = document.getElementById("hiring-list");
+    (list && list.offsetParent !== null ? list : document.getElementById("open-item"))?.focus();
+    onFocused?.();
+  }, [focusOnMount, onFocused]);
   useEffect(() => {
     const reload = reloadRef.current;
     if (!canReload || !reload) return;
