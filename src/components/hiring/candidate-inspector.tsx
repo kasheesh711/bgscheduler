@@ -525,6 +525,11 @@ export function CandidateInspector({
       allowed: !!candidate.preScreen && ONSITE_STAGES.includes(candidate.stage),
     },
     { action: "send_new_link", label: "Send new link", allowed: candidate.stage === "no_booking" || candidate.stage === "onsite_invited" },
+    // Kevin, 30 Nov 2026: one retest in another subject after a counted paper fail. The server checks the fail, the sent
+    // Reject and that no retest was sent before.
+    { action: "send_retest_link", label: "Send retest link", allowed: candidate.stage === "rejected" },
+    // A retest link sent by mistake, before it books. The server refuses when no link is open.
+    { action: "withdraw_retest_link", label: "Withdraw retest link", allowed: candidate.stage === "rejected" },
     { action: "cancel_visit", label: "Cancel visit", allowed: ahead },
     { action: "mark_no_show", label: "Mark no-show", allowed: candidate.stage === "onsite_booked" && started },
     {

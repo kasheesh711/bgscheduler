@@ -1490,6 +1490,9 @@ describe("hiring workflow persistence", () => {
       await webhook("pre-existing", safe);
       await webhook("wrong-group", unknown, `C${"2".repeat(32)}`);
       expect((await webhook("bad-signature", unknown, groupId, false)).status).toBe(401);
+      // A post from an account the roster does not know raises nothing: only joins are checked.
+      await recordExpertsEvent(db, true, { type: "message", source: { type: "group", groupId, userId: unknown },
+        webhookEventId: "post", timestamp: now.getTime() + 1 });
       expect(await db.select().from(s.expertsCases)).toEqual([]);
       await Promise.all([webhook("new-join", unknown), webhook("new-join", unknown), webhook("another-event", unknown)]);
       expect(await db.select().from(s.expertsCases)).toMatchObject([{ lineUserId: unknown, reason: "join" }]);

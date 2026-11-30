@@ -33,7 +33,8 @@ const view = (patch = {}) => ({
   checkedAt: null as string | null,
   twoDay: false,
   mockSlots: [] as { date: string; start: string; end: string }[],
-  waiting: null as "answers" | null,
+  waiting: null as "answers" | "subject" | null,
+  retestSubjects: [] as ("Mathematics" | "Physics")[],
   portfolioPath: null as string | null,
   knownDegree: null as { degree: "Bachelor's" | "Master's" | "PhD"; field: string } | null,
   testSubjects: [] as "Mathematics"[],
@@ -67,6 +68,21 @@ describe("VisitBooking", () => {
     expect(html).toContain("Mathematics");
     expect(html).not.toContain("Psychology");
     expect(html).toContain("Show 17 more subjects");
+  });
+  it("a retest link asks for one subject first, then shows its times with a way back to the list", () => {
+    const pick = async () => {};
+    const choose = renderToStaticMarkup(
+      <VisitBooking token="t" view={view({ waiting: "subject", subject: "", slots: [], twoDay: true, retestSubjects: ["Mathematics", "Physics"] })} reload={pick} pickSubject={pick} />,
+    );
+    expect(choose).toContain("Choose one subject for your retest");
+    expect(choose).toContain("Physics");
+    expect(choose).toContain('type="radio"');
+    expect(choose).not.toContain("Test time");
+    const times = renderToStaticMarkup(
+      <VisitBooking token="t" view={view({ twoDay: true, retestSubjects: ["Mathematics", "Physics"] })} reload={pick} pickSubject={pick} />,
+    );
+    expect(times).toContain("Change subject");
+    expect(times).toContain("Test time");
   });
   it("a two-day link asks for the test time first and says the mock teaching is on the same day or a later day", () => {
     const html = page({ twoDay: true, mockSlots: [{ date: "2026-11-03", start: "2026-11-03T04:00:00.000Z", end: "2026-11-03T05:00:00.000Z" }] });
@@ -236,6 +252,8 @@ describe("CandidateInspector actions", () => {
     ["no booking", { stage: "no_booking", preScreen: pre }, null, ["Send new link", "Stop processing"]],
     ["stopped, response", { stage: "stopped", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],
     ["stopped, no response", { stage: "stopped" }, null, ["Stop processing"]],
+    // The server decides whether the fail counts and whether a retest was already sent.
+    ["rejected", { stage: "rejected", preScreen: pre }, null, ["Send retest link", "Withdraw retest link"]],
     ["old paper", { stage: "paper_booked" }, { kind: "paper", startTime: "2099-01-01T03:00:00Z" }, ["Record paper pass and invite to mock", "Stop processing"]],
   ])("%s", (_name, candidate, visit, expected) => {
     expect(buttons(panel(candidate, visit))).toEqual(expected);

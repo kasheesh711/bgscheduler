@@ -61,6 +61,11 @@ export async function handleLineWebhookPost(input: {
   const root = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   const otherEvents: unknown[] = [];
   for (const raw of Array.isArray(root.events) ? root.events : []) {
+    const joined = raw as { type?: unknown; source?: { type?: unknown; groupId?: unknown } } | null;
+    // LINE shows no group ID in its app, so the join event is the only way staff can learn one (e.g. EXPERTS_LINE_GROUP_ID).
+    if (joined?.type === "join" && joined.source?.type === "group" && typeof joined.source.groupId === "string") {
+      console.error(`LINE ${input.progressOnly ? "tutor" : "parent"} bot joined group ${joined.source.groupId}`);
+    }
     await input.observeGroupEvent?.(raw);
     if (input.progressOnly && await input.handleWeekendCommand?.(raw)) continue;
     if (input.progressOnly && await input.handleTeacherQuery?.(raw)) continue;

@@ -561,7 +561,7 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       (window as unknown as { posted: unknown[] }).posted.push(body);
-      reviewPacket = { id: "packet", behavioral: body.behavioral, offer: body.offer };
+      reviewPacket = { id: "packet", behavioral: body.behavioral, offer: body.offer ?? OFFER_LETTERS[body.offerType]?.text("Reply Passed", "Mathematics") ?? "", offerType: body.offerType };
       return new Response(JSON.stringify({ ok: true }));
     }
     return new Response(JSON.stringify({ access: GIFT ? payload.reviewAccess : { hr: true, gift: false }, stage: GIFT ? "review" : "mock_booked",
@@ -2193,11 +2193,10 @@ try {
     assert.deepEqual(await page.evaluate(() => window.posted), []);
     await page.goto(`${origin}/?view=review&roles=1&gift=1&stale=1&live=1`);
     const read = page.getByRole("button", { name: "Read review packet" }).first();
-    const reject = page.getByRole("button", { name: "Reject and inform candidate" }).first();
+    // Reject asks for its note only once chosen (30 Nov 2026).
+    const reject = page.getByRole("button", { name: "Reject", exact: true }).first();
     await page.getByRole("status").filter({ hasText: "Evidence changed. Ask HR for a new packet." }).waitFor();
-    const rejectionNote = page.getByRole("textbox", { name: "Rejection note (5+ characters)" }).first();
-    // The note stays locked until the packet is read.
-    assert.equal(await rejectionNote.isDisabled(), true);
+    // Reject (and so its note) stays locked until the packet is read.
     assert.equal(await approve.isDisabled(), true);
     assert.equal(await reject.isDisabled(), true);
     assert.equal(await read.isDisabled(), true);
@@ -2205,7 +2204,7 @@ try {
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       assert.equal(await checkAgain.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(20, 33, 61)");
-      assert.equal((await checkAgain.boundingBox()).width, (await rejectionNote.boundingBox()).width);
+      assert.equal((await checkAgain.boundingBox()).width, (await reject.boundingBox()).width);
     }
     await shot(page, "gift-review-stale-phone");
     await page.evaluate(() => {
@@ -2222,8 +2221,10 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Approve and send offer" && !b.disabled));
     await page.getByRole("button", { name: "Close packet" }).first().click();
     assert.equal(await reject.isEnabled(), true);
-    page.once("dialog", (dialog) => dialog.accept());
     await reject.click();
+    await page.getByRole("textbox", { name: "Rejection note (5+ characters)" }).first().fill("Not a fit this term.");
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Reject and inform candidate" }).first().click();
     await page.getByRole("status").filter({ hasText: /^Application rejected\. The email is queued\.$/ }).waitFor();
     // Gift reads the packet in the page; sign-off unlocks only after it is shown (here Reject still needs a note).
     await page.setViewportSize({ width: 390, height: 844 });
