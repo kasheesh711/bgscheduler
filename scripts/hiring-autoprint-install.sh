@@ -53,7 +53,7 @@ ARCH="$(uname -m)"; [ "$ARCH" = "x86_64" ] && ARCH="x64"
 [ "$ARCH" = "arm64" ] || [ "$ARCH" = "x64" ] || stop "Unknown Mac processor: $ARCH."
 NODE="$DIR/node/bin/node"
 if [ "$("$NODE" -v 2>/dev/null || true)" != "$NODE_VERSION" ]; then
-  echo "Downloading Node.js $NODE_VERSION…"
+  echo "Downloading Node.js ${NODE_VERSION}..."
   mkdir -p "$DIR"
   TAR="$DIR/node.tar.gz"
   curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-darwin-$ARCH.tar.gz" -o "$TAR"
@@ -66,7 +66,7 @@ fi
 export PATH="$DIR/node/bin:$PATH"
 
 # 4. The worker: only the print script and its two packages.
-echo "Installing the print worker…"
+echo "Installing the print worker..."
 mkdir -p "$APP"
 curl -fsSL "https://raw.githubusercontent.com/kasheesh711/bgscheduler/$REF/scripts/hiring-autoprint.ts" -o "$APP/hiring-autoprint.ts"
 cd "$APP"
