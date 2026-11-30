@@ -1,3 +1,6 @@
+import { paperBacktest } from "../ats-paper-backtest";
+import { factorFit } from "../ats-regression";
+import { trialScore, summarizeScores } from "../ats-trial";
 import { describe, expect, it } from "vitest";
 import { type Stage } from "../model";
 import { buildInsights, criterionValues, profileGate, readyToInvite } from "../insights";
@@ -307,8 +310,38 @@ describe("buildInsights with the visit stages", () => {
 });
 
 describe("ATS outcomes", () => {
-  it("keeps a missing score out of the median and counts an exact cutoff as meeting it", async () => {
-    const { summarizeScores } = await import("../ats-outcomes");
+  it("maximizes written paper correlation and uses the closest saved allocation when many weights tie", () => {
+    const pairs = [0, 0.5, 1].map((value, i) => ({
+      id: String(i), name: "", fractions: [1-value,value,0,0,0,0,0], penalty: 0, saved: 100*(1-value), mark: 60+20*value, subjects: [],
+    }));
+    const fit = paperBacktest(pairs, [100,0,0,0,0,0,0])!;
+    expect(fit.tried).toBe(230230);
+    expect(fit.savedR).toBeCloseTo(-1);
+    expect(fit.bestR).toBeCloseTo(1);
+    expect(fit.weights[0]).toBe(45);
+    expect(fit.folds).toBe(0);
+  });
+
+  it("holds out the only candidate with a different factor before standardizing the prediction", () => {
+    const points = [40, 40, 80].map((y, i) => ({
+      id: String(i), name: "", x: i, y, subjects: [], positive: null, factors: [i === 2 ? 1 : 0, 1],
+    }));
+    const fit = factorFit(points)!;
+    expect(fit.factors[0].folds).toBe(2);
+    expect(fit.factors[1].value).toBeNull();
+    expect(fit.mae).toBeCloseTo((40 + 2 * (20 / 3)) / 3);
+    expect(fit.baseline).toBeCloseTo(80 / 3);
+  });
+
+  it("reapplies the work rights deduction before flooring a simulated score", () => {
+    const ats = { score: 0, penalty: 12, parts: [
+      { name: "Teaching", max: 20, earned: 10 }, { name: "Curriculum", max: 15, earned: 0 },
+    ] };
+    expect(trialScore(ats, "Curriculum", "Teaching")).toBe(0.5);
+    expect(trialScore(ats, "Teaching", "")).toBe(0);
+  });
+
+  it("keeps a missing score out of the median and counts an exact cutoff as meeting it", () => {
     const score = (value: number) => ({ score: value, parts: [{ name: "Degree", max: 10, earned: 5 }], penalty: 0 });
     expect(summarizeScores([null, score(59.5), score(60)], 60)).toMatchObject({
       total: 3, scored: 2, median: 59.75, atOrAbove: 1, bands: [0, 0, 1, 1, 0],
