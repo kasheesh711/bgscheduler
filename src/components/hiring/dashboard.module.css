@@ -917,3 +917,12 @@
 /* Phone: the table's chips are a compact grid, several to a row, each a 44 px target. */
 @media (max-width: 760px) { :global(#candidate-table) .tableTools .tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 0 10px; } }
 @media (max-width: 760px) { :global(#candidate-table) .tabs button { white-space: normal; text-align: left; } }
+/* The Overview table shows whole names, emails and next actions: they wrap instead of ending in "…". */
+:global(#candidate-table) td.candidateCell { max-width: none; min-width: 260px; }
+:global(#candidate-table) .nameButton, :global(#candidate-table) .email { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+:global(#candidate-table) td.widestOnly { min-width: 180px; max-width: 260px; white-space: normal; overflow: visible; text-overflow: clip; }
+/* Phone: the chips are a two-to-three column grid and the search box has its own full-width row. */
+@media (max-width: 760px) {
+  :global(#candidate-table) .tableTools { display: grid; grid-template-columns: minmax(0, 1fr); }
+  :global(#candidate-table) .tableTools .tabs { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+}

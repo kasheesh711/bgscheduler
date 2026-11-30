@@ -55,10 +55,12 @@
 
 .reportGroup a { font-weight: 650; }
 .tools :is(a, summary):hover { background: var(--tint); }
+/* The active tab is marked as on the report pages: ✓ and a thick underline, no box. */
 .tools a[aria-current="page"] {
-  box-shadow: inset 0 0 0 1px var(--stone);
-  background: var(--tint);
   font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
 }
 
 .activeMark { flex-shrink: 0; font-weight: 750; }

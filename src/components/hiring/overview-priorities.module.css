@@ -145,3 +145,42 @@
 .staffingBody { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px 28px; align-items: start; }
 @media (max-width: 900px) { .staffingBody { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) { .waitList span { white-space: normal; overflow: visible; line-height: 1.2; } }
+/* Round 5: one focal point. Orange is the overdue fill, the lit stage's overdue numeral and Inspect only; the alerts
+   are paper pills with an orange dot; old flow (faded, dashed) and undated (grey) differ. */
+.stages > li[data-focus] { background: #ffffff0d; }
+[data-focus] .stageName { color: #faf8f4; }
+.sub em { color: #faf8f4; }
+.hero .alertPill { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 1px 10px; border-radius: 999px; background: #faf8f4; color: #141414; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+.alertPill > i { width: 7px; height: 7px; border-radius: 50%; background: var(--late); }
+.hero .alertButton { cursor: pointer; }
+.hero .alertButton:hover { background: #ffffff; }
+.oldBand { fill-opacity: .45; stroke: #faf8f4; stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.legend .oldMark { width: 10px; height: 10px; border: 1.5px dashed #faf8f4; border-radius: 2px; background: #faf8f433; }
+.stageName small { display: block; padding-bottom: 1px; color: var(--ink-soft); font-size: .72rem; letter-spacing: .02em; }
+.stageName[data-group="cont"] small { visibility: hidden; }
+.noLimit { color: var(--ink-soft); font-weight: 400; }
+.lit[data-inside] { align-self: end; height: calc(100% - var(--top, 0%)); min-height: 0; overflow: hidden; align-content: start; }
+.lit[data-inside] .waitList { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .hero .alertButton { min-height: 44px; }
+  .noLimit { margin-left: 2px; }
+}
+.noLimit, .stageName .noLimit { grid-row: auto; grid-column: auto; margin: 0; padding: 0; background: none; border-radius: 0; font-size: inherit; }
+/* Names wrap to a second line rather than end in "…". */
+.waitList span { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; }
+/* The clash tag is a control: a 44 px hit area on a phone around the same paper pill. */
+.hero .alertButton { display: inline-flex; align-items: center; padding: 0; background: none; color: #141414; }
+.hero .alertButton > span { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 1px 10px; border-radius: 999px; background: #faf8f4; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+.hero .alertButton > span > i { width: 7px; height: 7px; border-radius: 50%; background: var(--late); }
+.hero .alertButton:hover > span { background: #fff; }
+.hero .alertButton:hover { background: none; }
+@media (max-width: 760px) {
+  .hero > .legend { margin: 4px 0 0; flex-wrap: nowrap; gap: 4px 10px; font-size: .7rem; }
+  .heroHead .tag { margin-left: auto; }
+}
+@media (max-width: 360px) { .stages { grid-auto-rows: 26px; } }
+@media (max-width: 400px) {
+  .heroHead { gap: 4px; }
+  .hero .alertPill, .hero .alertButton > span { padding: 1px 7px; gap: 4px; font-size: .72rem; }
+  .heroHead .tag { padding: 1px 6px; }
+}

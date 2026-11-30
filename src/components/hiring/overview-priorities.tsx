@@ -81,10 +81,11 @@ const FLOW = ["#f3efe8", "#e0d6c6", "#cdbea6", "#b9a787"]; // chart-palette: pap
 export const bandSize = (n: number, max: number) => Math.max(3, 78 * Math.sqrt(n / max));
 
 /**
- * The pipeline as a river in the style of the Hiring journey sankey (funnel-chart.tsx): one band per stage, joined by
- * ribbons in pipeline order. Overdue fills the band's base in orange, undated sits above it in grey. Desktop runs left
- * to right with the river hung from its top edge, so the small late stages leave the lower right free for the lit
- * stage's waits; the phone runs top to bottom, centred.
+ * The pipeline as a river in the style of the Hiring journey sankey (funnel-chart.tsx): one band per stage that fills
+ * its whole slot, so the bands' area is the data, joined to the next band by a short ribbon. Overdue fills the band's
+ * base in orange and undated sits above it in grey; an old-flow stage is a faded band with a dashed edge. Desktop runs left to right with the
+ * river hung from its top edge, so the small late stages leave the lower right free for the lit stage's waits; the
+ * phone runs top to bottom, centred.
  */
 function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof currentStageRows>; max: number; lit?: string; phone: boolean }) {
   const size = (n: number) => bandSize(n, max);
@@ -95,17 +96,17 @@ function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof c
   const edges = (t: number) => phone ? [50 - t / 2, 50 + t / 2] : [2, 2 + t];
   const band = (s: typeof stages[number], i: number) => {
     const t = size(s.ids.length), late = (t * s.overdue.length) / s.ids.length, unknown = (t * s.unknown) / s.ids.length;
-    const a = i * 100 + 36, b = i * 100 + 64, base = edges(t)[1];
+    const a = i * 100 + 5, b = i * 100 + 91, base = edges(t)[1];
     // The part of the band between two depths, measured from its base.
     const part = (from: number, to: number) => `M${at(a, base - to)}L${at(b, base - to)}L${at(b, base - from)}L${at(a, base - from)}Z`;
     return <g key={s.name}>
-      <path d={part(0, t)} fill={`url(#ov-band-${phone ? "v" : "h"})`} />
+      <path d={part(0, t)} fill={`url(#ov-band-${phone ? "v" : "h"})`} className={shortName(s.name).old ? css.oldBand : undefined} />
       {unknown > 0 && <path d={part(late, late + unknown)} fill="var(--undated)" />}
       {late > 0 && <path d={part(0, late)} fill="var(--late)" />}
     </g>;
   };
   const ribbon = (i: number, ta: number, tb: number, k = 1) => {
-    const a = i * 100 + 64, b = (i + 1) * 100 + 36, m = (a + b) / 2;
+    const a = i * 100 + 91, b = (i + 1) * 100 + 5, m = (a + b) / 2;
     const [a0, a1] = edges(ta), [b0, b1] = edges(tb);
     // k < 1: a thinner core inside the ribbon, on the same middle line.
     const shrink = (lo: number, hi: number) => [(lo + hi) / 2 - (k * (hi - lo)) / 2, (lo + hi) / 2 + (k * (hi - lo)) / 2];
@@ -117,15 +118,15 @@ function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof c
     <defs>
       {/* Depth across the river: lit edges, a darker bed, as on the sankey ribbons. */}
       <linearGradient id={`ov-river-${id}`} x1="0" x2={phone ? "1" : "0"} y1="0" y2={phone ? "0" : "1"}>
-        <stop offset="0" stopColor={FLOW[1]} stopOpacity=".26" /><stop offset=".5" stopColor={FLOW[3]} stopOpacity=".1" /><stop offset="1" stopColor={FLOW[1]} stopOpacity=".24" />
+        <stop offset="0" stopColor={FLOW[1]} stopOpacity=".5" /><stop offset=".5" stopColor={FLOW[3]} stopOpacity=".3" /><stop offset="1" stopColor={FLOW[1]} stopOpacity=".45" />
       </linearGradient>
       <linearGradient id={`ov-band-${id}`} x1="0" x2={phone ? "1" : "0"} y1="0" y2={phone ? "0" : "1"}>
         <stop offset="0" stopColor={FLOW[0]} /><stop offset="1" stopColor={FLOW[2]} />
       </linearGradient>
+
     </defs>
     {stages.slice(1).map((s, i) => <g key={s.name}>
       <path d={ribbon(i, size(stages[i].ids.length), size(s.ids.length))} fill={`url(#ov-river-${id})`} />
-      <path d={ribbon(i, size(stages[i].ids.length), size(s.ids.length), .45)} fill={FLOW[0]} opacity=".06" />
     </g>)}
     {stages.map(band)}
   </svg>;
@@ -223,7 +224,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   const waiting = lit ? [...lit.ids].sort((a, b) => (report.byCandidate[b].importDateOnly ? -1 : report.byCandidate[b].daysInStage)
     - (report.byCandidate[a].importDateOnly ? -1 : report.byCandidate[a].daysInStage)) : [];
   // Desktop shows the six longest waits beside the figures (two columns of three, full names), the phone five.
-  const shown = waiting.slice(0, phone ? 5 : 6);
+  const shown = waiting.slice(0, phone ? 5 : 9);
   const days = (id: string) => report.byCandidate[id].importDateOnly ? "–" : `${roundTo(report.byCandidate[id].daysInStage, 1)}d`;
   const old = ordered.some(s => shortName(s.name).old);
   const warning = workerWarning(data.config.enabled, data.workerAt, now);
@@ -232,7 +233,9 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   // its overdue figure) stays in the top half. With no such run of four columns, they sit under the river.
   const sizes = ordered.map(s => bandSize(s.ids.length, max));
   const tail = ordered.findIndex((_, i) => i >= 1 && i <= ordered.length - 4 && sizes.slice(i).every(t => t <= 52));
-  const litStyle = !phone && tail > 0 ? { gridColumn: `${tail + 1} / -1`, "--span": ordered.length - tail } as CSSProperties : undefined;
+  // It reaches up to just under the tallest band (and its figures) it sits beneath, so no empty band remains above it.
+  const litTop = tail > 0 ? Math.max(...sizes.slice(tail)) + 12 : 0;
+  const litStyle = !phone && tail > 0 ? { gridColumn: `${tail + 1} / -1`, "--span": ordered.length - tail, "--top": `${litTop}%` } as CSSProperties : undefined;
   // Inside the stage list it is a list item, so the list holds only items.
   const LitTag = litStyle ? "li" : "div";
   const litBlock = lit && <LitTag className={css.lit} data-inside={litStyle ? "" : undefined} style={litStyle} aria-live="polite">
@@ -248,38 +251,49 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
     </div>
     <ul className={css.waitList} aria-label={`${lit.name}: longest waits`}>
       {shown.map(id => <li key={id}><button type="button" aria-label={`${candidates.get(id)?.name}, ${days(id)} in ${lit.name}`} onClick={() => onOpen(id)}>
-        <span>{candidates.get(id)?.name}</span><b className={report.byCandidate[id].stuck && !report.byCandidate[id].importDateOnly ? css.lateNum : undefined}>{days(id)}</b>
+        <span>{candidates.get(id)?.name}</span><b>{days(id)}</b>
       </button></li>)}
     </ul>
   </LitTag>;
+  const scaleTag = <span className={css.tag}>√ + floor</span>;
+  // Grey is undated; a faded dashed band is the old flow; ∞ marks a stage with no overdue limit.
   const legend = <p className={css.legend}><span><i className={css.late} aria-hidden />Overdue</span>
-    {old && <span><span aria-hidden>◇</span> old flow</span>}<span className={css.tag}>√ + floor</span></p>;
+    {undated > 0 && <span><i className={css.undated} aria-hidden />Undated</span>}
+    {old && <span><i className={css.oldMark} aria-hidden />old flow</span>}<span><span aria-hidden>∞</span> no limit</span>{!phone && scaleTag}</p>;
   return <>
   <section className={`${frame} ${css.priorities}`} aria-label="Hiring priorities">
     <div className={css.hero}>
       <header className={css.heroHead}>
         <h2 id="ov-now" className="sr-only">Pipeline</h2>
-        {warning && <span className={css.alertTag} role="note" aria-label={`Worker last ran ${workerAgo(data.workerAt, now)}`}>Worker · {workerAgo(data.workerAt, now).replace(/ ago$/, "")}</span>}
-        {(clashCount > 0 || data.visitClashes.stale) && <button type="button" className={css.alertTag} onClick={onPaperTest}
+        {warning && <span className={css.alertPill} role="note" aria-label={`Worker last ran ${workerAgo(data.workerAt, now)}`}><i aria-hidden />Worker · {workerAgo(data.workerAt, now).replace(/ ago$/, "")}</span>}
+        {(clashCount > 0 || data.visitClashes.stale) && <button type="button" className={css.alertButton} onClick={onPaperTest}
           aria-label={clashCount ? `${clashCount} clash${clashCount === 1 ? "" : "es"} → Paper test: ${count(clashCount, "booked visit")} clash with Wise, staff must act` : "Clash data old → Paper test: Wise data is old or missing"}>
-          {clashCount ? `${clashCount} clash${clashCount === 1 ? "" : "es"}` : "Clash data old"} <span aria-hidden>→</span> Paper</button>}
+          <span><i aria-hidden />{clashCount ? `${clashCount} clash${clashCount === 1 ? "" : "es"}` : "Clash data old"} <span aria-hidden>→</span> Paper</span></button>}
         {report.capped && <span className={css.tag}>Latest {PAYLOAD_ROW_CAP} updated</span>}
-        {!phone && legend}
+        {phone ? scaleTag : legend}
       </header>
+      {/* Phone: the legend is one compact line between the header and the chart. */}
+      {phone && legend}
       {/* One column (desktop) or row (phone) per stage; the drawn river sits under the buttons and lets clicks through. */}
       <ol className={css.stages} role="list" style={{ "--n": ordered.length } as CSSProperties}>
         {ordered.map((s, i) => {
           const { main, old } = shortName(s.name);
+          // Neighbouring stages of one step share its word once: "Visit" over invited, ahead, undated; "Mock" over
+          // invited, booked. The full name stays the button's accessible name.
+          const [step, ...rest] = main.split(" ");
+          const prevStep = i > 0 ? shortName(ordered[i - 1].name).main.split(" ")[0] : null;
+          const grouped = !phone && rest.length > 0 && (step === "Visit" || step === "Mock");
           const quiet = s.unknown > 0 && s.unknown < s.ids.length;
           return <li key={s.name} data-focus={s === lit ? "" : undefined} style={{ "--i": i + 1 } as CSSProperties}>
             <button type="button" className={css.stage} aria-label={label(s)} aria-pressed={s === lit} onClick={() => setLit(s.name)}>
-              <span className={css.stageName}>{main}{old && <span aria-hidden> ◇</span>}</span>
+              <span className={css.stageName} data-group={grouped ? (prevStep === step ? "cont" : "start") : undefined}>
+                {grouped ? <><small aria-hidden>{prevStep === step ? "\u00a0" : step}</small>{rest.join(" ")}</> : main}
+                {s.limit === null && (s.key === "new" || s.key.startsWith("new ") || s.key === "review") && <span className={css.noLimit} aria-hidden> ∞</span>}</span>
               <b className={css.num}>{s.ids.length}</b>
               {(s.overdue.length > 0 || quiet) && <span className={css.sub} style={phone ? undefined : { "--t": `${2 + sizes[i]}%` } as CSSProperties}>
                 {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
                 {quiet && <small><i className={css.undatedMark} />{s.unknown} undated</small>}
               </span>}
-              {s.limit === null && (s.key === "new" || s.key.startsWith("new ") || s.key === "review") && <small className={css.noLimit}>no limit</small>}
             </button>
           </li>;
         })}
@@ -289,17 +303,18 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
       {!litStyle && litBlock}
       {!stalled && gap && <button type="button" className={css.heroButton} aria-label={`Check ${gap.name} staffing: ${count(gap.hire!, "tutor")} needed, ${gap.booked.length} booked`} onClick={event => inspectSubject(gap, event.currentTarget)}>Check {gap.name} <span aria-hidden>→</span></button>}
       <div className={css.facts}>
-        {phone && legend}
-        <span className={css.tag}>SEEK {campaignNames(data.config.seekJobs)}</span>
+        <span className={css.tag}>{campaignNames(data.config.seekJobs)}</span>
         <span className={css.tag}>Threshold <b>{data.config.profileThreshold}</b>/100</span>
         <span className={css.tag}>Automation {data.config.enabled ? "on" : "paused"}</span>
         <span className={css.tag}>Messages {data.config.deliveryEnabled ? "on" : "paused"}</span>
         <NotesPopover align={phone ? "end" : "start"}><ul>
           {warning && <li><b>Worker.</b> {warning}</li>}
+          {clashCount > 0 && <li><b>Visit clash.</b> {count(clashCount, "booked visit")} now clash{clashCount === 1 ? "es" : ""} with a Wise class, leave or sit-in. The app did not move {clashCount === 1 ? "it" : "them"}: staff must act, in Paper test.</li>}
+          <li><b>SEEK ads</b> are listed with their job numbers at the panel foot.</li>
           <li><b>Overdue</b> is a confirmed wait longer than the stage’s limit, counted from a dated stage event; an import date cannot establish stage entry. After a booked visit, the decision clock starts at the visit.</li>
           <li><b>New and In review</b> have no overdue limit. <b>Undated</b>: no dated stage event, so the wait cannot be confirmed. <b>Median</b> is the middle wait among dated candidates.</li>
           <li><b>√ + floor</b>: each band grows with the square root of its count, with a thin floor so a stage of 1 still shows; the numerals are exact.</li>
-          <li><b>◇ old flow</b>: rows from the old tracker flow that still need a decision.</li>
+          <li><b>Old flow</b> (faded, dashed band): rows from the old tracker flow that still need a decision. <b>∞</b>: no overdue limit.</li>
           <li><b>How need and supply are measured.</b> Need is the Capacity estimate for the next four weeks of busy teaching hours. Applicants list the subject. Booked candidates have a confirmed paper booking for it and are in Onsite booked. The gap is need minus booked, down to zero. A booking still requires assessment. Subjects can overlap. A stale or unmeasured need is unknown.</li>
           <li><b>Evidence in profiles.</b> Each share divides “Met” results by all recorded results for that criterion, over the loaded profiles. <b>Subject supply</b> counts candidates who list the subject in every stage except Stopped, Hired and Rejected (it includes No reply, No booking and Soft rejected); Paper passed counts those with a recorded pass in the subject. Selecting a subject shows its records under the current table filters.</li>
           <li><b>What the invitation comparison measures.</b> Each week counts the initial pre-screen invitations marked sent for loaded candidates, in Bangkok weeks. A bulk import records when a row entered the system, so it cannot establish applications, conversions or waiting times for that week.</li>
