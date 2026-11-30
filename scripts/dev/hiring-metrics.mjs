@@ -37,7 +37,7 @@ const SURFACES = [
   ["A-overview", "/hiring?view=overview", "dashboard", { selector: "[data-workspace] tbody tr", text: "@example\\.test" }],
   ["B-current-funnel", "/hiring/current-funnel", "funnel", { selector: "main li", text: "Log call" }],
   ["C-paper-results", "/hiring/paper-results", "paper", { selector: "main button[aria-label^='Inspect ']", text: "" }],
-  ["D-ats-outcomes", "/hiring/ats-outcomes", "ats", { selector: "main p", text: "^Keep the saved weights" }],
+  ["D-ats-outcomes", "/hiring/ats-outcomes", "ats", { selector: "main p", text: "^Keep saved" }],
   ...F_TABS.map(([view, , ready]) => [`F-${view}`, `/hiring?view=${view}`, "dashboard", ready]),
 ];
 const PAGES = {
