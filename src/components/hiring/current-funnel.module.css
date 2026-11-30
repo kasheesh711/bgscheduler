@@ -1287,3 +1287,56 @@
 @media (max-width: 780px) { .queueTop .searchBox { max-width: none; } }
 /* 320: the three chart modes are icons (each keeps its name), so the title and modes share one row. */
 @media (max-width: 360px) { .modeWord { display: none; } .modeBar button { min-width: 44px; justify-content: center; padding: 0 10px; } .panelTitle { flex-wrap: nowrap; } }
+/* Round 6. One time stamp across the Hiring reports: plain "BKK" and a refresh chip, as on ATS outcomes. */
+.figures abbr { text-decoration: none; }
+.chip { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--tint); color: #4a4a4a; font-size: .75rem; font-style: normal; white-space: nowrap; }
+/* The scale tag: top right of the chart, before the modes, as on the Overview. */
+.scaleTag { margin-left: auto; padding: 1px 8px; border-radius: 999px; background: var(--panel-raise); color: var(--panel-text); font-size: .75rem; white-space: nowrap; }
+.scaleTag + .modeBar { margin-left: 0; }
+.modeBar [aria-pressed="true"] svg { color: var(--panel-ground); }
+.modeBar button:focus-visible { outline: 2px solid var(--panel-text); outline-offset: 1px; }
+/* Funnel mode: "share" sits on the % row, under the numeral. */
+@media (min-width: 781px) { .funnelKey .keyShare { align-self: end; padding-bottom: 1px; } }
+/* Phone Sankey: each band joins the band above with a ribbon drawn behind the row's figures. */
+@media (max-width: 780px) {
+  .phoneRows button { position: relative; }
+  .phoneRows button > :not(.phoneJoin) { position: relative; }
+  .phoneJoin { position: absolute; left: 2px; right: 2px; top: -5px; bottom: 24px; width: calc(100% - 4px); height: auto; pointer-events: none; }
+  .phoneJoin path { fill: #faf8f4; fill-opacity: .12; }
+  .topWait { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 8px; margin: 0 0 6px; padding: 0 2px 6px; border-bottom: 1px solid var(--panel-hair); font-size: 0.8rem; color: var(--panel-soft); }
+  .topWait b { overflow: visible; text-overflow: clip; white-space: nowrap; color: var(--panel-text); font-weight: 600; }
+  .topWait button { min-height: 44px; color: var(--panel-text); border-color: #4a4845; }
+}
+/* 320: the whole chart and the top wait's action fit the first screen: no "Top wait" word, tighter rows, 10 px bands. */
+@media (max-width: 360px) {
+  .topWait { grid-template-columns: minmax(0, 1fr) auto auto; margin: 0 0 2px; padding: 0 2px 2px; }
+  .topWait > span:first-child { display: none; }
+  .panelTitle { padding-bottom: 2px; margin-bottom: 3px; }
+  .phoneBar, .phoneRows .phoneBar { height: 10px; margin-top: 1px; }
+  .phoneJoin { top: 0; bottom: 13px; }
+  .scaleTag { padding: 1px 6px; }
+}
+/* The scroll cue in the room under the last whole card (wide layout). */
+.listCue { flex: none; display: flex; align-items: center; justify-content: center; height: 0; margin: 0; overflow: hidden; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: .8rem; font-weight: 600; }
+.listCue span { padding: 4px 12px; border-radius: 999px; background: var(--tint); color: #4a4a4a; }
+@media (max-width: 780px) { .listCue { display: none; } }
+@media (max-width: 780px) {
+  .phoneJoin { bottom: auto; height: calc(100% - 19px); }
+}
+/* Phones: the modes are icons (each keeps its name), so the title, scale tag and modes share one row. */
+@media (max-width: 480px) { .modeWord { display: none; } .modeBar button { min-width: 44px; justify-content: center; padding: 0 10px; } .panelTitle { flex-wrap: nowrap; } }
+@media (max-width: 360px) {
+  .phoneJoin { height: calc(100% - 10px); }
+  .phoneRows button { line-height: 1; font-size: .72rem; padding: 0 2px 1px; }
+  .phoneRows .phoneBar { height: 8px; margin-top: 1px; }
+  .phoneRows small { grid-template-columns: 3.1em 3.1em 4.4em; column-gap: 4px; }
+  .phoneRowsKey small { grid-template-columns: 3.1em 3.1em 4.4em; column-gap: 4px; }
+}
+/* Phone Funnel mode: the shape takes the row's free width; "share" is read from the % sign (Notes defines it). */
+@media (max-width: 780px) {
+  .funnelColumns { grid-template-columns: max-content max-content minmax(56px, 1fr) max-content; column-gap: 6px; }
+  .funnelKey .keyShare { display: none; }
+  .topWait { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .topWait > span:first-child { display: none; }
+}
+.modeBar [aria-pressed="true"]:hover { background: var(--panel-text); color: var(--panel-ground); }

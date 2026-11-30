@@ -120,8 +120,8 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
         <div className={styles.funnelKey} aria-hidden="true">
           <span />
           <small className={styles.keyShare}>share</small>
-          <small className={styles.keyWait}>avg wait · n</small>
-          <small className={styles.keyStay}>avg stay · n</small>
+          <small className={styles.keyWait}>avg wait&thinsp;·&thinsp;n</small>
+          <small className={styles.keyStay}>avg stay&thinsp;·&thinsp;n</small>
         </div>
         {stages.map((b, index) => (
           <button
@@ -153,8 +153,8 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
               <b>{b.count}</b>
               <small className={styles.columnShare}>{share(b.count, total)}</small>
             </span>
-            <small className={`${styles.sample} ${styles.keyWait}`}>{days(b.current)} · {b.dated}</small>
-            <small className={`${styles.sample} ${styles.keyStay}`}>{days(b.history)} · {b.completed}</small>
+            <small className={`${styles.sample} ${styles.keyWait}`}>{days(b.current)}&thinsp;·&thinsp;{b.dated}</small>
+            <small className={`${styles.sample} ${styles.keyStay}`}>{days(b.history)}&thinsp;·&thinsp;{b.completed}</small>
             <i className={styles.columnBar} aria-hidden="true" />
           </button>
         ))}
@@ -261,10 +261,10 @@ export function SubjectSankey({
     gap = 1.2;
   const mainHeight = 75 + Math.max(0, subjects.length - 1) * gap + 12;
   const scale = 75 / Math.max(total, 1);
-  // One common scale (tagged "√ + floor"): a column of m people is 75 × (0.1 + 0.9 √(m / total)) tall, centred, so 954
-  // narrows to 15 at a glance and the last stages keep a readable band. Mix (tagged "per-stage scale") fills each
+  // One common scale (tagged "√ + floor"): a column of m people is 75 × (0.2 + 0.8 √(m / total)) tall, centred, so 954
+  // narrows to 15 at a glance and the last stages keep a band, not a thread. Mix (tagged "per-stage scale") fills each
   // column to the plot height to show its subject mix. A ribbon tapers between its two columns' scales.
-  const heightOf = (m: number) => (perStage ? 75 : 75 * (0.1 + 0.9 * Math.sqrt(m / Math.max(total, 1))));
+  const heightOf = (m: number) => (perStage ? 75 : 75 * (0.2 + 0.8 * Math.sqrt(m / Math.max(total, 1))));
   const scaleOf = (m: number) => (m ? heightOf(m) / m : scale);
   const countAt = (label: Milestone) => cohort.filter((j) => matchesJourney(j, { subject: focusedSubject, to: label })).length;
   // Head recheck is a side branch, drawn on the Paper column's scale, so its 2 people stay a thin line beside the
@@ -383,6 +383,10 @@ export function SubjectSankey({
       filter.scoreExit === selection?.scoreExit;
     onSelect(same ? null : filter);
   }
+  // Phone: a band's width is its column's height on the wide chart's scale; the ribbon between two centred bands.
+  const phoneWidth = (col: { members: unknown[]; k: number }) => Math.max(2, Math.min(100, (100 * col.members.length * col.k) / 75));
+  const phoneJoin = (a: number, b: number) =>
+    `M${50 - a / 2} 0C${50 - a / 2} 50 ${50 - b / 2} 50 ${50 - b / 2} 100L${50 + b / 2} 100C${50 + b / 2} 50 ${50 + a / 2} 50 ${50 + a / 2} 0Z`;
   const dropProps = (label: Milestone) => {
     const stage = dropStages[label];
     return stage
@@ -539,7 +543,7 @@ export function SubjectSankey({
             <strong>avg wait</strong>
             <i> / </i>
             <strong>avg stay</strong>
-            <span>n wait · stay</span>
+            <span>n</span>
           </small>
           {/* The phone's column heads for the three figures beside each stage. */}
           <small className={styles.phoneKey}><span>wait</span><span>stay</span><span>n</span></small>
@@ -673,16 +677,23 @@ export function SubjectSankey({
           of the people who reached it, as wide as its column is tall in the wide chart. A row filters the list. */}
       <ol className={styles.phoneRows} role="list" aria-label="Hiring journey by stage">
         <li className={styles.phoneRowsKey} aria-hidden="true"><span /><small><span>wait</span><span>stay</span><span>n</span></small><small>reached</small></li>
-        {columns.map((col) => (
+        {columns.map((col, i) => (
           <li key={col.label}>
             <button type="button" data-review={col.label === "Human review"} data-source={col.label === "SEEK" || col.label === "Subjects" ? "" : undefined}
               aria-label={`${MILESTONE_WORDS[col.label]} · ${col.members.length} reached${col.timing ? `, average wait ${days(col.timing.current)}, average stay ${days(col.timing.history)}, n ${col.timing.dated} and ${col.timing.completed}` : ""}`}
               onClick={() => choose({ subject: selection?.subject, to: col.label })}>
+              {/* The ribbon from the stage above: its band's width to this band's width, behind this row's figures. */}
+              {i > 0 && <svg className={styles.phoneJoin} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path d={col.label === "Human review"
+                  // The main flow runs past the recheck branch: Paper's band to Mock's, behind the recheck row.
+                  ? phoneJoin(phoneWidth(columns[i - 1]), phoneWidth(columns[i + 1] ?? col))
+                  : phoneJoin(phoneWidth(columns[i - 1].label === "Human review" ? col : columns[i - 1]), phoneWidth(col))} />
+              </svg>}
               <span>{MILESTONE_WORDS[col.label]}</span>
               <small>{col.timing ? <><span>{days(col.timing.current)}</span><span>{days(col.timing.history)}</span><span>{col.timing.dated}&thinsp;·&thinsp;{col.timing.completed}</span></> : null}</small>
               <b>{col.members.length}</b>
               {/* The band's width is the column's height on the same scale as the wide chart, centred: a vertical funnel. */}
-              <i className={styles.phoneBar} style={{ width: `${Math.min(100, (100 * col.members.length * col.k) / 75)}%` }}>{col.lanes.filter((l) => l.weight > 0).map((l) =>
+              <i className={styles.phoneBar} style={{ width: `${phoneWidth(col)}%` }}>{col.lanes.filter((l) => l.weight > 0).map((l) =>
                 <i key={l.subject} style={{ flexGrow: l.weight, background: l.color }} />)}</i>
             </button>
           </li>

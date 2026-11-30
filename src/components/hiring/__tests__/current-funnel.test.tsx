@@ -95,10 +95,10 @@ describe("funnel mode figures", () => {
 
   it("prints the average and its sample size on each stage column, under one row key", () => {
     const html = chart().replace(/<!-- -->/g, "");
-    expect(html).toContain(">avg wait · n</small>");
-    expect(html).toContain(">1.0d · 127</small>");
-    expect(html).toContain(">2.0d · 828</small>");
-    expect(html).toContain(">— · 0</small>");
+    expect(html).toContain(">avg wait · n</small>");
+    expect(html).toContain(">1.0d · 127</small>");
+    expect(html).toContain(">2.0d · 828</small>");
+    expect(html).toContain(">— · 0</small>");
     expect(html).toContain('aria-label="Pre-screen: 53 people, 21.5%, wait 3 days, stay 4 days, n 53 and 412"');
   });
 });
@@ -107,6 +107,7 @@ describe("visible caveats", () => {
   it("shows the time zone, the SEEK source and the chart caveats as tags", () => {
     const html = renderToStaticMarkup(<CurrentFunnelWorkspace initial={view} fullAccess />);
     expect(html).toContain("BKK</abbr>");
+    expect(html).toContain(">↻ 30 s</em>");
     expect(html).toContain("signed · SEEK");
     for (const tag of ["√ + floor", "excl. sheet flow", "shared across subjects", "stay: 12 wk"]) expect(html).toContain(`>${tag}</span>`);
   });

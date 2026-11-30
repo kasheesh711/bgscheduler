@@ -279,26 +279,33 @@ export function CurrentFunnelWorkspace({
   }
   const list = useRef<HTMLUListElement>(null),
     more = useRef<HTMLLIElement>(null),
+    cue = useRef<HTMLParagraphElement>(null),
     pendingFocus = useRef<number | null>(null);
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0;
   }, [shape]);
-  // The list box ends at a card's foot, so no card is cut at the fold (it keeps its scroll for the rest).
+  // The list box ends at a card's foot, so no card is cut at the fold (it keeps its scroll for the rest); the space
+  // left under it holds the scroll cue with the count of cards below.
+  const [fitted, setFitted] = useState(0);
   useLayoutEffect(() => {
     const box = list.current;
     if (!box) return;
     const fit = () => {
       box.style.maxHeight = "";
+      if (cue.current) cue.current.style.height = "0px";
       // The phone list is a fixed box that scrolls; only the wide layout ends at a card's foot.
       if (window.matchMedia("(max-width: 780px)").matches) return;
       const top = box.getBoundingClientRect().top, room = box.clientHeight;
-      let end = 0;
+      let end = 0, cards = 0;
       for (const card of box.children) {
         const bottom = card.getBoundingClientRect().bottom - top;
         if (bottom > room + 1) break;
         end = bottom;
+        cards++;
       }
       if (end > 0 && end < room) box.style.maxHeight = end + 1 + "px";
+      if (cue.current && end > 0) cue.current.style.height = Math.max(0, room - end - 1) + "px";
+      setFitted(cards);
     };
     fit();
     window.addEventListener("resize", fit);
@@ -448,6 +455,7 @@ export function CurrentFunnelWorkspace({
           <span title="Signed from SEEK"><b>{report.journeys.filter((j) => j.signedAt).length}</b> signed · SEEK</span>
           <span>
             <b>{date(report.now)}</b> <abbr title="Bangkok time">BKK</abbr>
+            <em className={layout.chip} aria-label="Updates every 30 seconds">↻ 30 s</em>
           </span>
         </p>
         <button
@@ -464,6 +472,8 @@ export function CurrentFunnelWorkspace({
           <div className={layout.panelTitle}>
             {/* The mode title names what its numerals count: everyone who reached a stage, or who is in it now. */}
             <h2>{chartMode === "Funnel" ? "Now" : "Reached"}</h2>
+            {/* The scale tag sits top right on every Hiring chart. */}
+            <span className={layout.scaleTag}>{chartMode === "Mix" ? "per-stage scale" : "√ + floor"}</span>
             <div className={layout.modeBar} aria-label="Chart view">
               {(["Sankey", "Mix", "Funnel"] as const).map((mode) => (
                 <Button
@@ -521,7 +531,6 @@ export function CurrentFunnelWorkspace({
             />
           )}
           <div className={layout.caveats}>
-            <span>{chartMode === "Mix" ? "per-stage scale" : "√ + floor"}</span>
             <span>excl. sheet flow</span>
             {chartMode !== "Funnel" && <span>shared across subjects</span>}
             <span>stay: 12 wk</span>
@@ -695,6 +704,10 @@ export function CurrentFunnelWorkspace({
               </li>
             )}
           </ul>
+          {/* Wide layout: the room under the last whole card says how many more the list scrolls to. */}
+          <p ref={cue} className={layout.listCue} aria-hidden="true">
+            {fitted > 0 && rows.length + finished.length > fitted && <span>↓ {rows.length + finished.length - fitted} more</span>}
+          </p>
           {!rows.length && !finished.length && <p>No candidates match this selection.</p>}
         </section>
       </div>
