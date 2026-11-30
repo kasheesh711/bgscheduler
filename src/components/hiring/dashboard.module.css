@@ -494,6 +494,8 @@
 .finalReview .textarea { min-height: 44px; }
 .reviewStatus { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--support); }
 .reviewStatus::before { content: ""; flex: 0 0 7px; height: 7px; border-radius: 50%; background: #d57466; }
+.reviewReady { color: var(--good); font-weight: 600; }
+.reviewReady::before { content: "✓"; flex: 0 0 auto; width: auto; height: auto; border-radius: 0; background: none; color: var(--good); }
 .packetActions { margin-block: 8px 12px; }
 .packetActions a { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .packetPanel { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; gap: 8px; }
@@ -507,9 +509,36 @@
 .signOffActions > div { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; }
 .surface :is(.packetActions, .signOffActions) .secondary { margin-top: 0; }
 .surface .signOffActions .secondary { justify-self: stretch; border-color: var(--danger); color: var(--danger); }
+/* Gift's decision panel: one card, the question first, Approve as the only filled button. */
+.decisionPanel { margin-top: 16px; padding: 20px; border: 1px solid #eee4d4; border-radius: 16px; background: #fffdf8; box-shadow: 0 1px 2px rgb(20 33 61 / 6%); }
+.decisionEyebrow { margin: 0; color: #a4483c; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.decisionQuestion { margin: 4px 0 0; font-family: var(--serif); font-size: 30px; font-weight: 500; line-height: 1.1; color: #14213d; }
+.offerTag { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #e9eef6; color: #14213d; font-size: 14px; font-weight: 600; }
+.offerTerms { margin-top: 10px; }
+.offerTerms summary { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; list-style: none; }
+.offerTerms summary::-webkit-details-marker { display: none; }
+.offerLink { color: #14213d; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.offerTerms[open] .offerLink::after { content: " ▴"; }
+.offerTerms:not([open]) .offerLink::after { content: " ▾"; }
+.offerTerms p { margin: 4px 0 0; color: var(--support); font-size: 14px; line-height: 1.5; }
+.decisionPanel .signOffActions { flex-direction: column; align-items: stretch; gap: 14px; margin-top: 16px; padding-top: 16px; border-top: 1px solid #eee4d4; }
+.decisionPanel .signOffActions .primary { width: 100%; min-height: 48px; font-weight: 600; }
+.consequence { margin: 2px 0 0; color: var(--muted); font-size: 14px; text-align: center; }
+.decisionPanel .rejectGroup { display: grid; gap: 6px; }
+.surface .decisionPanel .rejectGroup .secondary { width: 100%; background: transparent; }
+.surface .textButton { justify-self: center; min-height: 44px; padding: 0 12px; color: var(--support); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.surface :is(.textButton, .offerTerms summary):focus-visible { outline: 2px solid #14213d; outline-offset: 2px; border-radius: 6px; }
+/* The sender's preview of Gift's panel: nothing in it can be pressed. */
+.giftPreview { margin-top: 12px; }
+.giftPreview > summary { display: inline-flex; align-items: center; min-height: 44px; color: #14213d; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.giftPreview > summary:focus-visible { outline: 2px solid #14213d; outline-offset: 2px; border-radius: 6px; }
+.decisionPanel[data-preview] { margin-top: 4px; border-style: dashed; }
+.surface .packetActions a.secondary { font-size: 14px; color: var(--support); font-weight: 400; border-color: transparent; text-decoration: underline; text-underline-offset: 3px; }
 @media (width < 520px) {
   .packetActions, .signOffActions { flex-direction: column; align-items: stretch; }
   .surface[data-heads-review] .finalReview > .primary { width: 100%; }
+  /* Once read, the two packet links sit side by side. */
+  .packetActions:has(> .textButton) { flex-direction: row; justify-content: center; gap: 16px; }
 }
 
 /* Setup */
