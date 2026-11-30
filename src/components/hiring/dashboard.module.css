@@ -867,5 +867,18 @@
 .surface .alertLink { min-height: 24px; color: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
 /* The Overview's Find candidate sits beside the title, also on a phone. */
 .topbar:has(> .findCandidate) > div:first-child { flex-basis: 14ch; }
-.topbar > .findCandidate { min-height: 44px; }
+.surface .topbar > .findCandidate { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; }
+/* The worker and clash warnings share one row on a wide screen. */
+.alertRow:empty { display: none; }
+@media (min-width: 720px) {
+  .alertRow { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 24px 0; }
+  .alertRow > .alert { display: flex; flex: 1 1 280px; flex-wrap: wrap; align-items: center; column-gap: .3em; margin: 0; }
+}
+/* Phone: the title, the find button and the one Menu control share the title row. */
+@media (max-width: 719px) {
+  .topbar { position: relative; z-index: 7; flex-wrap: nowrap; padding-inline: 16px; }
+  .topbar > div:first-child { flex: 1 1 0; }
+}
+@media (max-width: 359px) { .topbar .title { font-size: 26px; } .topbar { gap: 8px; } }
 @media (max-width: 760px) { .surface .alertLink { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0; } }
+.topbar .pausedLine { min-height: 0; }

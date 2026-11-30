@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { BUSY_BLOCKS, type CapacityReport, type HiringNeed } from "@/lib/hiring/capacity";
@@ -11,6 +12,9 @@ import type { HiringData } from "./dashboard";
 import css from "./overview-priorities.module.css";
 
 const DAY = 86_400_000;
+// Recharts loads only when the Overview draws these charts (below the fold); the space is held so nothing jumps.
+const StaffingChart = dynamic(() => import("./overview-charts").then(m => m.StaffingChart), { ssr: false, loading: () => <div className={css.chartSlot} /> });
+const InviteChart = dynamic(() => import("./overview-charts").then(m => m.InviteChart), { ssr: false, loading: () => <div className={css.chartSlot} /> });
 const dateLabel = (date: Date | string) => formatInTimeZone(new Date(date), ZONE, "d MMM");
 const closed = new Set<string>(CLOSED_STAGES);
 type Evidence = { title: string; description: string; ids: string[]; need?: HiringNeed; wait?: boolean };
@@ -48,6 +52,60 @@ function shortName(name: string): [string, string?] {
   return [name];
 }
 
+/** Lavender ramp from the Hiring journey's stage colours; amber stays "overdue", grey "undated". */
+const FLOW = ["#968aff", "#898af6", "#b998ee", "#cb84dd"]; // chart-palette
+
+/**
+ * Hand-drawn flow in the style of the Hiring journey funnel (funnel-chart.tsx): one band per stage, its thickness the
+ * real open count (never tapered), ribbons joining neighbours in pipeline order. Overdue fills the band's base in amber,
+ * undated sits above it in grey. Desktop draws stages left to right, the phone top to bottom.
+ */
+function PipelineFlow({ stages, max, stalled }: { stages: ReturnType<typeof currentStageRows>; max: number; stalled?: ReturnType<typeof currentStageRows>[number] }) {
+  const size = (n: number) => Math.max(3, (88 * n) / max);
+  const band = (s: typeof stages[number], i: number, across: (from: number, to: number) => string) => {
+    const t = size(s.ids.length), late = (t * s.overdue.length) / s.ids.length, unknown = (t * s.unknown) / s.ids.length;
+    // `across(from, to)` draws the part of the band between two depths, measured from its base.
+    return <g key={s.name} opacity={stalled && s !== stalled ? .82 : 1}>
+      <path d={across(0, t)} fill={FLOW[i % FLOW.length]} />
+      {unknown > 0 && <path d={across(late, late + unknown)} fill="var(--undated)" />}
+      {late > 0 && <path d={across(0, late)} fill="var(--late)" />}
+    </g>;
+  };
+  const ribbons = (link: (i: number, a: number, b: number) => string) => stages.slice(1).map((s, i) =>
+    <path key={s.name} d={link(i, size(stages[i].ids.length) / 2, size(s.ids.length) / 2)} fill={FLOW[i % FLOW.length]} opacity=".3" />);
+  const n = stages.length;
+  return <>
+    {/* Desktop: each stage's overdue (amber) and undated (grey) counts sit just under its band. */}
+    <div className={`${css.flowLabels} ${css.wideOnly}`}>
+      {stages.map((s, i) => (s.overdue.length > 0 || (s.unknown > 0 && s.unknown < s.ids.length)) &&
+        <span key={s.name} style={{ left: `${(i + .5) * 100 / n}%`, top: `${50 + size(s.ids.length) / 2}%` }}>
+          {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
+          {s.unknown > 0 && s.unknown < s.ids.length && <small>{s.unknown}</small>}
+        </span>)}
+    </div>
+    <svg className={`${css.flow} ${css.wideOnly}`} viewBox={`0 0 ${n * 100} 100`} preserveAspectRatio="none" aria-hidden>
+      {ribbons((i, a, b) => {
+        const x0 = i * 100 + 66, x1 = (i + 1) * 100 + 34, m = (x0 + x1) / 2;
+        return `M${x0} ${50 - a}C${m} ${50 - a} ${m} ${50 - b} ${x1} ${50 - b}L${x1} ${50 + b}C${m} ${50 + b} ${m} ${50 + a} ${x0} ${50 + a}Z`;
+      })}
+      {stages.map((s, i) => band(s, i, (from, to) => {
+        const t = size(s.ids.length), x = i * 100 + 34;
+        return `M${x} ${50 + t / 2 - to}H${x + 32}V${50 + t / 2 - from}H${x}Z`;
+      }))}
+    </svg>
+    <svg className={`${css.flow} ${css.phoneOnly}`} viewBox={`0 0 100 ${n * 100}`} preserveAspectRatio="none" aria-hidden>
+      {ribbons((i, a, b) => {
+        const y0 = i * 100 + 72, y1 = (i + 1) * 100 + 28, m = (y0 + y1) / 2;
+        return `M${50 - a} ${y0}C${50 - a} ${m} ${50 - b} ${m} ${50 - b} ${y1}H${50 + b}C${50 + b} ${m} ${50 + a} ${m} ${50 + a} ${y0}Z`;
+      })}
+      {stages.map((s, i) => band(s, i, (from, to) => {
+        const t = size(s.ids.length), y = i * 100 + 28;
+        return `M${50 - t / 2 + from} ${y}H${50 - t / 2 + to}V${y + 44}H${50 - t / 2 + from}Z`;
+      }))}
+    </svg>
+  </>;
+}
+
 const count = (n: number, singular: string) => `${n} ${singular}${n === 1 ? "" : "s"}`;
 
 export function OverviewPriorities({ data, capacity, report, now, stages, frame, after, children }: {
@@ -66,6 +124,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   const [evidence, setEvidence] = useState<Evidence | null>(null);
   const [earlier, setEarlier] = useKeptState("overview.priorities.earlier", false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const weekButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidates = useMemo(() => new Map(data.candidates.map(c => [c.id, c])), [data]);
   const subjects = useMemo(() => {
@@ -116,41 +175,42 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   const block = evidence?.need?.blocks.find(b => b.key === evidence.need?.tightest);
   const ordered = [...stages].sort((a,b) => a.order - b.order);
   const label = (s: typeof stages[number]) => `${s.name}: ${s.ids.length} open${s.limit !== null ? `, ${s.overdue.length} over ${s.limit} days${s.unknown ? `, ${s.unknown} undated` : ""}` : ""}`;
+  const inspectStalled = (trigger: HTMLButtonElement) => stalled && inspect({ title: `Overdue in ${stalled.name}`, description: `Confirmed waits longer than ${stalled.limit} days in the current stage.`, ids: stalled.overdue, wait: true }, trigger);
+  const focus = (where: string) => stalled && <div className={`${css.focus} ${where}`}>
+    <p><span className={css.focusName}>{shortName(stalled.name)[0]}</span><span>{`> ${stalled.limit}d`}</span><span>{`${stalled.median}d median`}</span></p>
+    <button type="button" className={css.heroButton} aria-label={`Inspect waiting candidates: ${stalled.overdue.length} in ${stalled.name} over ${stalled.limit} days`}
+      onClick={event => inspectStalled(event.currentTarget)}>Inspect waiting <span aria-hidden>→</span></button>
+  </div>;
   return <>
   <section className={`${frame} ${css.priorities}`} aria-label="Hiring priorities">
     <div className={css.hero}>
       <header className={css.heroHead}>
         <h2 id="ov-now">Pipeline</h2>
         {report.capped && <span className={css.tag}>First {PAYLOAD_ROW_CAP}</span>}
-        <p className={css.legend} aria-hidden><span><i />Open</span><span><i className={css.late} />Overdue</span>{undated > 0 && <span><i className={css.undated} />Undated</span>}</p>
+        <p className={css.legend} aria-hidden><span><i className={css.late} />Overdue</span>{undated > 0 && <span><i className={css.undated} />Undated</span>}</p>
         {!stalled && (gap
           ? <button type="button" className={css.heroButton} aria-label={`Check ${gap.name} staffing: ${count(gap.hire!, "tutor")} needed, ${gap.booked.length} booked`} onClick={event => inspectSubject(gap, event.currentTarget)}>Check {gap.name} <span aria-hidden>→</span></button>
           : <span className={css.calm}>No overdue</span>)}
       </header>
-      <ol className={css.stages} role="list" style={{ "--cols": ordered.map(s => s === stalled ? "minmax(0,1.7fr)" : "minmax(0,1fr)").join(" ") } as CSSProperties}>
-        {ordered.map(s => {
-          const rest = s.ids.length - s.overdue.length - s.unknown;
+      {focus(css.phoneOnly)}
+      {/* One column (desktop) or row (phone) per stage; the drawn flow sits under the buttons and lets clicks through. */}
+      <ol className={css.stages} role="list" style={{ "--n": ordered.length } as CSSProperties}>
+        {ordered.map((s, i) => {
           const [main, tag] = shortName(s.name);
-          return <li key={s.name} data-focus={s === stalled ? "" : undefined}>
+          return <li key={s.name} data-focus={s === stalled ? "" : undefined} style={{ "--i": i + 1 } as CSSProperties}>
             <button type="button" className={css.stage} aria-label={label(s)} title={s.name}
               onClick={event => inspect({ title: s.name, description: "Loaded candidates currently in this stage.", ids: s.ids }, event.currentTarget)}>
               <span className={css.stageName}>{main}{tag && <small>{tag}</small>}</span>
               <b className={css.num}>{s.ids.length}</b>
-              <span className={css.bar} aria-hidden style={{ "--h": s.ids.length / max } as CSSProperties}>
-                <i style={{ flexGrow: rest }} /><i className={css.undated} style={{ flexGrow: s.unknown }} /><i className={css.late} style={{ flexGrow: s.overdue.length }} />
-              </span>
               <span className={css.sub} aria-hidden>
                 {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
                 {s.unknown > 0 && s.unknown < s.ids.length && <small>{s.unknown}</small>}
               </span>
             </button>
-            {s === stalled && <div className={css.focus}>
-              <p><span>&gt; {stalled.limit} d</span><span>median {stalled.median} d</span></p>
-              <button type="button" className={css.heroButton} aria-label={`Inspect waiting candidates: ${stalled.overdue.length} in ${stalled.name} over ${stalled.limit} days`}
-                onClick={event => inspect({ title: `Overdue in ${stalled.name}`, description: `Confirmed waits longer than ${stalled.limit} days in the current stage.`, ids: stalled.overdue, wait: true }, event.currentTarget)}>Inspect waiting <span aria-hidden>→</span></button>
-            </div>}
+            {s === stalled && focus(css.wideOnly)}
           </li>;
         })}
+        <li className={css.flowItem} aria-hidden><PipelineFlow stages={ordered} max={max} stalled={stalled} /></li>
       </ol>
     </div>
   </section>
@@ -160,6 +220,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
       <section className={css.panel} aria-labelledby="subject-coverage">
         <h3 id="subject-coverage">Staffing by subject</h3>
         {capacity && <p className={css.note}>Need · {dateLabel(instant(capacity.from,0))}–{dateLabel(instant(capacity.to,0))}{capacity.stale && " · stale"}</p>}
+        <StaffingChart rows={subjects.map(s => ({ subject: s.name, need: s.hire, booked: s.booked.length }))} />
         <table><thead><tr><th>Subject</th><th>Need</th><th>Applicants</th><th>Booked</th><th>Gap</th></tr></thead><tbody>
           {subjects.map(s => <tr key={s.name} data-gap={s === gap ? "" : undefined}>
             <th scope="row"><button type="button" onClick={event => inspectSubject(s, event.currentTarget)}>{s.name}</button></th>
@@ -173,8 +234,9 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
       <section className={css.panel} aria-labelledby="weekly-sends">
         <h3 id="weekly-sends">Pre-screen invitations sent</h3>
         <label className={css.periodSelect}>Bangkok weeks <select value={earlier ? "earlier" : "recent"} onChange={event => setEarlier(event.target.value === "earlier")}><option value="recent">Last two complete weeks</option><option value="earlier">Previous two complete weeks</option></select></label>
+        {comparable && <InviteChart weeks={weeks.map(w => ({ label: w.label, sent: w.ids.length }))} onPick={index => weekButtons.current[index]?.click()} />}
         {comparable ? <div className={css.weekPair}>
-          {weeks.map(w => <button key={w.start} type="button" onClick={event => inspect({ title: `Pre-screen invitations · ${w.label}`, description: "Candidates with a sent pre-screen invitation in this Bangkok week.", ids: w.ids }, event.currentTarget)}><span>{w.label}</span><strong>{w.ids.length}</strong></button>)}
+          {weeks.map((w, index) => <button key={w.start} ref={el => { weekButtons.current[index] = el; }} type="button" onClick={event => inspect({ title: `Pre-screen invitations · ${w.label}`, description: "Candidates with a sent pre-screen invitation in this Bangkok week.", ids: w.ids }, event.currentTarget)}><span>{w.label}</span><strong>{w.ids.length}</strong></button>)}
           <p className={css.change}><span>Change</span><strong>{delta > 0 ? `+${delta}` : delta}</strong></p>
         </div> : <p className={css.unavailable}><strong>Comparison unavailable</strong><br/>{report.capped ? `Read limit ${PAYLOAD_ROW_CAP}` : `No send before ${weeks[0].label.split("–")[0]}`}</p>}
       </section>

@@ -20,16 +20,16 @@ import { chromium } from "playwright-core";
 import { METRICS_NOW, buildWorld, capacityPayload, fakeDb, rowsFor } from "./hiring-metrics-fixture.mjs";
 
 const VIEWPORTS = [[1440, 900], [390, 844], [320, 568]];
-// The dashboard's other tabs: [view, the neighbour tab the P5 tab change opens, ready]. Ready is the tab's useful content: an
+// The dashboard's other tabs (short nav labels since 30 Nov 2026; steps match with their number): [view, the neighbour tab the P5 tab change opens, ready]. Ready is the tab's useful content: an
 // element that matches `selector` and whose text matches `text`, never the frame or a loading block.
 const F_TABS = [
-  ["assessment", "Mock teaching", { selector: "[data-workspace] :is(tbody tr, li, article)", text: "Sample " }],
-  ["prescreen", "Paper test", { selector: "[data-workspace] :is(tbody tr, li, article, button)", text: "Sample " }],
-  ["calls", "Pre-screen form", { selector: "[data-workspace] :is(h2, h3, p)", text: "^(Today’s calls|Nobody is waiting for a call)" }],
+  ["assessment", "3Mock", { selector: "[data-workspace] :is(tbody tr, li, article)", text: "Sample " }],
+  ["prescreen", "2Paper", { selector: "[data-workspace] :is(tbody tr, li, article, button)", text: "Sample " }],
+  ["calls", "1Pre-screen", { selector: "[data-workspace] :is(h2, h3, p)", text: "^(Today’s calls|Nobody is waiting for a call)" }],
   ["visitday", "Capacity", { selector: "[data-workspace] :is(tbody tr, li)", text: "Sample " }],
-  ["capacity", "Visit schedule", { selector: "[data-workspace] ol li button", text: "Hire|Enough|Nearly" }],
-  ["seek", "Pre-screen form", { selector: "[data-workspace] [data-candidate]", text: "Sample " }],
-  ["setup", "Visit schedule", { selector: "[data-workspace] input[type=number]", text: "" }],
+  ["capacity", "Visits", { selector: "[data-workspace] ol li button", text: "Hire|Enough|Nearly" }],
+  ["seek", "1Pre-screen", { selector: "[data-workspace] [data-candidate]", text: "Sample " }],
+  ["setup", "Visits", { selector: "[data-workspace] input[type=number]", text: "" }],
 ];
 const NEIGHBOUR = { "A-overview": "Capacity", ...Object.fromEntries(F_TABS.map(([view, next]) => [`F-${view}`, next])) };
 // [record name, URL, page bundle, ready]. A's ready is the first candidate row (it holds an email), not the staffing table above it.
@@ -496,9 +496,9 @@ async function findAction(page, kind, surface, content) {
       const target = kind === "tabChange" ? NEIGHBOUR[surface] : "Overview";
       const direct = await visible(page, `nav[aria-label="Hiring steps"] button, nav[aria-label="Hiring tools"] :is(a, button)`, target);
       if (direct) return { el: direct, label: target };
-      const menu = await visible(page, "summary", "Tools and steps");
+      const menu = await visible(page, "summary", "Menu");
       if (!menu) return { reason: `No ${target} tab on screen.` };
-      return { el: page.locator(`details[open] :is(button, a)`).filter({ hasText: target }).first(), before: () => menu.click(), label: `${target} (from the Tools and steps menu)` };
+      return { el: page.locator(`details[open] :is(button, a)`).filter({ hasText: target }).first(), before: () => menu.click(), label: `${target} (from the Menu)` };
     }
     const tab = await visible(page, `${content} :is([role=tab], button[aria-pressed=false], [role=radio]):not(nav *)`);
     return tab ? { el: tab, label: (await tab.innerText()).slice(0, 40) } : { reason: "No tab, chip or mode button on this surface." };
