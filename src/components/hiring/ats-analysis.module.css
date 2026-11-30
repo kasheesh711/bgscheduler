@@ -362,3 +362,51 @@
   .rankLeft .longName, .rankRight .longName { white-space: normal; overflow-wrap: normal; line-height: 1.15; }
 }
 @media (max-width: 760px) { .rankRight > .shortName { font-size: .7rem; } }
+/* Round 6. Desktop: whole names on one line in columns sized to them; the ribbons take the rest. Pass is light and
+   fail dark on ink; the misplaced are lighter orange with an ink edge, so each crossing ribbon can be traced. */
+@media (min-width: 761px) {
+  .hero { grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr); }
+  .ranks { grid-template-columns: max-content minmax(30%, 1fr) max-content; }
+  .rankLeft, .rankRight, .rankLeft .longName, .rankRight .longName { white-space: nowrap; }
+  /* Notes and its tags at the panel foot, as on the other Hiring screens. */
+  .heroSide > .tags { order: 5; margin-top: auto; }
+}
+.passRibbon { fill: #f1ede7; fill-opacity: .62; stroke: #141414; stroke-width: 1.4; }
+.failRibbon { fill: #6b6b6b; fill-opacity: .5; stroke: #141414; stroke-width: 1.4; }
+.missRibbon { fill: #ff7518; fill-opacity: .62; stroke: #141414; stroke-width: 1.6; }
+.legend .pass { background: #f1ede7; opacity: .75; }
+.legend .fail { background: #6b6b6b; opacity: 1; }
+/* Phones: the finding over the chart, every row and the legend on the first screen, whole short names, 44 px wide
+   targets on the ATS side, and the cutoff dash on the row's own edge. */
+@media (max-width: 760px) {
+  .finding { order: -3; }
+  .finding b { font-size: 1.9rem; }
+  .ranks { grid-template-columns: minmax(44px, max-content) minmax(0, 1fr) max-content; grid-template-rows: auto repeat(var(--n), 26px) 0; }
+  .rankRight > .shortName { overflow: visible; text-overflow: clip; font-size: .72rem; }
+  .rankLeft { min-width: 44px; }
+  .rankLeft[data-cut] { border-top: 0; }
+  .rankLeft[data-cut]::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; border-top: 2px dashed var(--soft); }
+  .hero > .heroSide > .tags { order: 4; }
+}
+@media (max-width: 360px) {
+  .finding b { font-size: 1.5rem; }
+  .finding span { font-size: .8rem; }
+  .ranks { grid-template-rows: auto repeat(var(--n), 17px) 0; }
+  .rankLeft[data-cut]::before { top: 13.5px; border-top-width: 1px; }
+  .rankLeft { margin: -13.5px 0; }
+  .rankRight > .shortName { font-size: .7rem; }
+}
+@media (max-width: 360px) {
+  .ranks { grid-template-rows: auto repeat(var(--n), 15px) 0; margin-top: 2px; }
+  .rankLeft[data-cut]::before { top: 14.5px; }
+  .rankLeft { margin: -14.5px 0; }
+  .rankHead { margin-bottom: 2px; }
+  .finding b { font-size: 1.35rem; }
+  .hero { gap: 6px; }
+}
+@media (max-width: 760px) { .ranks { grid-template-columns: minmax(44px, max-content) minmax(40%, 1fr) max-content; } }
+@media (max-width: 360px) { .ranks { grid-template-columns: minmax(44px, max-content) minmax(36%, 1fr) max-content; column-gap: 4px; } .rankLeft[data-cut]::before { top: 13px; } }
+@media (max-width: 360px) { .rankRule { justify-self: start; font-size: .7rem; } }
+/* 320: the paired-sitters table fits the screen (no sideways scroll). */
+@media (max-width: 360px) { .table { font-size: .72rem; } .table :is(td, th) { padding: 4px 2px; } }
+@media (max-width: 360px) { .table :is(td, th) { padding: 4px 1px; } .table thead th { font-size: .7rem; } }

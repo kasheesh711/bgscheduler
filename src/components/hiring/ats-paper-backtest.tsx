@@ -26,6 +26,18 @@ const isMisplaced = (r: Rank, cutoff: number) => r.verdict !== "none" && (r.save
 /** A short form for narrow columns: the first name's initial and the rest ("M. Jane Watson"), so names that share a
  *  first word stay apart; the full name is the row's accessible name. */
 const shortName = (name: string) => { const w = name.split(/\s+/); return w.length < 2 ? name : `${w[0][0]}. ${w.slice(1).join(" ")}`; };
+/** The phone's form, short enough for a 320 px column: the short name up to 15 characters, else "S. Oil K. T." (the
+ *  first and second words, then initials).
+ *  Where two people would share it, both keep the short name above. */
+export function phoneNames(names: string[]) {
+  const compact = (name: string) => {
+    const w = name.split(/\s+/);
+    return w.length < 3 || shortName(name).length <= 15 ? shortName(name) : `${w[0][0]}. ${w[1]} ${w.slice(2).map(x => x[0] + ".").join(" ")}`;
+  };
+  const seen = new Map<string, number>();
+  for (const n of names) seen.set(compact(n), (seen.get(compact(n)) ?? 0) + 1);
+  return new Map(names.map(n => [n, seen.get(compact(n))! > 1 ? shortName(n) : compact(n)]));
+}
 
 /**
  * The reorder as the picture: the paired candidates ranked by ATS score (saved, or replay when that card is on) on the
@@ -43,8 +55,11 @@ function RankRibbons({ rows, cutoff, scoreLabel }: { rows: Rank[]; cutoff: numbe
   const place = new Map(right.map((r, i) => [r.id, i]));
   const n = rows.length, line = left.filter(r => r.score >= cutoff).length;
   const ribbon = (y0: number, y1: number, t: number) =>
-    `M0 ${y0 - t}C38 ${y0 - t} 62 ${y1 - t} 100 ${y1 - t}L100 ${y1 + t}C62 ${y1 + t} 38 ${y0 + t} 0 ${y0 + t}Z`;
+    `M0 ${y0 - t}C50 ${y0 - t} 50 ${y1 - t} 100 ${y1 - t}L100 ${y1 + t}C50 ${y1 + t} 50 ${y0 + t} 0 ${y0 + t}Z`;
   const misplaced = (r: Rank) => isMisplaced(r, cutoff);
+  const phone = phoneNames(rows.map(r => r.name));
+  // Thick ribbons first, so each thin one stays traceable on top of the crossing.
+  const drawOrder = [...left].sort((a, b) => b.mark - a.mark);
   // Up and down step through the people on the ATS side.
   const step = (event: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const next = event.key === "ArrowDown" ? i + 1 : event.key === "ArrowUp" ? i - 1 : null;
@@ -64,13 +79,13 @@ function RankRibbons({ rows, cutoff, scoreLabel }: { rows: Rank[]; cutoff: numbe
       <defs><linearGradient id="ats-pass" x1="0" x2="1" y1="0" y2="0">
         <stop offset="0" stopColor="#faf8f4" stopOpacity=".95" /><stop offset=".5" stopColor="#d6d0c5" stopOpacity=".6" /><stop offset="1" stopColor="#faf8f4" stopOpacity=".95" />
       </linearGradient></defs>
-      {left.map((r, i) => <path key={r.id} d={ribbon(i * 10 + 5, place.get(r.id)! * 10 + 5, 4.4 * Math.max(0, Math.min(100, r.mark)) / 100)} data-verdict={r.verdict}
+      {drawOrder.map(r => <path key={r.id} d={ribbon(left.indexOf(r) * 10 + 5, place.get(r.id)! * 10 + 5, 4.4 * Math.max(0, Math.min(100, r.mark)) / 100)} data-verdict={r.verdict}
         className={misplaced(r) ? s.missRibbon : r.verdict === "pass" ? s.passRibbon : s.failRibbon}
         opacity={active ? (active === r.id ? 1 : .12) : .9} />)}
       <line x1="0" x2="14" y1={line * 10} y2={line * 10} className={s.cutLine} />
     </svg>
     {right.map((r, i) => <p key={r.id} className={s.rankRight} data-verdict={r.verdict} data-misplaced={misplaced(r) ? "" : undefined} data-on={active === r.id ? "" : undefined} style={{ gridRow: i + 2 }}>
-      <b>{decimal.format(r.mark)}</b><span className={s.longName}>{r.name}</span><span className={s.shortName} aria-hidden="true">{shortName(r.name)}</span></p>)}
+      <b>{decimal.format(r.mark)}</b><span className={s.longName}>{r.name}</span><span className={s.shortName} aria-hidden="true">{phone.get(r.name)}</span></p>)}
   </div>;
 }
 
@@ -94,6 +109,7 @@ export function PaperBacktest({ report }: { report: Report }) {
   const changes = fit ? report.dimensions.map((d, i) => ({ name: d.name, saved: d.weight, trial: fit.weights[i] })) : [];
   const moved = changes.filter(c => c.saved !== c.trial);
   const nTag = <em className={s.n}>{"n=" + n}</em>;
+  const tableNames = phoneNames(b.pairs.map(p => p.name));
   return <>
     <section className={s.hero} id="paper-backtest" tabIndex={-1} aria-labelledby="backtest-heading">
       <div className={s.heroChart}>
@@ -160,7 +176,7 @@ export function PaperBacktest({ report }: { report: Report }) {
         <div className={s.cardHead}><h3>Paired sitters</h3>{nTag}</div>
         <table className={s.table}>
           <thead><tr><th scope="col">Candidate</th><th scope="col">Subjects</th><th scope="col">Saved</th><th scope="col">Replay</th><th scope="col">Paper %</th></tr></thead>
-          <tbody>{b.pairs.map(p => <tr key={p.id}><th scope="row"><span className={s.longName}>{p.name}</span><span className={s.shortName} aria-hidden="true">{shortName(p.name)}</span></th><td className={s.wrap}>{p.subjects.join(", ")}</td>
+          <tbody>{b.pairs.map(p => <tr key={p.id}><th scope="row"><span className={s.longName}>{p.name}</span><span className={s.shortName} aria-hidden="true">{tableNames.get(p.name)}</span></th><td className={s.wrap}>{p.subjects.join(", ")}</td>
             <td>{decimal.format(p.saved)}</td><td>{replayed.has(p.id) ? decimal.format(replayed.get(p.id)!) : "—"}</td><td>{decimal.format(p.mark)}</td></tr>)}</tbody></table>
       </div>}
       <p className={s.foot}><em>{b.paperCount} papers</em><em>{n + b.missingAts} sitters</em><em>{n} with ATS</em><em>{b.missingAts} no ATS</em>
