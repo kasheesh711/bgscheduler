@@ -34,14 +34,19 @@ const config = configSchema.parse({
   callThreshold: null,
   interviewers: [{ canonicalKey: "Peat", email: "peat@example.com", subjects: ["Mathematics", "Physics"], fallbackWeek: week }],
   paperPassRules: [
+    { subject: "Mathematics", level: "Key Stage 3", percent: 80 },
     { subject: "Mathematics", level: "IGCSE / GCSE", percent: 80 },
     { subject: "Physics", level: "IGCSE / GCSE", percent: 80 },
   ],
 });
-const marks = (scored: number, max: number) => ({
+// A Mathematics paper needs KS3 and IGCSE, so it carries a passed KS3 section and the IGCSE marks decide.
+const marks = (scored: number, max: number, ks3 = true) => ({
   comment: "",
   missingPages: null,
-  questions: [{ id: "1", level: "IGCSE / GCSE" as const, attempted: true, readable: true, marks: scored, max, reason: "Marked." }],
+  questions: [
+    ...(ks3 ? [{ id: "0", level: "Key Stage 3" as const, attempted: true, readable: true, marks: 10, max: 10, reason: "Marked." }] : []),
+    { id: "1", level: "IGCSE / GCSE" as const, attempted: true, readable: true, marks: scored, max, reason: "Marked." },
+  ],
 });
 const preScreen = {
   sourceRow: 2,
@@ -174,7 +179,7 @@ describe("retest link", () => {
 
     // The test is marked after it ends: a counted fail cancels the mock of the new visit.
     vi.setSystemTime(new Date(new Date(test.examEnd).getTime() + 60_000));
-    await db.insert(s.hiringPaperResults).values({ candidateId: c.id, subject: "Physics", source: "person", status: "done", marks: marks(20, 50) });
+    await db.insert(s.hiringPaperResults).values({ candidateId: c.id, subject: "Physics", source: "person", status: "done", marks: marks(20, 50, false) });
     expect(await cancelMockAfterFail(db, c.id, "Physics", "staff@example.com")).toBe(true);
     const [newMock] = await db.select().from(s.hiringBookings).where(and(eq(s.hiringBookings.candidateId, c.id), eq(s.hiringBookings.kind, "mock"), eq(s.hiringBookings.subjects, ["Physics"])));
     expect(newMock.status).toBe("cancelled");

@@ -43,6 +43,13 @@ describe("retestScore", () => {
       passMark: "80% (IGCSE / GCSE), 70% (AS / A-Level)",
     });
   });
+  it("names a required Mathematics level that was not answered", () => {
+    const sheet = computeSheet(
+      { questions: [q(19, 21, "Key Stage 3" as never), { ...q(0, 49), attempted: false }] },
+      new Map([["Key Stage 3", 80], ["IGCSE / GCSE", 80]]), ["Key Stage 3", "IGCSE / GCSE"],
+    );
+    expect(retestScore(sheet).score).toBe("Key Stage 3: 19 out of 21 marks (90.5%); IGCSE / GCSE: not answered");
+  });
 });
 
 describe("retestEmail", () => {
