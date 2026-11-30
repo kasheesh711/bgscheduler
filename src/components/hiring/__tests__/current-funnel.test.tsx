@@ -38,7 +38,7 @@ const view: FunnelView = {
 describe("current funnel work list", () => {
   it("draws the first cards and counts every person", () => {
     const html = renderToStaticMarkup(<CurrentFunnelWorkspace initial={view} fullAccess />);
-    expect(html).toContain("25 active");
+    expect(html).toContain("<b>25</b> active");
     expect(html).toMatch(/Candidates.*<span[^>]*>25<\/span>/);
     expect(html.match(/>Log call<\/button>/g)).toHaveLength(10);
     expect(html).toContain("Sample Person 9<");

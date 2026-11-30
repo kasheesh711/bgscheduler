@@ -7,22 +7,30 @@
   gap: 12px;
 }
 .top {
-  padding: clamp(8px, 1.3vw, 20px) 0;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 10px 0;
 }
 .top h1 {
-  font-size: clamp(1.5rem, 2.4vw, 2.8rem);
-  line-height: 1.05;
-  letter-spacing: -0.055em;
+  font-size: clamp(1.3rem, 1.7vw, 1.75rem);
+  line-height: 1.1;
+  letter-spacing: -0.045em;
   font-weight: 680;
 }
-.top p,
-.caption,
-.queueCaption {
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
   color: var(--muted-foreground);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
 }
-.top p {
-  margin-top: 4px;
+.figures b {
+  color: var(--foreground);
+  font-size: 1rem;
+  font-weight: 650;
 }
 .split {
   display: grid;
@@ -55,7 +63,7 @@
   --card: #292536;
   --muted-foreground: #c5bfd3;
   container-type: inline-size;
-  --columns: minmax(145px, 2.5fr) repeat(2, minmax(53px, 0.85fr));
+  --columns: minmax(145px, 1.6fr) repeat(2, minmax(70px, 1fr));
 }
 .panelTitle h2,
 .queueTop h2 {
@@ -83,11 +91,11 @@
   border-bottom: 1px solid var(--border);
 }
 .headings span:first-child {
-  text-align: center;
+  padding-left: 15px;
 }
 .bandRow {
   width: 100%;
-  min-height: clamp(31px, 4.6vh, 44px);
+  min-height: clamp(30px, 4vh, 40px);
   text-align: left;
   position: relative;
   border-radius: 4px;
@@ -118,6 +126,10 @@
   height: 26px;
   padding: 0 10px;
   font-size: 0.72rem;
+}
+.modeBar button:hover {
+  background: #3a3348;
+  color: #fff;
 }
 .modeBar [aria-pressed="true"] {
   background: #524861;
@@ -199,6 +211,7 @@
 .journeyHeaders {
   flex: 0 0 clamp(86px, 6vw, 106px);
   position: relative;
+  margin-bottom: 10px;
 }
 .journeyHeaders button {
   position: absolute;
@@ -215,25 +228,38 @@
   display: block;
   white-space: nowrap;
 }
-.timingKey,
-.hrTiming,
-.nodeTimes {
-  font-size: 0.7rem;
-  color: #d8d2e3;
-  font-variant-numeric: tabular-nums;
-}
-.timingKey { margin-bottom: 7px; }
 .nodeTimes {
   display: grid;
   justify-content: center;
   gap: 2px;
-  margin-top: 5px;
+  margin-top: 6px;
   white-space: nowrap;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
 }
-.nodeTimes strong { font-weight: 550; }
-.nodeTimes em { font-style: normal; font-weight: 400; }
+.nodeTimes strong { font-weight: 600; color: #f5f1ff; }
+.nodeTimes strong + i + strong { font-weight: 450; color: #cdc6dc; }
 .nodeTimes i { display: none; }
-.hrTiming { margin: 6px 0 0; }
+/* Wait and stay are named once: by the row key beside the stages, or on the first stage when there is no key. */
+.nodeTimes em { display: none; font-style: normal; font-weight: 450; color: #cdc6dc; }
+.timingKey {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--key-width) - 14px);
+  font-size: clamp(0.63rem, 0.77vw, 0.86rem);
+  line-height: 1.15;
+}
+.timingKey > span,
+.timingKey > b {
+  visibility: hidden;
+}
+.timingKey .nodeTimes {
+  justify-content: start;
+}
+.timingKey .nodeTimes strong {
+  font-weight: 450;
+  color: #cdc6dc;
+}
 .atsScore { font-size: 0.75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .journeyHeaders button[data-review="true"] span {
   color: #ffd097;
@@ -242,6 +268,7 @@
   display: block;
   padding-top: 5px;
   font-size: clamp(1.15rem, 2.15vw, 2.5rem);
+  line-height: 1;
   font-weight: 600;
   color: #fff;
   font-variant-numeric: tabular-nums;
@@ -285,13 +312,6 @@
   flex-direction: column;
   gap: 1px;
 }
-.keyTitle {
-  font-size: 0.69rem;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  color: #c7bed7;
-  margin: 0 0 5px;
-}
 .journeySubject {
   display: flex;
   align-items: center;
@@ -311,8 +331,12 @@
   .journeyBody {
     margin-left: 0;
   }
-  .subjectKey {
+  .subjectKey,
+  .timingKey {
     display: none;
+  }
+  .journeyHeaders button:first-of-type em {
+    display: inline;
   }
 }
 .journeySubject i {
@@ -322,14 +346,39 @@
   border-radius: 50%;
   background: var(--subject-color);
 }
-.intakeStats {
+.panelFoot {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 3px 14px;
-  padding: 6px 4px;
-  color: #e1dbe8;
-  font-size: clamp(0.66rem, 0.82vw, 0.85rem);
+  gap: 6px 18px;
+  padding: 10px 4px 2px;
+  border-top: 1px solid #ffffff1f;
+  flex-shrink: 0;
+}
+.panelFoot .chartFooter {
+  order: -1;
+}
+.intakeStats {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  color: #d9d3e4;
+  font-size: clamp(0.7rem, 0.8vw, 0.84rem);
+  font-variant-numeric: tabular-nums;
+}
+.intakeStats b {
+  color: #fff;
+  font-size: 1.15em;
+  font-weight: 650;
+}
+.share {
+  margin-left: 2px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #3a2a3c;
+  color: #ffc9ce;
+  font-size: 0.9em;
 }
 .intakeStats button {
   cursor: pointer;
@@ -395,7 +444,7 @@
 .mobileChartTools .mobileSubject {
   display: block;
   max-width: 170px;
-  height: 32px;
+  height: 34px;
   padding: 0 6px;
   font-size: 0.72rem;
   border-radius: 5px;
@@ -415,12 +464,19 @@
   text-decoration: underline;
 }
 .chartReadout {
-  min-height: 24px;
-  display: flex;
-  align-items: center;
-  margin-top: 6px;
-  font-size: 0.74rem;
-  color: #dfd8eb;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  max-width: 55%;
+  text-align: right;
+  pointer-events: none;
+  font-size: 0.76rem;
+  color: #efe9f8;
+}
+.chartReadout:not(:empty) {
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #1c1928e6;
 }
 .journeyBody [role="button"] {
   transition: opacity 0.12s;
@@ -432,22 +488,9 @@
 }
 
 .stageStats {
-  max-height: 42%;
-  overflow: auto;
   flex-shrink: 0;
-}
-.toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  border-top: 1px solid var(--border);
-  padding: 11px 2px;
-  font-size: 0.86rem;
-  font-weight: 600;
-}
-.toggle span:last-child {
-  font-size: 1.1rem;
+  padding-top: 6px;
+  border-top: 1px solid #ffffff1f;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -489,22 +532,16 @@
   line-height: 1.15;
 }
 .metric strong {
-  display: block;
-  font-size: 0.88rem;
+  font-size: 0.92rem;
   white-space: nowrap;
 }
 .metric small {
+  margin-left: 6px;
   color: var(--muted-foreground);
-  font-size: 0.67rem;
+  font-size: 0.7rem;
 }
 .mobileLabel {
   display: none;
-}
-.caption {
-  border-top: 1px solid var(--border);
-  margin-top: 8px;
-  padding-top: 10px;
-  line-height: 1.4;
 }
 .queue {
   display: flex;
@@ -514,9 +551,6 @@
 .queueTop {
   padding: 14px 16px 4px;
   flex-wrap: wrap;
-}
-.queueCaption {
-  margin: 0 16px 10px;
 }
 .queue [role="status"]:not(:empty),
 .queue [role="alert"] {
@@ -557,13 +591,55 @@
   font-size: 0.8rem;
 }
 .identity {
-  position: relative;
-  padding-right: 70px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.identity .candidateName {
+  flex: 1;
+  min-width: 0;
+}
+.meta {
+  font-variant-numeric: tabular-nums;
+}
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.tag,
+.contact > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+}
+.contact > summary {
+  cursor: pointer;
+}
+.contact[open] {
+  flex-basis: 100%;
+}
+.contact[open] > summary {
+  margin-bottom: 3px;
+}
+.historyTitle {
+  margin-top: 4px;
+  font-weight: 600;
+}
+.sortMark {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 6px;
+  color: var(--muted-foreground);
 }
 .wait {
-  position: absolute;
-  top: 0;
-  right: 0;
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
   font-size: 0.72rem;
@@ -583,7 +659,6 @@
 .actions a,
 .actions button,
 .refresh,
-.queueCaption,
 .searchBox,
 .unavailable {
   display: inline-flex;
@@ -599,11 +674,12 @@
   cursor: help;
 }
 .refresh {
-  font-size: 0.82rem;
+  justify-content: center;
+  margin-left: auto;
+  width: 36px;
+  height: 36px;
   border: 1px solid var(--border);
-  padding: 7px 12px;
   border-radius: 7px;
-  font-weight: 550;
 }
 .refresh:hover {
   background: var(--muted);
@@ -626,8 +702,7 @@
 .candidate:hover {
   background: color-mix(in srgb, #8270b5 4%, var(--card));
 }
-.candidate p,
-.candidate div:nth-child(2) {
+.candidate p {
   font-size: 0.76rem;
 }
 .candidate p {
@@ -718,22 +793,42 @@
     gap: 6px;
   }
   .top {
-    padding: 7px 0;
+    padding: 6px 0;
+    gap: 2px 10px;
   }
   .top h1 {
-    font-size: 1.45rem;
+    font-size: 1.3rem;
   }
-  .top p {
-    font-size: 0.65rem;
+  .figures {
+    order: 2;
+    flex-basis: 100%;
+    gap: 0 12px;
+    font-size: 0.72rem;
+  }
+  .figures b {
+    font-size: 0.9rem;
+  }
+  .refresh {
+    order: 1;
+    width: 40px;
+    height: 40px;
   }
   .panelTitle h2 {
     font-size: 0.95rem;
+    white-space: nowrap;
+  }
+  .modeBar button {
+    padding: 0 8px;
+  }
+  /* The phone page scrolls as one: the whole chart, then the candidate list box. */
+  .split {
+    overflow: auto;
   }
   .panel {
     padding: 8px;
     flex-shrink: 0;
-    min-height: 148px;
-    max-height: 55%;
+    max-height: none;
+    overflow: visible;
   }
   .panelTitle {
     padding-bottom: 4px;
@@ -747,8 +842,8 @@
     margin: 0;
   }
   .panel .journey {
-    height: clamp(310px, 44vh, 405px);
-    min-height: min(238px, 37vh);
+    height: auto;
+    flex: none;
   }
   .journeyHeaders,
   .journeyBody {
@@ -761,13 +856,14 @@
   .journey {
     display: grid;
     grid-template-columns: minmax(108px, 34%) 1fr;
-    grid-template-rows: auto minmax(248px, 1fr) auto auto auto;
+    grid-template-rows: clamp(250px, 36vh, 340px) auto;
     padding: 8px;
     gap: 3px;
   }
   .journeyHeaders {
     grid-column: 1;
-    grid-row: 2;
+    grid-row: 1;
+    margin-bottom: 0;
   }
   .journeyHeaders button {
     left: 0;
@@ -779,8 +875,12 @@
     align-items: baseline;
     font-size: clamp(0.66rem, 2.85vw, 0.75rem);
   }
-  .timingKey,
-  .hrTiming { grid-column: 1 / -1; margin: 0; font-size: 0.65rem; }
+  .timingKey {
+    display: none;
+  }
+  .journeyHeaders button:first-of-type em {
+    display: inline;
+  }
   .journeyHeaders button {
     flex-wrap: wrap;
     width: 100%;
@@ -790,18 +890,27 @@
   .nodeTimes em { display: none; }
   .nodeTimes i { display: inline; font-style: normal; }
   .journeyHeaders b {
-    font-size: 0.75rem;
+    font-size: 1rem;
     padding: 0;
   }
   .journeyBody {
     grid-column: 2;
-    grid-row: 2;
+    grid-row: 1;
     min-height: 0;
   }
-  .intakeStats {
+  .panelFoot {
     grid-column: 1/-1;
-    gap: 2px 8px;
-    padding: 2px;
+    grid-row: 2;
+    gap: 6px;
+    padding: 6px 0 0;
+  }
+  .panelFoot .chartFooter {
+    order: 0;
+    width: 100%;
+  }
+  .intakeStats {
+    gap: 2px 12px;
+    font-size: 0.72rem;
   }
   .scoreTag,
   .reviewTag,
@@ -823,9 +932,9 @@
   }
   .mobileChartTools button,
   .mobileChartTools select {
-    min-height: 34px;
+    min-height: 40px;
     border-radius: 5px;
-    font-size: 0.65rem;
+    font-size: 0.75rem;
   }
   .mobileChartTools select {
     flex: 1;
@@ -855,26 +964,10 @@
     background: #322c43;
     border-radius: 4px;
     color: #fff;
-    font-size: 0.64rem;
     padding: 1px 6px;
   }
-  .panel .toggle {
-    font-size: 0.67rem;
-    padding: 3px 0;
-    border: 0;
-  }
-  .panel .caption {
-    display: none;
-  }
-  .stageStats {
-    max-height: 110px;
-  }
-  .panel[data-expanded="true"] {
-    max-height: 44%;
-  }
-  .panel[data-expanded="true"] .journey,
   .panel[data-expanded="true"] .chart {
-    height: 95px;
+    height: 150px;
   }
   .panel .chartStage {
     font-size: 0.52rem;
@@ -891,8 +984,10 @@
   .bandRow .metric small {
     font-size: 0.61rem;
   }
+  /* A fixed box, so the list still draws its cards as the reader scrolls it. */
   .queue {
-    flex: 1;
+    flex: none;
+    height: max(380px, 72svh);
   }
   .queueTop {
     padding: 8px 10px 3px;
@@ -900,10 +995,6 @@
   }
   .queueTop h2 {
     font-size: 1rem;
-  }
-  .queueCaption {
-    margin: 0 10px 4px;
-    font-size: 0.65rem;
   }
   .candidate {
     padding: 8px;

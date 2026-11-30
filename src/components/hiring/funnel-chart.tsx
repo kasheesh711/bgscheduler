@@ -52,7 +52,7 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop }
     return [{ ...s, start, end, share: s.count / total, index }];
   });
   return (
-    <div className={styles.chart}>
+    <div className={styles.chart} title="Area shows each stage’s share of active candidates">
       <svg
         className={styles.figure}
         viewBox="0 0 100 100"
@@ -160,7 +160,7 @@ const dropStages: Partial<Record<Milestone, FunnelStage>> = {
   "Offer letter": "Offer and contract",
 };
 
-const days = (value: number | null) => value === null ? "—" : value.toFixed(1) + " d";
+const days = (value: number | null) => value === null ? "—" : value.toFixed(1) + "d";
 
 export function SubjectSankey({
   journeys,
@@ -466,8 +466,17 @@ export function SubjectSankey({
   );
   return (
     <div className={styles.journey} onMouseLeave={() => trace(null)}>
-      <div className={styles.timingKey}>Stage averages · Wait / Stay</div>
       <div className={styles.journeyHeaders}>
+        {/* Row names for the stage figures: the same box as a stage, with only its times shown. */}
+        <div className={styles.timingKey} aria-hidden="true">
+          <span>SEEK</span>
+          <b>0</b>
+          <small className={styles.nodeTimes}>
+            <strong title="Average wait of the people now in the stage">wait</strong>
+            <i> / </i>
+            <strong title="Average stay of exits in the past 12 weeks">stay</strong>
+          </small>
+        </div>
         {columns.map((col) => (
           <button
             type="button"
@@ -481,7 +490,9 @@ export function SubjectSankey({
             data-review={col.label === "Human review"}
             title={col.timing
               ? `${col.timing.stage} · Average wait from ${col.timing.dated} dated waits · Average stay from ${col.timing.completed} exits in the past 12 weeks`
-              : "Candidates grouped by subject"}
+              : col.label === "SEEK"
+                ? "SEEK candidates in the app hiring flow, counted once. Spreadsheet-flow candidates are excluded."
+                : "Candidates grouped by subject"}
             aria-label={
               col.label +
               " · " +
@@ -496,9 +507,9 @@ export function SubjectSankey({
             <b>{col.members.length}</b>
             {col.timing && (
               <small className={styles.nodeTimes} id={`stage-timing-${col.x}`}>
-                <strong><em>Wait </em>{days(col.timing.current)}</strong>
+                <strong><em>wait </em>{days(col.timing.current)}</strong>
                 <i> / </i>
-                <strong><em>Stay </em>{days(col.timing.history)}</strong>
+                <strong><em>stay </em>{days(col.timing.history)}</strong>
                 <span className="sr-only">Average wait from {col.timing.dated} dated waits. Average stay from {col.timing.completed} dated exits in the past 12 weeks.</span>
               </small>
             )}
@@ -566,8 +577,12 @@ export function SubjectSankey({
             Below cutoff · {held}
           </button>
         )}
-        <div className={styles.subjectKey} aria-label="SEEK candidates by subject">
-          <span className={styles.keyTitle}>SEEK subjects</span>
+        <div
+          className={styles.subjectKey}
+          role="group"
+          aria-label="SEEK candidates by subject"
+          title="Subject colors use assigned subjects or recorded ATS matches. Each person’s width is shared across their subjects."
+        >
           {subjects.map((s) => (
             <button
               type="button"
@@ -588,20 +603,28 @@ export function SubjectSankey({
             </button>
           ))}
         </div>
+        <div className={styles.chartReadout}>
+          {inspect ||
+            (selection
+              ? [
+                  selection.subject,
+                  selection.scoreExit ? "Intake score" : null,
+                  [selection.from, selection.to].filter(Boolean).join(" → "),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "")}
+        </div>
       </div>
-      {hrCall && (hrCall.dated > 0 || hrCall.completed > 0) && (
-        <p className={styles.hrTiming} title={`${hrCall.dated} dated waits · ${hrCall.completed} dated exits`}>
-          HR call before pre-screen · Avg. wait {days(hrCall.current)} · Avg. stay {days(hrCall.history)}
-        </p>
-      )}
-      <div className={styles.intakeStats} aria-label="SEEK intake scoring">
+      <div className={styles.panelFoot}>
+      <div className={styles.intakeStats} role="group" aria-label="SEEK intake scoring">
         <button
           type="button"
           aria-pressed={selection?.scoreExit === "initial"}
           onClick={() => choose({ subject: focusedSubject, scoreExit: "initial" })}
         >
           <b>{initialExits.length}</b> initially filtered{" "}
-          <span>({total ? ((100 * initialExits.length) / total).toFixed(1) : "0"}%)</span>
+          <span className={styles.share}>{total ? ((100 * initialExits.length) / total).toFixed(1) : "0"}%</span>
         </button>
         <button
           type="button"
@@ -617,7 +640,12 @@ export function SubjectSankey({
         >
           <b>{returned}</b> returned
         </button>
-        {cutoffs.length === 1 && <span>Cutoff {cutoffs[0]}/100</span>}
+        {cutoffs.length === 1 && <span>Cutoff <b>{cutoffs[0]}</b>/100</span>}
+        {hrCall && (hrCall.dated > 0 || hrCall.completed > 0) && (
+          <span title={`HR call before pre-screen · Average wait from ${hrCall.dated} dated waits · Average stay from ${hrCall.completed} dated exits`}>
+            HR call <b>{days(hrCall.current)}</b> / <b>{days(hrCall.history)}</b>
+          </span>
+        )}
       </div>
       <div className={styles.chartFooter}>
         <div className={styles.mobileChartTools}>
@@ -656,18 +684,7 @@ export function SubjectSankey({
             </button>
           )}
         </div>
-        <div className={styles.chartReadout}>
-          {inspect ||
-            (selection
-              ? [
-                  selection.subject,
-                  selection.scoreExit ? "Intake score" : null,
-                  [selection.from, selection.to].filter(Boolean).join(" → "),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : "Near-pass papers branch to Human review. Select a ribbon to see its candidates.")}
-        </div>
+      </div>
       </div>
     </div>
   );

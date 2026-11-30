@@ -9,6 +9,7 @@ import {
   Filter,
   Search,
   ArrowDownWideNarrow,
+  Mail,
   GripVertical,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -93,7 +94,6 @@ export function CurrentFunnelWorkspace({
   initial: FunnelView;
   fullAccess: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [receipt, setReceipt] = useState<string | null>(null);
   const [delivery, setDelivery] = useState("");
   useEffect(() => {
@@ -384,19 +384,23 @@ export function CurrentFunnelWorkspace({
   return (
     <>
       <header className={layout.top}>
-        <div>
-          <h1>Hiring funnel</h1>
-          <p>
-            {report.rows.length} active · {report.journeys.filter((j) => j.signedAt).length} signed from SEEK
-            · Updated {date(report.now)} Bangkok
-          </p>
-        </div>
-        <button className={layout.refresh} onClick={() => void refresh().catch((e) => setError(e.message))}>
-          <RefreshCw size={14} aria-hidden="true" /> Refresh
+        <h1>Hiring funnel</h1>
+        <p className={layout.figures}>
+          <span><b>{report.rows.length}</b> active</span>
+          <span title="Signed from SEEK"><b>{report.journeys.filter((j) => j.signedAt).length}</b> signed</span>
+          <span title={"Updated " + date(report.now) + " Bangkok"}>Updated <b>{date(report.now)}</b></span>
+        </p>
+        <button
+          className={layout.refresh}
+          aria-label="Refresh"
+          title="Refresh"
+          onClick={() => void refresh().catch((e) => setError(e.message))}
+        >
+          <RefreshCw size={15} aria-hidden="true" />
         </button>
       </header>
       <div className={layout.split}>
-        <section className={layout.panel} data-expanded={chartMode === "Funnel" && expanded} aria-label="Current hiring funnel">
+        <section className={layout.panel} data-expanded={chartMode === "Funnel"} aria-label="Current hiring funnel">
           <div className={layout.panelTitle}>
             <h2>{chartMode === "Sankey" ? "Hiring journey" : "Candidates by stage"}</h2>
             <div className={layout.modeBar} aria-label="Chart view">
@@ -443,22 +447,11 @@ export function CurrentFunnelWorkspace({
             />
           )}
           {chartMode === "Funnel" && (
-            <button
-              type="button"
-              className={layout.toggle}
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              <span>Stage averages</span>
-              <span aria-hidden="true">{expanded ? "−" : "+"}</span>
-            </button>
-          )}
-          {chartMode === "Funnel" && expanded && (
             <div className={layout.stageStats}>
               <div className={layout.headings} aria-hidden="true">
-                <span>Stage · active candidates</span>
-                <span>Avg. wait</span>
-                <span>Avg. stay</span>
+                <span>Stage</span>
+                <span title="Average wait of the people now in the stage">Wait</span>
+                <span title="Average stay of exits in the past 12 weeks">Stay</span>
               </div>
               {report.stages.map((s, i) => {
                 const person = report.rows.find((p) => p.id === drag);
@@ -489,14 +482,14 @@ export function CurrentFunnelWorkspace({
                     </span>
                     {(
                       [
-                        ["Current wait", s.current, s.dated],
-                        ["Completed stay", s.history, s.completed],
+                        ["Current wait", s.current, s.dated, "dated waits"],
+                        ["Completed stay", s.history, s.completed, "dated exits"],
                       ] as const
-                    ).map(([label, value, n]) => (
+                    ).map(([label, value, n, of]) => (
                       <span className={layout.metric} key={label}>
                         <span className={layout.mobileLabel}>{label} </span>
-                        <strong>{value === null ? "—" : value.toFixed(1) + " d"}</strong>
-                        <small>{n} dated</small>
+                        <strong>{value === null ? "—" : value.toFixed(1) + "d"}</strong>
+                        <small title={n + " " + of}>n={n}</small>
                       </span>
                     ))}
                   </button>
@@ -504,12 +497,6 @@ export function CurrentFunnelWorkspace({
               })}
             </div>
           )}
-          <footer className={layout.caption}>
-            {chartMode === "Funnel"
-              ? "Funnel area shows each stage’s share of active candidates."
-              : "SEEK candidates in the app hiring flow, counted once. Subject colors use assigned subjects or recorded ATS matches. Each person’s width is shared across their subjects."}{" "}
-            Spreadsheet-flow candidates are excluded. Avg. stay includes exits in the past 12 weeks.
-          </footer>
         </section>
         {drag && (
           <aside className={layout.dock} aria-label="Move candidate">
@@ -545,6 +532,10 @@ export function CurrentFunnelWorkspace({
               {waivedPath && " · Test waived"}
               {journeyFilter?.pending && " · Waiting"}{" "}
               <span className={layout.count}>{rows.length + finished.length}</span>
+              <span className={layout.sortMark} title="Longest wait first">
+                <ArrowDownWideNarrow size={14} aria-hidden="true" />
+                <span className="sr-only">Longest wait first</span>
+              </span>
             </h2>
             {(stage || journeyFilter) && (
               <button
@@ -568,9 +559,6 @@ export function CurrentFunnelWorkspace({
               />
             </label>
           </div>
-          <p className={layout.queueCaption}>
-            <ArrowDownWideNarrow size={13} aria-hidden="true" /> Longest wait first
-          </p>
           <div role="status">
             {notice} {notice && delivery && "Email · " + delivery}
             {notice.includes("to rebook") && openerId && (
@@ -819,6 +807,7 @@ const FunnelCard = memo(function FunnelCard({
         {actions.length > 0 && (
           <span
             className={layout.grip}
+            role="img"
             aria-label={"Drag " + p.name}
             title={"Drag " + p.name + " to a stage"}
             onPointerDown={(e) => {
@@ -855,17 +844,16 @@ const FunnelCard = memo(function FunnelCard({
         >
           {p.name}
         </a>
-        <div className={layout.atsScore}>{atsLabel(p.atsScore)}</div>
-        <p>
-          {chartSubjects(p).join(", ")} · {p.stage}
-        </p>
         <span
           className={layout.wait}
-          title={p.since ? "Since " + date(p.since) + " Bangkok" : undefined}
+          title={p.since ? "In stage since " + date(p.since) + " Bangkok" : undefined}
         >
-          {p.since ? ((now - Date.parse(p.since)) / day).toFixed(1) + " days" : "Start unknown"}
+          {p.since ? ((now - Date.parse(p.since)) / day).toFixed(1) + "d" : "Start unknown"}
         </span>
       </div>
+      <p className={layout.meta}>
+        {chartSubjects(p).join(", ")} · {p.stage} · <span className={layout.atsScore}>{atsLabel(p.atsScore)}</span>
+      </p>
       <div className={layout.nextAction}>
         {intakeScore && (
           <p>
@@ -894,37 +882,47 @@ const FunnelCard = memo(function FunnelCard({
                     : "Below pass mark"}
               </p>
             ))}
-        <strong>{p.next}</strong>
-        <p>
-          {p.contact
-            ? p.contact.label +
-              " · " +
-              date(p.contact.at) +
-              " · " +
-              ((now - Date.parse(p.contact.at)) / day).toFixed(1) +
-              " days ago"
-            : "No recorded contact"}
-        </p>
-        {p.history?.length > 1 && (
-          <details>
-            <summary>Contact history ({p.history.length})</summary>
-            {p.history.map((h, i) => (
-              <p key={i}>
-                {date(h.at)} · {h.label}
-                {h.note && " · " + h.note}
-                {h.followUp && " · Follow up " + h.followUp}
+        <div className={layout.status}>
+          <strong>{p.next}</strong>
+          {p.contact ? (
+            <details className={layout.contact}>
+              <summary title={"Latest contact · " + date(p.contact.at) + " Bangkok"}>
+                {p.contact.label.split(" · ")[0]} · {date(p.contact.at).split(",")[0]}
+              </summary>
+              <p>
+                {p.contact.label} · {date(p.contact.at)} · {((now - Date.parse(p.contact.at)) / day).toFixed(1)} days ago
               </p>
-            ))}
-          </details>
-        )}
-        {p.contact?.note && <p>{p.contact.note}</p>}
-        {p.contact?.followUp && <p>Follow up {p.contact.followUp}</p>}
-        {p.emailStatus && <p>Email · {p.emailStatus}</p>}
-        {p.bookings[0] && (
-          <p>
-            Next {p.bookings[0].kind} · {date(p.bookings[0].start)}
-          </p>
-        )}
+              {p.contact.note && <p>{p.contact.note}</p>}
+              {p.history.length > 1 && (
+                <>
+                  <p className={layout.historyTitle}>Contact history ({p.history.length})</p>
+                  {p.history.map((h, i) => (
+                    <p key={i}>
+                      {date(h.at)} · {h.label}
+                      {h.note && " · " + h.note}
+                      {h.followUp && " · Follow up " + h.followUp}
+                    </p>
+                  ))}
+                </>
+              )}
+            </details>
+          ) : (
+            <span className={layout.tag}>No contact</span>
+          )}
+          {p.contact?.followUp && <span className={layout.tag}>Follow up {p.contact.followUp}</span>}
+          {p.emailStatus && (
+            <span className={layout.tag} title={"Email · " + p.emailStatus}>
+              <Mail size={12} aria-hidden="true" />
+              <span className="sr-only">Email · </span>
+              {p.emailStatus}
+            </span>
+          )}
+          {p.bookings[0] && (
+            <span className={layout.tag}>
+              Next {p.bookings[0].kind} · {date(p.bookings[0].start)}
+            </span>
+          )}
+        </div>
       </div>
       <div className={layout.actions}>
         {p.resume ? (
@@ -932,31 +930,25 @@ const FunnelCard = memo(function FunnelCard({
             className={button}
             target="_blank"
             rel="noreferrer"
+            title="Résumé"
             href={"/api/hiring/resume/" + p.id}
           >
-            <FileText size={13} aria-hidden="true" /> Résumé
+            <FileText size={14} aria-hidden="true" />
+            <span className="sr-only">Résumé</span>
           </a>
         ) : (
-          <span
-            className={layout.unavailable}
-            title="Résumé unavailable"
-            aria-label="Résumé unavailable"
-          >
+          <span className={layout.unavailable} title="Résumé unavailable">
             <FileText size={14} aria-hidden="true" />
             <span className="sr-only">Résumé unavailable</span>
           </span>
         )}
         {phone ? (
-          <a className={button} href={phone.href} title={phone.display}>
-            <Phone size={13} aria-hidden="true" /> Call
-            <span className="sr-only"> {phone.display}</span>
+          <a className={button} href={phone.href} title={"Call " + phone.display}>
+            <Phone size={14} aria-hidden="true" />
+            <span className="sr-only">Call {phone.display}</span>
           </a>
         ) : (
-          <span
-            className={layout.unavailable}
-            title="Phone unavailable"
-            aria-label="Phone unavailable"
-          >
+          <span className={layout.unavailable} title="Phone unavailable">
             <Phone size={14} aria-hidden="true" />
             <span className="sr-only">Phone unavailable</span>
           </span>
