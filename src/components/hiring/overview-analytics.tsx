@@ -31,6 +31,7 @@ export function OverviewAnalytics({
   capacity,
   onShow,
   onOpen,
+  onPaperTest,
   children,
 }: {
   data: HiringData;
@@ -40,10 +41,12 @@ export function OverviewAnalytics({
   capacity: CapacityReport | null;
   onShow: Show;
   onOpen: (id: string) => void;
+  onPaperTest?: () => void;
   /** The candidate table, drawn right under the pipeline chart. */
   children?: ReactNode;
 }) {
   const stages = useMemo(() => currentStageRows(data, report, now), [data, report, now]);
+  const [more, setMore] = useKeptState("overview.more", false);
   const [group, setGroup] = useKeptState("overview.group", "all");
   const value = pickGroup(report, group);
   const g = report.groups[value];
@@ -73,10 +76,12 @@ export function OverviewAnalytics({
   const paused = !data.config.enabled || !data.config.deliveryEnabled;
   const scoreOf = useMemo(() => new Map(data.candidates.map((c) => [c.id, c.profileScore])), [data]);
   return (
-    <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} frame={css.board} after={
-      <details className={css.moreDetails}>
+    <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} frame={css.board}
+      onOpen={onOpen} onShow={onShow} onPaperTest={onPaperTest} after={
+      <details className={css.moreDetails} open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
       <summary>Pipeline details, send queues and candidate groups</summary>
-      <div className={css.detailGrid}>
+      {/* Drawn when opened, so the closed section holds no nodes. */}
+      {more && <div className={css.detailGrid}>
       <Pulse data={data} report={report} stages={stages} now={now} onShow={onShow} />
       <div className={`${css.col} ${css.colA}`}>
       <section className={`${css.card} ${css.stages}`} aria-labelledby="ov-stage-detail">
@@ -134,7 +139,7 @@ export function OverviewAnalytics({
         <Emails rows={emails} scoreOf={scoreOf} pass={data.config.profileThreshold} now={now} workerLate={workerLate} onOpen={onOpen} onShow={onShow} />
       </section>
       </div>
-      </div>
+      </div>}
       </details>
     }>{children}</OverviewPriorities>
   );

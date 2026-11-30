@@ -882,3 +882,16 @@
 @media (max-width: 359px) { .topbar .title { font-size: 26px; } .topbar { gap: 8px; } }
 @media (max-width: 760px) { .surface .alertLink { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0; } }
 .topbar .pausedLine { min-height: 0; }
+/* One type family with the Hiring reports (Funnel, ATS): the dashboard title is sans, as their headings are. */
+.topbar:not([data-compact]) .title { font-family: var(--sans); font-size: clamp(1.4rem, 1.9vw, 1.75rem); font-weight: 680; letter-spacing: -.045em; }
+/* Ink, not the app's blue: the Overview's find button and the table's Résumé links. */
+.surface .topbar > .findCandidate, .candidateCell .inlineLink { color: var(--ink); }
+/* The Overview table's filter chips wrap, so no chip sits past the right edge; up to 1679px the lower-value columns
+   (pre-screen score, university, flags, updated) leave the table inside the screen, as below 1360px (open the
+   candidate for them). On a phone each chip and row control is a 44 px target. */
+#candidate-table .tableTools .tabs { flex-wrap: wrap; overflow: visible; row-gap: 0; }
+@media (min-width: 1360px) and (max-width: 1679px) { .surface .xwide { display: none; } }
+@media (max-width: 760px) {
+  #candidate-table .tabs button, #candidate-table .candidateCell button { min-height: 44px; }
+  #candidate-table .scoreTrack { display: none; }
+}

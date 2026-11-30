@@ -637,11 +637,12 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       <header className={css.topbar} data-compact={view === "hr" || view === "heads" || giftReview || compactQueue ? "" : undefined} data-heads={view === "heads" ? "" : undefined}>
         <div>
           <h1 className={css.title}>
-            {giftReview ? VIEWS[view] : <>Tutor <em>hiring</em></>}
+            {giftReview ? VIEWS[view] : "Tutor hiring"}
           </h1>
           {/* Always one line, so the tabs below do not move down when the data arrives. The Overview's line holds only what
               is paused (or a blank), drawn before and after the data arrives. */}
-          {view === "overview" && !role ? <p className={`${css.subtitle} ${css.pausedLine}`}>{paused || "\u00a0"}</p>
+          {/* The Overview shows its settings as tags in the pipeline panel. */}
+          {view === "overview" && !role ? null
           : !giftReview && !compactQueue && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
             {role ? (
               view === "heads" && data?.viewerHead ? nickname(headName(data.viewerHead, data.tutors)) : view === "heads" && head ? "My list" : VIEWS[view]
@@ -719,19 +720,17 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
         </p>
       )}
       <div className={css.alertRow}>
-      {!role && data && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} short={view === "overview"} />}
+      {/* The Overview carries the worker and clash warnings as tags in its pipeline panel. */}
+      {!role && data && view !== "overview" && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} />}
       {!role && view !== "setup" && data && data.configProblems.length > 0 && (
         <p role="alert" className={css.alert}>
           The saved rules have a problem, so the worker has stopped. Open Rules and setup. {data.configProblems.join(" ")}
         </p>
       )}
       {/* The assessment calendar explains its own clashes and old data. */}
-      {view !== "hr" && data && (clashes.size > 0 || data.visitClashes.stale) && (
+      {view !== "hr" && view !== "overview" && data && (clashes.size > 0 || data.visitClashes.stale) && (
         <p role="alert" className={css.alert}>
-          {view === "overview" ? <>
-            {clashes.size > 0 ? `${clashes.size} booked visit${clashes.size === 1 ? "" : "s"} clash${clashes.size === 1 ? "es" : ""} with Wise` : "Wise clash data is old"}
-            {" · "}<button type="button" className={css.alertLink} onClick={() => switchView("assessment")}>Paper test</button>
-          </> : clashes.size > 0
+          {clashes.size > 0
             ? `${clashes.size} booked visit${clashes.size === 1 ? "" : "s"} now clash${clashes.size === 1 ? "es" : ""} with a Wise class, leave or sit-in. The app did not move ${clashes.size === 1 ? "it" : "them"}. Staff must act. See the calendar under Paper test.`
             : "Wise data is old or missing, so visit clashes may not show. Check the calendar under Paper test."}
         </p>
@@ -850,6 +849,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               funnel={funnel}
               capacity={capacity}
               onOpen={setSelected}
+              onPaperTest={() => switchView("assessment")}
               onShow={(ids, label, opener, timingEvidence) => {
                 // An empty list shows nobody, so a zero count never opens the whole table.
                 setPreviousResults({

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
@@ -8,6 +8,8 @@ import { BUSY_BLOCKS, type CapacityReport, type HiringNeed } from "@/lib/hiring/
 import { bookingKnownAt, CLOSED_STAGES, PAYLOAD_ROW_CAP, percentile, roundTo, STUCK_RULES, type FunnelReport } from "@/lib/hiring/funnel";
 import { STAGE_LABELS } from "@/lib/hiring/insights";
 import { instant, localDate, shiftDate, weekStart, ZONE } from "@/lib/hiring/model";
+import { workerWarning } from "@/lib/hiring/status";
+import { campaignNames } from "@/lib/hiring/seek-view";
 import type { HiringData } from "./dashboard";
 import css from "./overview-priorities.module.css";
 
@@ -38,79 +40,104 @@ export function currentStageRows(data: HiringData, report: FunnelReport, now: Da
       const unknown = timed ? rows.length - dated.length : 0;
       const median = dated.length ? roundTo(percentile(dated.map(c => report.byCandidate[c.id].daysInStage), .5), 1) : null;
       // `order` is the pipeline order, for drawing; the list itself stays sorted by overdue count.
-      return [{ name: part.name, ids: rows.map(c => c.id), overdue, unknown, median, limit: part.limit, order: ruleIndex * 10 + partIndex }];
+      return [{ name: part.name, key: rule.key, ids: rows.map(c => c.id), overdue, unknown, median, limit: part.limit, order: ruleIndex * 10 + partIndex }];
     });
   }).sort((a,b) => b.overdue.length - a.overdue.length || b.ids.length - a.ids.length);
 }
 
-/** A stage name of 3 words or fewer for the chart, and a small tag; the full name stays in the button's name and title. */
-function shortName(name: string): [string, string?] {
-  if (name.endsWith(" (old flow)")) return [name.slice(0, -" (old flow)".length), "old"];
-  if (name === "Onsite booked · date unknown") return ["Onsite booked", "no date"];
-  if (name === "Mock teaching invited") return ["Mock invited"];
-  if (name.startsWith("New, ")) return ["New", name.slice(5)];
-  return [name];
+/** A stage name of 3 words or fewer, in the Hiring step words (Visit, Paper, Mock); `old` marks the old tracker flow.
+ *  The full name stays in the button's accessible name and the evidence dialog. */
+function shortName(name: string): { main: string; old?: boolean } {
+  if (name.endsWith(" (old flow)")) return { main: name.slice(0, -" (old flow)".length), old: true };
+  if (name === "Onsite booked · date unknown") return { main: "Visit undated" };
+  if (name === "Onsite invited") return { main: "Visit invited" };
+  if (name === "Mock teaching invited") return { main: "Mock invited" };
+  if (name.startsWith("New, ")) return { main: "New", old: true };
+  return { main: name };
 }
+/** The next step of each stage in 3 words or fewer; the full rule (STUCK_RULES `next`) stays in the table's Next action. */
+const NEXT: Record<string, string> = {
+  new: "Queue sends", review: "Read record", pre_screen: "Await form", onsite_invited: "Await booking", mock_invited: "Check invite",
+  paper_invited: "Invite or stop", paper_booked: "Invite or stop", paper_passed: "Hire or reject", mock_booked: "Hire or reject",
+};
+const nextStep = (s: { key: string; name: string }) => s.name === "Visit ahead" ? "Await visit" : s.name === "Decision due" ? "Mark, decide"
+  : s.key === "onsite_booked" ? "Check date" : NEXT[s.key] ?? NEXT[s.key.split(" ")[0]] ?? "–";
 
-/** Lavender ramp from the Hiring journey's stage colours; amber stays "overdue", grey "undated". */
-const FLOW = ["#968aff", "#898af6", "#b998ee", "#cb84dd"]; // chart-palette
+const PHONE = "(max-width: 760px)";
+const subscribePhone = (change: () => void) => {
+  const query = window.matchMedia(PHONE);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+};
+/** One drawing per layout (not a hidden copy for the other), so the page holds one set of nodes. */
+const usePhone = () => useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches, () => false);
+
+/** Paper and sand tones on ink; orange stays "overdue", grey "undated". */
+const FLOW = ["#f3efe8", "#e0d6c6", "#cdbea6", "#b9a787"]; // chart-palette: paper and sand tones on ink
 
 /**
- * Hand-drawn flow in the style of the Hiring journey funnel (funnel-chart.tsx): one band per stage, its thickness in
- * proportion to the open count (never tapered) with a floor of 3 units of 100, so a stage of 1 to 3 candidates still shows;
- * the numeral above each band is the exact count. Ribbons join neighbours in pipeline order. Overdue fills the band's base in amber,
- * undated sits above it in grey. Desktop draws stages left to right, the phone top to bottom.
+ * The pipeline as a river in the style of the Hiring journey sankey (funnel-chart.tsx): one band per stage, joined by
+ * ribbons in pipeline order. Band width is the square root of the open count (a floor of 10 units of 100), so a stage
+ * of 3 still reads as a band; the chart says "√ scale" and every numeral is exact. Overdue fills the band's base in
+ * orange, undated sits above it in grey. Desktop runs left to right, the phone top to bottom.
  */
-function PipelineFlow({ stages, max, stalled }: { stages: ReturnType<typeof currentStageRows>; max: number; stalled?: ReturnType<typeof currentStageRows>[number] }) {
-  const size = (n: number) => Math.max(3, (88 * n) / max);
-  const band = (s: typeof stages[number], i: number, across: (from: number, to: number) => string) => {
+function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof currentStageRows>; max: number; lit?: string; phone: boolean }) {
+  const size = (n: number) => 10 + 82 * Math.sqrt(n / max);
+  const n = stages.length;
+  // Desktop: x runs along the pipeline, y across the river. The phone swaps the two.
+  const at = (along: number, across: number) => phone ? `${across} ${along}` : `${along} ${across}`;
+  const band = (s: typeof stages[number], i: number) => {
     const t = size(s.ids.length), late = (t * s.overdue.length) / s.ids.length, unknown = (t * s.unknown) / s.ids.length;
-    // `across(from, to)` draws the part of the band between two depths, measured from its base.
-    return <g key={s.name} opacity={stalled && s !== stalled ? .82 : 1}>
-      <path d={across(0, t)} fill={FLOW[i % FLOW.length]} />
-      {unknown > 0 && <path d={across(late, late + unknown)} fill="var(--undated)" />}
-      {late > 0 && <path d={across(0, late)} fill="var(--late)" />}
+    const a = i * 100 + 36, b = i * 100 + 64, base = 50 + t / 2;
+    // The part of the band between two depths, measured from its base.
+    const part = (from: number, to: number) => `M${at(a, base - to)}L${at(b, base - to)}L${at(b, base - from)}L${at(a, base - from)}Z`;
+    return <g key={s.name} opacity={lit && s.name !== lit ? .78 : 1}>
+      <path d={part(0, t)} fill={`url(#ov-band-${phone ? "v" : "h"})`} />
+      {unknown > 0 && <path d={part(late, late + unknown)} fill="var(--undated)" />}
+      {late > 0 && <path d={part(0, late)} fill="var(--late)" />}
     </g>;
   };
-  const ribbons = (link: (i: number, a: number, b: number) => string) => stages.slice(1).map((s, i) =>
-    <path key={s.name} d={link(i, size(stages[i].ids.length) / 2, size(s.ids.length) / 2)} fill={FLOW[i % FLOW.length]} opacity=".3" />);
-  const n = stages.length;
-  return <>
-    {/* Desktop: each stage's overdue (amber) and undated (grey) counts sit just under its band. */}
-    <div className={`${css.flowLabels} ${css.wideOnly}`}>
-      {stages.map((s, i) => (s.overdue.length > 0 || (s.unknown > 0 && s.unknown < s.ids.length)) &&
-        <span key={s.name} style={{ left: `${(i + .5) * 100 / n}%`, top: `${50 + size(s.ids.length) / 2}%` }}>
-          {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
-          {s.unknown > 0 && s.unknown < s.ids.length && <small><i className={css.undatedMark} />{s.unknown}</small>}
-        </span>)}
-    </div>
-    <svg className={`${css.flow} ${css.wideOnly}`} viewBox={`0 0 ${n * 100} 100`} preserveAspectRatio="none" aria-hidden>
-      {ribbons((i, a, b) => {
-        const x0 = i * 100 + 66, x1 = (i + 1) * 100 + 34, m = (x0 + x1) / 2;
-        return `M${x0} ${50 - a}C${m} ${50 - a} ${m} ${50 - b} ${x1} ${50 - b}L${x1} ${50 + b}C${m} ${50 + b} ${m} ${50 + a} ${x0} ${50 + a}Z`;
-      })}
-      {stages.map((s, i) => band(s, i, (from, to) => {
-        const t = size(s.ids.length), x = i * 100 + 34;
-        return `M${x} ${50 + t / 2 - to}H${x + 32}V${50 + t / 2 - from}H${x}Z`;
-      }))}
-    </svg>
-    <svg className={`${css.flow} ${css.phoneOnly}`} viewBox={`0 0 100 ${n * 100}`} preserveAspectRatio="none" aria-hidden>
-      {ribbons((i, a, b) => {
-        const y0 = i * 100 + 72, y1 = (i + 1) * 100 + 28, m = (y0 + y1) / 2;
-        return `M${50 - a} ${y0}C${50 - a} ${m} ${50 - b} ${m} ${50 - b} ${y1}H${50 + b}C${50 + b} ${m} ${50 + a} ${m} ${50 + a} ${y0}Z`;
-      })}
-      {stages.map((s, i) => band(s, i, (from, to) => {
-        const t = size(s.ids.length), y = i * 100 + 28;
-        return `M${50 - t / 2 + from} ${y}H${50 - t / 2 + to}V${y + 44}H${50 - t / 2 + from}Z`;
-      }))}
-    </svg>
-  </>;
+  const ribbon = (i: number, ra: number, rb: number, k = 1) => {
+    const a = i * 100 + 64, b = (i + 1) * 100 + 36, m = (a + b) / 2;
+    ra *= k; rb *= k;
+    return `M${at(a, 50 - ra)}C${at(m, 50 - ra)} ${at(m, 50 - rb)} ${at(b, 50 - rb)}L${at(b, 50 + rb)}C${at(m, 50 + rb)} ${at(m, 50 + ra)} ${at(a, 50 + ra)}Z`;
+  };
+  const id = phone ? "v" : "h";
+  return <svg className={css.flow} viewBox={phone ? `0 0 100 ${n * 100}` : `0 0 ${n * 100} 100`} preserveAspectRatio="none" aria-hidden>
+    <defs>
+      {/* Depth across the river: lit edges, a darker bed, as on the sankey ribbons. */}
+      <linearGradient id={`ov-river-${id}`} x1="0" x2={phone ? "1" : "0"} y1="0" y2={phone ? "0" : "1"}>
+        <stop offset="0" stopColor={FLOW[1]} stopOpacity=".55" /><stop offset=".5" stopColor={FLOW[3]} stopOpacity=".22" /><stop offset="1" stopColor={FLOW[1]} stopOpacity=".5" />
+      </linearGradient>
+      <linearGradient id={`ov-band-${id}`} x1="0" x2={phone ? "1" : "0"} y1="0" y2={phone ? "0" : "1"}>
+        <stop offset="0" stopColor={FLOW[0]} /><stop offset="1" stopColor={FLOW[2]} />
+      </linearGradient>
+    </defs>
+    {stages.slice(1).map((s, i) => <g key={s.name}>
+      <path d={ribbon(i, size(stages[i].ids.length) / 2, size(s.ids.length) / 2)} fill={`url(#ov-river-${id})`} />
+      <path d={ribbon(i, size(stages[i].ids.length) / 2, size(s.ids.length) / 2, .45)} fill={FLOW[0]} opacity=".14" />
+    </g>)}
+    {stages.map(band)}
+  </svg>;
+}
+
+/** "2 h ago": the worker warning's time, short. */
+function workerAgo(at: Date | string | null, now: Date) {
+  if (!at) return "never run";
+  const minutes = Math.floor((now.getTime() - new Date(at).getTime()) / 60000);
+  return minutes < 120 ? `${minutes} min ago` : minutes < 48 * 60 ? `${Math.floor(minutes / 60)} h ago` : `${Math.floor(minutes / 1440)} d ago`;
 }
 
 const count = (n: number, singular: string) => `${n} ${singular}${n === 1 ? "" : "s"}`;
 
-export function OverviewPriorities({ data, capacity, report, now, stages, frame, after, children }: {
+export function OverviewPriorities({ data, capacity, report, now, stages, frame, after, onPaperTest, onOpen, onShow, children }: {
   data: HiringData;
+  /** Opens the Paper test tab, where visit clashes are fixed. */
+  onPaperTest?: () => void;
+  /** Opens one candidate, as a table row click does. */
+  onOpen: (id: string) => void;
+  /** Filters the table below to these candidates. */
+  onShow: (ids: string[], label: string, opener?: HTMLElement) => void;
   capacity: CapacityReport | null;
   report: FunnelReport;
   now: Date;
@@ -175,44 +202,83 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   const demand = evidence?.need?.demand;
   const block = evidence?.need?.blocks.find(b => b.key === evidence.need?.tightest);
   const ordered = [...stages].sort((a,b) => a.order - b.order);
+  const phone = usePhone();
+  const [litName, setLit] = useKeptState<string | null>("overview.priorities.lit", null);
+  const lit = ordered.find(s => s.name === litName) ?? stalled ?? ordered[0];
   const label = (s: typeof stages[number]) => `${s.name}: ${s.ids.length} open${s.limit !== null ? `, ${s.overdue.length} over ${s.limit} days${s.unknown ? `, ${s.unknown} undated` : ""}` : ""}`;
-  const inspectStalled = (trigger: HTMLButtonElement) => stalled && inspect({ title: `Overdue in ${stalled.name}`, description: `Confirmed waits longer than ${stalled.limit} days in the current stage.`, ids: stalled.overdue, wait: true }, trigger);
-  const focus = (where: string) => stalled && <div className={`${css.focus} ${where}`}>
-    <p><span className={css.focusName}>{shortName(stalled.name)[0]}</span><span>{`> ${stalled.limit}d`}</span><span>{`${stalled.median}d median`}</span></p>
-    <button type="button" className={css.heroButton} aria-label={`Inspect waiting candidates: ${stalled.overdue.length} in ${stalled.name} over ${stalled.limit} days`}
-      onClick={event => inspectStalled(event.currentTarget)}>Inspect waiting <span aria-hidden>→</span></button>
-  </div>;
+  const inspectLit = (trigger: HTMLButtonElement) => lit && inspect(lit.overdue.length
+    ? { title: `Overdue in ${lit.name}`, description: `Confirmed waits longer than ${lit.limit} days in the current stage.`, ids: lit.overdue, wait: true }
+    : { title: lit.name, description: "Loaded candidates currently in this stage.", ids: lit.ids, wait: lit.limit !== null }, trigger);
+  // The lit stage's candidates, longest wait first: the same ids the stage filter puts in the table.
+  const waiting = lit ? [...lit.ids].sort((a, b) => (report.byCandidate[b].importDateOnly ? -1 : report.byCandidate[b].daysInStage)
+    - (report.byCandidate[a].importDateOnly ? -1 : report.byCandidate[a].daysInStage)) : [];
+  const shown = waiting.slice(0, phone ? 5 : 9);
+  const days = (id: string) => report.byCandidate[id].importDateOnly ? "–" : `${roundTo(report.byCandidate[id].daysInStage, 1)}d`;
+  const old = ordered.some(s => shortName(s.name).old);
+  const warning = workerWarning(data.config.enabled, data.workerAt, now);
+  const clashCount = new Set(data.visitClashes.candidateIds).size;
   return <>
   <section className={`${frame} ${css.priorities}`} aria-label="Hiring priorities">
     <div className={css.hero}>
       <header className={css.heroHead}>
         <h2 id="ov-now">Pipeline</h2>
-        {report.capped && <span className={css.tag} title={`Only the ${PAYLOAD_ROW_CAP} most recently updated candidates are loaded; counts can be low.`}>Latest {PAYLOAD_ROW_CAP} updated</span>}
-        <p className={css.legend} aria-hidden><span><i className={css.late} />Overdue</span>{undated > 0 && <span><i className={css.undated} />Undated</span>}</p>
-        {!stalled && (gap
-          ? <button type="button" className={css.heroButton} aria-label={`Check ${gap.name} staffing: ${count(gap.hire!, "tutor")} needed, ${gap.booked.length} booked`} onClick={event => inspectSubject(gap, event.currentTarget)}>Check {gap.name} <span aria-hidden>→</span></button>
-          : <span className={css.calm}>No overdue</span>)}
+        {warning && <details className={css.alertTag}><summary>Worker · {workerAgo(data.workerAt, now)}</summary><p>{warning}</p></details>}
+        {(clashCount > 0 || data.visitClashes.stale) && <span className={css.alertTag}>
+          <button type="button" onClick={onPaperTest} aria-label={clashCount ? `${clashCount} visit clash${clashCount === 1 ? "" : "es"} · act, open Paper test: ${count(clashCount, "booked visit")} clash with Wise, staff must act` : "Clash data old, open Paper test: Wise data is old or missing"}>
+            {clashCount ? `${clashCount} visit clash${clashCount === 1 ? "" : "es"} · act` : "Clash data old"} <span aria-hidden>→</span> Paper</button></span>}
+        {report.capped && <span className={css.tag}>Latest {PAYLOAD_ROW_CAP} updated</span>}
+        <p className={css.legend}><span><i className={css.late} aria-hidden />Overdue</span>{undated > 0 && <span><i className={css.undated} aria-hidden />Undated</span>}
+          {old && <span><span aria-hidden>◇</span> old flow</span>}<span className={css.tag}>√ scale</span></p>
       </header>
-      {focus(css.phoneOnly)}
-      {/* One column (desktop) or row (phone) per stage; the drawn flow sits under the buttons and lets clicks through. */}
+      {/* One column (desktop) or row (phone) per stage; the drawn river sits under the buttons and lets clicks through. */}
       <ol className={css.stages} role="list" style={{ "--n": ordered.length } as CSSProperties}>
         {ordered.map((s, i) => {
-          const [main, tag] = shortName(s.name);
-          return <li key={s.name} data-focus={s === stalled ? "" : undefined} style={{ "--i": i + 1 } as CSSProperties}>
-            <button type="button" className={css.stage} aria-label={label(s)} title={s.name}
-              onClick={event => inspect({ title: s.name, description: "Loaded candidates currently in this stage.", ids: s.ids }, event.currentTarget)}>
-              <span className={css.stageName}>{main}{tag && <small>{tag}</small>}</span>
+          const { main, old } = shortName(s.name);
+          const quiet = s.unknown > 0 && s.unknown < s.ids.length;
+          return <li key={s.name} data-focus={s === lit ? "" : undefined} style={{ "--i": i + 1 } as CSSProperties}>
+            <button type="button" className={css.stage} aria-label={label(s)} aria-pressed={s === lit} onClick={() => setLit(s.name)}>
+              <span className={css.stageName}>{main}{old && <span aria-hidden> ◇</span>}</span>
               <b className={css.num}>{s.ids.length}</b>
-              <span className={css.sub} aria-hidden>
+              {(s.overdue.length > 0 || quiet) && <span className={css.sub} aria-hidden style={phone ? undefined : { "--t": `${(10 + 82 * Math.sqrt(s.ids.length / max)) / 2}%` } as CSSProperties}>
                 {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
-                {s.unknown > 0 && s.unknown < s.ids.length && <small><i className={css.undatedMark} />{s.unknown}</small>}
-              </span>
+                {quiet && <small><i className={css.undatedMark} />{s.unknown}</small>}
+              </span>}
             </button>
-            {s === stalled && focus(css.wideOnly)}
           </li>;
         })}
-        <li className={css.flowItem} aria-hidden><PipelineFlow stages={ordered} max={max} stalled={stalled} /></li>
+        <li className={css.flowItem} aria-hidden><PipelineFlow stages={ordered} max={max} lit={lit?.name} phone={phone} /></li>
       </ol>
+      {lit && <div className={css.lit} aria-live="polite">
+        <div className={css.litHead}>
+          <h3 className={css.litName}>{shortName(lit.name).main}</h3>
+          {lit.limit !== null && <p className={css.figure}><b className={lit.overdue.length ? css.lateNum : undefined}>{lit.overdue.length}</b><span>{`over ${lit.limit}d`}</span></p>}
+          <p className={css.figure}><b>{lit.median === null ? "–" : `${lit.median}d`}</b><span>median</span></p>
+          <span className={css.tag}>Next · {nextStep(lit)}</span>
+          {waiting.length > shown.length && <button type="button" className={css.allButton} onClick={event => onShow(lit.ids, lit.name, event.currentTarget)}>
+            All {waiting.length} <span aria-hidden>↓</span></button>}
+          <button type="button" className={css.heroButton} aria-label={`Inspect waiting candidates: ${lit.overdue.length || lit.ids.length} in ${lit.name}${lit.overdue.length ? ` over ${lit.limit} days` : ""}`}
+            onClick={event => inspectLit(event.currentTarget)}>Inspect <span aria-hidden>→</span></button>
+        </div>
+        <ul className={css.waitList} aria-label={`${lit.name}: longest waits`}>
+          {shown.map(id => <li key={id}><button type="button" onClick={() => onOpen(id)}>
+            <span>{candidates.get(id)?.name}</span><b className={report.byCandidate[id].stuck && !report.byCandidate[id].importDateOnly ? css.lateNum : undefined}>{days(id)}</b>
+          </button></li>)}
+        </ul>
+      </div>}
+      {!stalled && gap && <button type="button" className={css.heroButton} aria-label={`Check ${gap.name} staffing: ${count(gap.hire!, "tutor")} needed, ${gap.booked.length} booked`} onClick={event => inspectSubject(gap, event.currentTarget)}>Check {gap.name} <span aria-hidden>→</span></button>}
+      <div className={css.facts}>
+        <span className={css.tag}>SEEK {campaignNames(data.config.seekJobs)}</span>
+        <span className={css.tag}>Threshold <b>{data.config.profileThreshold}</b>/100</span>
+        <span className={css.tag}>Automation {data.config.enabled ? "on" : "paused"}</span>
+        <span className={css.tag}>Messages {data.config.deliveryEnabled ? "on" : "paused"}</span>
+        {/* How the pipeline is measured, one tap away on touch and keyboard. */}
+        <details className={css.notes}><summary>Notes</summary><ul>
+          <li>Overdue: a confirmed wait longer than the stage’s limit, counted from a dated stage event. Visit stages count from the visit time.</li>
+          <li>Undated: no dated stage event, so the wait cannot be confirmed. Median is the middle wait among dated candidates.</li>
+          <li>√ scale: each band grows with the square root of its count, so small stages stay visible; the numerals are exact.</li>
+          <li>◇ old flow: rows from the old tracker flow that still need a decision.</li>
+        </ul></details>
+      </div>
     </div>
   </section>
   {children}
