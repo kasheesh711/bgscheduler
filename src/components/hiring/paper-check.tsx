@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { paperCheckView } from "@/lib/hiring/paper-check";
+import { bestPassMark, bestPercent, computeSheet } from "@/lib/hiring/marking-sheet";
 import { OVERRIDE_REASON_MIN } from "@/lib/hiring/model";
 import { tellHiringList } from "./brief";
 import { rejectionWaits } from "./decision-words";
@@ -12,17 +13,6 @@ import k from "./paper-check.module.css";
 
 type View = Awaited<ReturnType<typeof paperCheckView>>;
 type Outcome = "passed" | "rejected" | "held" | "none" | "check";
-
-/** The best level's percent, the same rule the server uses: one passed level is a pass. */
-function bestPercent(questions: View["questions"], marks: Record<string, string>) {
-  const levels = new Map<string, { scored: number; max: number; tried: boolean }>();
-  for (const q of questions) {
-    const level = levels.get(q.level) ?? { scored: 0, max: 0, tried: false };
-    const value = Number(marks[q.id]);
-    levels.set(q.level, { scored: level.scored + (Number.isFinite(value) ? value : 0), max: level.max + q.max, tried: level.tried || marks[q.id] !== "" });
-  }
-  return Math.max(0, ...[...levels.values()].filter((l) => l.tried && l.max > 0).map((l) => (l.scored / l.max) * 100));
-}
 
 /** After a save: the result, then what was sent and to whom. */
 const RESULT: Record<Outcome, [result: string, sent: string]> = {
@@ -124,17 +114,22 @@ export function PaperCheck({ view, token }: { view: View; token: string }) {
     const value = Number(marks[q.id]);
     return marks[q.id] === "" || !Number.isFinite(value) || value < 0 || value > q.max;
   });
-  // Pass or not on the exact figure, as the server decides it ("a rounded 66.7 must not pass 66.67", marking-sheet.ts).
-  // The figure on screen is rounded for reading, and rounded down when it would read as a pass that it is not.
-  const exact = bestPercent(view.questions, marks);
-  const passes = view.passMark !== null && exact >= view.passMark;
-  const percent = (passes || view.passMark === null || Math.round(exact * 10) / 10 < view.passMark ? Math.round(exact * 10) : Math.floor(exact * 10)) / 10;
-  const canOverride = view.passMark !== null && !passes && exact >= view.overrideFrom;
+  // The same sheet the server works out, so a required level (Mathematics: KS3 and IGCSE) counts here too.
+  // Pass or not on the exact figure ("a rounded 66.7 must not pass 66.67", marking-sheet.ts). The figure on screen is
+  // rounded for reading, and rounded down when it would read as a pass that it is not.
+  const sheet = computeSheet({
+    questions: view.questions.map((q) => ({ ...q, marks: Number(marks[q.id]) || 0, attempted: marks[q.id] !== "", readable: true })),
+  }, new Map(view.rules), view.required);
+  const exact = bestPercent(sheet);
+  const passMark = bestPassMark(sheet);
+  const passes = sheet.result === "passed";
+  const percent = (passes || passMark === null || Math.round(exact * 10) / 10 < passMark ? Math.round(exact * 10) : Math.floor(exact * 10)) / 10;
+  const canOverride = passMark !== null && sheet.result === "not_passed" && exact >= view.overrideFrom;
   const overriding = canOverride && override;
   const reasonLeft = OVERRIDE_REASON_MIN - reason.trim().length;
   const reasonShort = overriding && reasonLeft > 0;
   // A save that sends the rejection email. The button says so, and the save asks once (as Reject does in the final review).
-  const fails = view.passMark !== null && !passes && !overriding;
+  const fails = sheet.result === "not_passed" && !overriding;
 
   async function send() {
     if (fails && !window.confirm(`Save these marks? ${view.name} does not pass. The rejection email goes to the candidate.`)) return;
@@ -287,7 +282,7 @@ export function PaperCheck({ view, token }: { view: View; token: string }) {
             {/* A mark outside its range gives no true score, so the line names the question to fix and nothing else. */}
             {bad.length > 0
               ? <p className={k.fix} role="status">{bad.length === 1 ? `Question ${bad[0].id} needs a mark from 0 to ${bad[0].max}.` : `Questions ${bad.map((q) => q.id).join(", ")} need a mark.`}</p>
-              : <PaperVerdict ai={view.aiPercent} you={percent} result={view.passMark === null ? null : passes ? "pass" : overriding ? "override" : "fail"} />}
+              : <PaperVerdict ai={view.aiPercent} you={percent} result={sheet.result === "pass_mark_missing" ? null : passes ? "pass" : overriding ? "override" : "fail"} />}
             {/* Pass anyway sits beside the save, so the bar stays short on a phone. Its reason opens above them (CSS). */}
             <div className={k.saveRow}>
               {canOverride && (
@@ -303,7 +298,7 @@ export function PaperCheck({ view, token }: { view: View; token: string }) {
               )}
               {/* The button names its result: a "Not passed" save sends the rejection email, so it is in the reject colour. */}
               <button type="button" className={`${c.button} ${fails && bad.length === 0 ? k.saveFail : ""}`} disabled={pending || bad.length > 0 || reasonShort} onClick={() => void send()}>
-                {pending ? "Saving…" : bad.length > 0 || view.passMark === null ? "Save marks" : fails ? "Save: Not passed" : "Save: Pass"}
+                {pending ? "Saving…" : bad.length > 0 || sheet.result === "pass_mark_missing" ? "Save marks" : fails ? "Save: Not passed" : "Save: Pass"}
               </button>
             </div>
             {kept && <p className={k.kept}>Changes kept on this device until you save.</p>}

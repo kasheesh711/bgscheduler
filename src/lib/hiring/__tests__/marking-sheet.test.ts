@@ -1,11 +1,40 @@
 import { describe, expect, it } from "vitest";
 import type { PaperLevel } from "../model";
-import { canTeachUpTo, checkPaperMarks, checkRubric, computeSheet, LEGACY_RUBRIC_ITEMS, paperNeedsCheck, rubricNeedsCheck, rubricTotals, RUBRIC_ITEMS, stressSuggestion, type MockRubric, type PaperQuestion } from "../marking-sheet";
+import { bestPassMark, bestPercent, canTeachUpTo, checkPaperMarks, sheetFor, checkRubric, computeSheet, LEGACY_RUBRIC_ITEMS, paperNeedsCheck, rubricNeedsCheck, rubricTotals, RUBRIC_ITEMS, stressSuggestion, type MockRubric, type PaperQuestion } from "../marking-sheet";
 
 const q = (id: string, level: PaperLevel, marks: number | null, max = 10, patch: Partial<PaperQuestion> = {}): PaperQuestion => ({
   id, level, marks, max, reason: "Seen", attempted: true, readable: marks !== null, ...patch,
 });
 const rules = (entries: [PaperLevel, number][]) => new Map(entries);
+
+describe("Mathematics needs both KS3 and IGCSE (Kevin, 30 Nov 2026)", () => {
+  const config = { paperPassRules: (["Key Stage 3", "IGCSE / GCSE", "AS / A-Level"] as const).map((level) => ({ subject: "Mathematics" as const, level, percent: 80 })) };
+  it("does not pass a strong KS3 with a weak IGCSE, and the check looks at the IGCSE", () => {
+    // Darwin's paper: KS3 19/21, IGCSE 15/49.
+    const sheet = sheetFor({ questions: [q("1", "Key Stage 3", 19, 21), q("2", "IGCSE / GCSE", 15, 49)] }, config, "Mathematics");
+    expect(sheet).toMatchObject({ result: "not_passed", failedRequired: "IGCSE / GCSE", canTeachUpTo: "None" });
+    expect(Math.round(bestPercent(sheet) * 10) / 10).toBe(30.6);
+    expect(bestPassMark(sheet)).toBe(80);
+  });
+  it("does not pass when IGCSE was not tried, even with an A-Level pass", () => {
+    const sheet = sheetFor({ questions: [q("1", "Key Stage 3", 9), q("2", "IGCSE / GCSE", 0, 10, { attempted: false }), q("3", "AS / A-Level", 9)] }, config, "Mathematics");
+    expect(sheet).toMatchObject({ result: "not_passed", failedRequired: "IGCSE / GCSE" });
+    expect(bestPercent(sheet)).toBe(0);
+  });
+  it("passes when both pass, and a failed A-Level keeps IGCSE as the level", () => {
+    const sheet = sheetFor({ questions: [q("1", "Key Stage 3", 9), q("2", "IGCSE / GCSE", 8), q("3", "AS / A-Level", 2)] }, config, "Mathematics");
+    expect(sheet).toMatchObject({ result: "passed", canTeachUpTo: "IGCSE / GCSE" });
+    expect(sheet).not.toHaveProperty("failedRequired");
+  });
+  it("waits for a person when a required level has no pass mark", () => {
+    const igcseOnly = { paperPassRules: [{ subject: "Mathematics" as const, level: "IGCSE / GCSE" as const, percent: 80 }] };
+    expect(sheetFor({ questions: [q("1", "IGCSE / GCSE", 9)] }, igcseOnly, "Mathematics").result).toBe("pass_mark_missing");
+  });
+  it("keeps one level enough for other subjects", () => {
+    const physics = { paperPassRules: config.paperPassRules.map((r) => ({ ...r, subject: "Physics" as const })) };
+    expect(sheetFor({ questions: [q("1", "Key Stage 3", 19, 21), q("2", "IGCSE / GCSE", 15, 49)] }, physics, "Physics").result).toBe("passed");
+  });
+});
 
 describe("computeSheet", () => {
   it("adds marks per level, with pass or not passed from the rule, and takes no result from the AI", () => {
