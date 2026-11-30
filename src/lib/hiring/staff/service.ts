@@ -300,11 +300,11 @@ export const importRowSchema = z.object({
 
 /**
  * The one-time load of Kem's passed candidates (Kevin, 30 Nov 2026: a one-time list, not a lasting source). A row whose
- * SEEK application is already stored is left as it is, so a second run adds only new people. Nothing is sent.
+ * SEEK application is stored is updated only while it is still `new`, so a second run fills emails read since. Nothing is sent.
  */
 export async function importStaffCandidates(db: Database, rows: z.infer<typeof importRowSchema>[]) {
   const roles = new Map((await db.select().from(s.hiringStaffRoles)).map((r) => [r.seekJobId, r.id]));
-  let added = 0;
+  let added = 0, updated = 0;
   const unknownRole: string[] = [];
   for (const row of rows) {
     const roleId = roles.get(row.seekJobId);
@@ -312,9 +312,17 @@ export async function importStaffCandidates(db: Database, rows: z.infer<typeof i
       unknownRole.push(row.seekJobId);
       continue;
     }
-    added += (await db.insert(s.hiringStaffCandidates)
-      .values({ roleId, seekApplicationId: row.seekApplicationId, name: row.name, email: row.email, phone: row.phone || null })
-      .onConflictDoNothing().returning({ id: s.hiringStaffCandidates.id })).length;
+    const values = { roleId, seekApplicationId: row.seekApplicationId, name: row.name, email: row.email, phone: row.phone || null };
+    const [stored] = await db.select({ id: s.hiringStaffCandidates.id, stage: s.hiringStaffCandidates.stage }).from(s.hiringStaffCandidates)
+      .where(eq(s.hiringStaffCandidates.seekApplicationId, row.seekApplicationId));
+    if (!stored) {
+      added += (await db.insert(s.hiringStaffCandidates).values(values).onConflictDoNothing().returning({ id: s.hiringStaffCandidates.id })).length;
+    } else if (stored.stage === "new") {
+      // A later run fills contact details read since; a row past `new` is never touched.
+      await db.update(s.hiringStaffCandidates).set({ name: values.name, email: values.email, phone: values.phone, updatedAt: new Date() })
+        .where(and(eq(s.hiringStaffCandidates.id, stored.id), eq(s.hiringStaffCandidates.stage, "new")));
+      updated++;
+    }
   }
-  return { added, kept: rows.length - added - unknownRole.length, unknownRole: [...new Set(unknownRole)] };
+  return { added, updated, kept: rows.length - added - updated - unknownRole.length, unknownRole: [...new Set(unknownRole)] };
 }

@@ -209,12 +209,14 @@ describe("one-time import and one invite per person", () => {
       { seekJobId: "95977323", seekApplicationId: "a2", name: "Ann Example", email: "ann@example.com", phone: null },
       { seekJobId: "11111111", seekApplicationId: "a3", name: "Ben Example", email: "ben@example.com", phone: null },
     ];
-    expect(await importStaffCandidates(db, rows)).toEqual({ added: 2, kept: 0, unknownRole: ["11111111"] });
-    expect(await importStaffCandidates(db, rows)).toMatchObject({ added: 0, kept: 2 });
+    expect(await importStaffCandidates(db, rows)).toEqual({ added: 2, updated: 0, kept: 0, unknownRole: ["11111111"] });
+    expect(await importStaffCandidates(db, rows)).toMatchObject({ added: 0, updated: 2, kept: 0 });
     const first = await staffAction({ action: "inviteAll", roleId: (await role("95977289")).id }, db, now);
     const second = await staffAction({ action: "inviteAll", roleId: (await role("95977323")).id }, db, now);
     expect([first, second]).toEqual([{ sent: 1, failed: [] }, { sent: 0, failed: [] }]);
     expect(sendEmail).toHaveBeenCalledTimes(1);
+    // A row past "new" is never changed by a later run.
+    expect(await importStaffCandidates(db, [{ ...rows[0], email: "changed@example.com" }])).toMatchObject({ updated: 0, kept: 1 });
     const people = (await staffDashboard(db, now)).roles.flatMap((r) => r.candidates);
     expect(people.find((p) => p.seekApplicationId === "a2")).toMatchObject({ alsoInvited: "People Development Specialist", actions: ["cancel"] });
   });
