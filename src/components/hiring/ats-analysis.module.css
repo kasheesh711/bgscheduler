@@ -122,7 +122,7 @@
 .jump { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; font-size: .9rem; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .factorGrid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(240px, 1fr); gap: 18px 24px; align-items: start; }
 .factorTable { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(240px, 1fr); gap: 12px 24px; align-items: start; }
-.weightSlot { min-height: 330px; }
+.weightSlot { min-height: 260px; }
 .valueSlot { min-height: 106px; }
 .wrap { white-space: normal !important; }
 .side .stat em { background: var(--paper); }
@@ -198,7 +198,7 @@
   .legend { margin-left: 0; }
   .top h1 { flex: 1; }
   .figures { order: 3; width: 100%; }
-  .weightSlot { min-height: 330px; }
+  .weightSlot { min-height: 260px; }
   .heroWeights { flex: none; }
   .rs strong { font-size: 2.1rem; }
   .table :is(td, th) { padding: 5px 3px; }
@@ -222,7 +222,7 @@
 
 /* Round 3: the ribbons take the chart (narrow name columns, ellipsis), brightness = rank shift, one person lit at a
    time; the decision is a static label, not a toggle; the r figures are numerals, not boxes. */
-.ranks { grid-template-columns: minmax(0, 11rem) minmax(50%, 1fr) minmax(0, 11rem); column-gap: 12px; }
+.ranks { grid-template-columns: minmax(0, 12rem) minmax(50%, 1fr) minmax(0, 12rem); column-gap: 12px; }
 .rankLeft, .rankRight { min-width: 0; }
 .rankLeft { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: right; cursor: pointer; border-radius: 4px; }
 .rankLeft:focus-visible { outline: 2px solid var(--paper); outline-offset: 1px; }
@@ -253,8 +253,6 @@
 @media (max-width: 360px) {
   .decision::before { display: none; }
   .heroHead { padding-bottom: 4px; }
-  .narrowOnly { display: inline-block !important; }
-  .rankHead .rankRule { display: none; }
   .heroHead h2 { font-size: 1rem; }
   .hero { padding: 10px; }
   .ranks { margin-top: 4px; grid-template-rows: auto repeat(var(--n), 18px) 0; grid-template-columns: minmax(0, 6.6rem) minmax(54px, 1fr) minmax(0, 5.6rem); font-size: .72rem; }
@@ -267,4 +265,62 @@
   .heroChart, .heroSide, .heroWeights { min-height: 0; }
   .ranks { min-height: 0; grid-template-rows: auto repeat(var(--n), minmax(0, 1fr)) 0; }
   .heroBars { min-height: 0 !important; }
+}
+/* Round 4: ribbon width is paper %, orange marks the misplaced, fills (not outlines) tell pass from fail; the ribbons
+   are the one focal point (numerals ≤ 48 px, quiet weight bars); tables align on the middle; no empty block. */
+.passRibbon { fill: url(#ats-pass); stroke: none; }
+.failRibbon { fill: #8c877f; fill-opacity: .75; stroke: none; stroke-dasharray: none; }
+.missRibbon { fill: #ff7518; fill-opacity: .9; }
+.legend .fail { background: #8c877f; border: 0; }
+.legend .miss { background: #ff7518; }
+[data-verdict=fail] > b::after { content: none; }
+[data-misplaced] > b { color: #ffb27a; }
+.rs strong { font-size: clamp(2rem, 2.8vw, 2.6rem); }
+.decision em { margin-left: 4px; }
+.heroWeights { opacity: .85; }
+.heroWeights h3 { font-size: .85rem; font-weight: 600; color: var(--soft); }
+.table :is(td, th) { vertical-align: middle; }
+.row { grid-template-columns: minmax(0, 1fr); }
+.row > .card:first-child { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px 28px; align-items: start; }
+.row > .card:first-child > .cardHead { grid-column: auto; }
+@media (min-width: 761px) { .hero { height: max(600px, calc(100dvh - 214px)); } }
+@media (max-width: 760px) {
+  .row > .card:first-child { grid-template-columns: minmax(0, 1fr); }
+  /* Phone: the ribbons take about half the chart. */
+  .ranks { grid-template-columns: minmax(0, 6.8rem) minmax(45%, 1fr) minmax(0, 6.2rem); }
+  .rankRight span { display: inline; }
+}
+@media (max-width: 360px) {
+  /* 320 × 568 cannot hold 15 rows of 32 px under the header (568 − 230 header and panel head = 338 px, 22 px a row), so
+     the rows are 22 px there. */
+  .ranks { grid-template-rows: auto repeat(var(--n), 22px) 0; grid-template-columns: minmax(0, 5.6rem) minmax(45%, 1fr) minmax(0, 5rem); }
+  .page > nav { gap: 0 2px; }
+  .rankLeft[data-cut] { border-top-width: 1px; }
+}
+/* Phone: the ATS side shows its score only (the name is its accessible name and stands on the paper side), so the
+   paper-side names have room to read. */
+@media (max-width: 760px) {
+  .ranks { grid-template-columns: max-content minmax(45%, 1fr) minmax(0, 1fr); }
+  .rankLeft > span { display: none; }
+  .rankRight > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (max-width: 360px) { .ranks { grid-template-columns: max-content minmax(45%, 1fr) minmax(0, 1fr); } }
+@media (max-width: 760px) { .ranks { grid-template-columns: max-content 45% minmax(0, 1fr); } }
+@media (max-width: 360px) {
+  .ranks { grid-template-rows: auto repeat(var(--n), 21px) 0; grid-template-columns: max-content 45% minmax(0, 1fr); }
+  .heroHead h2 { font-size: .95rem; }
+  .heroHead h2 .n { font-size: .7rem; padding: 0 6px; }
+  .top { gap: 0 12px; }
+}
+@media (max-width: 760px) { .rankHead span:first-child { width: 0; justify-self: start; text-align: left; white-space: nowrap; } }
+@media (max-width: 760px) {
+  .wideText { display: none; }
+  .ranks { grid-template-columns: minmax(3em, max-content) 45% minmax(0, 1fr); }
+  .rankHead span:first-child { width: auto; }
+  .rankRule { justify-self: center; white-space: nowrap; }
+}
+@media (max-width: 360px) {
+  /* 568 − 278 (bars, title, date, panel head) = 290 px for 15 rows: 19 px a row at 320. */
+  .ranks { grid-template-rows: auto repeat(var(--n), 19px) 0; grid-template-columns: minmax(2.6em, max-content) 45% minmax(0, 1fr); }
+  .hero { padding: 8px 10px; gap: 8px; }
 }
