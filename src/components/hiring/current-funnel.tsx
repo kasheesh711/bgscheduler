@@ -13,7 +13,7 @@ import {
   GripVertical,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FunnelChart, SubjectSankey, chartSubjects, stageColors, type ChartMode } from "./funnel-chart";
+import { FunnelChart, SubjectSankey, chartSubjects, type ChartMode } from "./funnel-chart";
 import layout from "./current-funnel.module.css";
 import { matchesJourney, type HiringJourney, type JourneyFilter } from "@/lib/hiring/funnel-journey";
 import { expandFunnel, type FunnelView } from "@/lib/hiring/funnel-view";
@@ -183,6 +183,17 @@ export function CurrentFunnelWorkspace({
       stage,
     );
   }, [moveTo, report.rows, drag]);
+  const eligibleStages = useMemo(() => {
+    const person = report.rows.find((p) => p.id === drag);
+    return new Set(
+      report.stages
+        .map((s) => s.stage)
+        .filter((stage) => {
+          const action = destination(stage, person);
+          return !!(person && action && moves(person, fullAccess).includes(action));
+        }),
+    );
+  }, [report.rows, report.stages, drag, fullAccess]);
   const selectChart = useCallback((nextStage: FunnelStage | null) => {
     setStage((stage) => (stage === nextStage ? null : nextStage));
     setJourneyFilter(null);
@@ -432,6 +443,7 @@ export function CurrentFunnelWorkspace({
           {chartMode === "Funnel" ? (
             <MemoFunnelChart
               stages={report.stages}
+              eligible={eligibleStages}
               highlight={hovered ?? stage}
               onHighlight={setHovered}
               onSelect={selectChart}
@@ -445,57 +457,6 @@ export function CurrentFunnelWorkspace({
               onSelect={selectJourney}
               onDrop={dropCandidate}
             />
-          )}
-          {chartMode === "Funnel" && (
-            <div className={layout.stageStats}>
-              <div className={layout.headings} aria-hidden="true">
-                <span>Stage</span>
-                <span title="Average wait of the people now in the stage">Wait</span>
-                <span title="Average stay of exits in the past 12 weeks">Stay</span>
-              </div>
-              {report.stages.map((s, i) => {
-                const person = report.rows.find((p) => p.id === drag);
-                const action = destination(s.stage, person);
-                const eligible = !!(person && action && moves(person, fullAccess).includes(action));
-                return (
-                  <button
-                    key={s.stage}
-                    className={layout.bandRow}
-                    data-selected={(hovered ?? stage) === s.stage}
-                    onMouseEnter={() => setHovered(s.stage)}
-                    onMouseLeave={() => setHovered(null)}
-                    onFocus={() => setHovered(s.stage)}
-                    onBlur={() => setHovered(null)}
-                    data-drop-stage={s.stage}
-                    data-eligible={eligible}
-                    aria-pressed={stage === s.stage}
-                    onClick={() => selectChart(s.stage)}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = eligible ? "move" : "none";
-                    }}
-                    onDrop={(e) => dropCandidate(e, s.stage)}
-                  >
-                    <span className={layout.stageName}>
-                      <i style={{ backgroundColor: stageColors[i] }} />
-                      {s.stage} <b>{s.count}</b>
-                    </span>
-                    {(
-                      [
-                        ["Current wait", s.current, s.dated, "dated waits"],
-                        ["Completed stay", s.history, s.completed, "dated exits"],
-                      ] as const
-                    ).map(([label, value, n, of]) => (
-                      <span className={layout.metric} key={label}>
-                        <span className={layout.mobileLabel}>{label} </span>
-                        <strong>{value === null ? "—" : value.toFixed(1) + "d"}</strong>
-                        <small title={n + " " + of}>n={n}</small>
-                      </span>
-                    ))}
-                  </button>
-                );
-              })}
-            </div>
           )}
         </section>
         {drag && (

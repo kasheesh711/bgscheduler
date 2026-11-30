@@ -63,7 +63,6 @@
   --card: #292536;
   --muted-foreground: #c5bfd3;
   container-type: inline-size;
-  --columns: minmax(145px, 1.6fr) repeat(2, minmax(70px, 1fr));
 }
 .panelTitle h2,
 .queueTop h2 {
@@ -75,40 +74,6 @@
   padding-bottom: 12px;
   border-bottom: 1px solid #ffffff22;
   margin-bottom: 10px;
-}
-.headings,
-.bandRow {
-  display: grid;
-  grid-template-columns: var(--columns);
-  align-items: center;
-  gap: clamp(3px, 0.6vw, 10px);
-}
-.headings {
-  color: var(--muted-foreground);
-  font-size: 0.69rem;
-  font-weight: 600;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-.headings span:first-child {
-  padding-left: 15px;
-}
-.bandRow {
-  width: 100%;
-  min-height: clamp(30px, 4vh, 40px);
-  text-align: left;
-  position: relative;
-  border-radius: 4px;
-}
-.bandRow:hover,
-.bandRow[data-selected="true"],
-.bandRow[data-eligible="true"] {
-  background: color-mix(in srgb, #8270b5 13%, var(--card));
-}
-.bandRow:focus-visible {
-  outline: 2px solid #8872c7;
-  outline-offset: 1px;
-  z-index: 1;
 }
 .modeBar {
   margin-left: auto;
@@ -136,12 +101,87 @@
   color: #fff;
   box-shadow: 0 1px 4px #17151d;
 }
+/* Funnel mode: one column per stage over the shape, joined to its part by a leader line. */
+.funnelMode {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.funnelColumns {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+}
+.funnelColumns button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 2px 8px;
+  border-radius: 6px;
+  text-align: center;
+  color: #ded8eb;
+  font-size: clamp(0.66rem, 0.77vw, 0.86rem);
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.funnelColumns button:hover,
+.funnelColumns button[data-selected="true"],
+.funnelColumns button[data-eligible="true"] {
+  background: #ffffff12;
+}
+.funnelColumns button:focus-visible {
+  outline: 2px solid #f5f1ff;
+  outline-offset: -2px;
+}
+.columnName {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: 2.3em;
+}
+.funnelColumns button {
+  box-shadow: inset 0 3px 0 var(--color);
+}
+.columnFigures {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.columnFigures b {
+  font-size: clamp(1.15rem, 2.15vw, 2.5rem);
+  line-height: 1;
+  font-weight: 600;
+  color: #fff;
+}
+.columnShare {
+  margin-top: 3px;
+  color: #d9d3e4;
+  font-size: 0.78rem;
+}
+.funnelColumns .nodeTimes {
+  margin-top: 0;
+}
+.funnelColumns button:first-child em {
+  display: inline;
+}
+.columnBar {
+  display: none;
+}
+.leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
 .chart {
   position: relative;
   width: 100%;
   flex: 1;
   min-height: 150px;
-  margin: 0 auto 12px;
+  margin: 0 auto 4px;
   border-radius: 8px;
   overflow: hidden;
   background: #221e30;
@@ -156,41 +196,6 @@
 .figure g {
   cursor: pointer;
   transition: opacity 0.12s ease-out;
-}
-.bandLabel,
-.chartCount,
-.chartStage {
-  position: absolute;
-  pointer-events: none;
-  font-variant-numeric: tabular-nums;
-}
-.bandLabel,
-.chartCount,
-.chartStage {
-  transform: translate(-50%, -50%);
-  white-space: nowrap;
-}
-.bandLabel {
-  top: 50%;
-  border-radius: 999px;
-  background: #fcfbff;
-  color: #30263c;
-  padding: 2px 5px;
-  font-size: clamp(0.56rem, 0.7vw, 0.78rem);
-  font-weight: 650;
-  line-height: 1.1;
-  box-shadow: 0 1px 4px #18132430;
-}
-.chartCount {
-  top: 14%;
-  font-size: 0.78rem;
-  font-weight: 650;
-  color: #fff;
-}
-.chartStage {
-  top: 91%;
-  font-size: 0.65rem;
-  color: #e1dced;
 }
 .emptyChart {
   padding: 16px;
@@ -487,37 +492,11 @@
   }
 }
 
-.stageStats {
-  flex-shrink: 0;
-  padding-top: 6px;
-  border-top: 1px solid #ffffff1f;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .figure g {
     transition: none;
   }
-}
-.stageName {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-weight: 550;
-  font-size: 0.83rem;
-  line-height: 1.15;
-}
-.stageName i {
-  display: block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  flex-shrink: 0;
-}
-.stageName b {
-  font-size: 0.76rem;
-  margin-left: auto;
-  padding-right: 8px;
-  font-variant-numeric: tabular-nums;
 }
 .candidateName {
   font-size: 0.95rem;
@@ -526,22 +505,6 @@
 }
 .candidateName:hover {
   text-decoration: underline;
-}
-.metric {
-  font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-}
-.metric strong {
-  font-size: 0.92rem;
-  white-space: nowrap;
-}
-.metric small {
-  margin-left: 6px;
-  color: var(--muted-foreground);
-  font-size: 0.7rem;
-}
-.mobileLabel {
-  display: none;
 }
 .queue {
   display: flex;
@@ -782,9 +745,6 @@
   .actions {
     grid-column: auto;
   }
-  .stageName {
-    font-size: 0.94rem;
-  }
 }
 @media (max-width: 780px) {
   .split {
@@ -966,23 +926,61 @@
     color: #fff;
     padding: 1px 6px;
   }
+  /* Phone funnel: one stage per row, each with a centred bar as wide as its share, so the rows draw the funnel. */
   .panel[data-expanded="true"] .chart {
-    height: 150px;
+    display: none;
   }
-  .panel .chartStage {
-    font-size: 0.52rem;
+  .funnelColumns {
+    grid-template-columns: 1fr;
+    gap: 2px;
   }
-  .panel[data-expanded="true"] .bandRow {
-    min-height: 33px;
+  .funnelColumns button {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "name figures" "times figures" "bar bar";
+    align-items: center;
+    gap: 1px 8px;
+    padding: 5px 6px;
+    text-align: left;
+    font-size: 0.75rem;
+  }
+  .columnName {
+    grid-area: name;
+    justify-content: flex-start;
+    align-items: center;
+    min-height: 0;
+  }
+  .funnelColumns button {
+    box-shadow: inset 3px 0 0 var(--color);
+  }
+  .columnFigures {
+    grid-area: figures;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .columnFigures b {
+    font-size: 1.15rem;
+  }
+  .funnelColumns .nodeTimes {
+    grid-area: times;
+    display: block;
+  }
+  .columnBar {
+    grid-area: bar;
+    display: block;
+    justify-self: center;
+    width: max(3px, calc(var(--share) * 100%));
+    height: 8px;
+    margin-top: 3px;
+    border-radius: 4px;
+    background: var(--color);
   }
   .panel .chartReadout {
     display: none;
   }
   .panel[data-expanded="true"] .panelTitle {
     margin-bottom: 4px;
-  }
-  .bandRow .metric small {
-    font-size: 0.61rem;
   }
   /* A fixed box, so the list still draws its cards as the reader scrolls it. */
   .queue {
