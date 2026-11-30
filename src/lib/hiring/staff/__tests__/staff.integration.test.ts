@@ -178,6 +178,30 @@ describe("cancel, then the same time again", () => {
   });
 });
 
+describe("Ask to rebook and Record result", () => {
+  it("rebook removes the event and sends a new link; a result is saved only after the start", async () => {
+    const { deleteStaffEvent } = await import("../google");
+    const { row, token } = await invited("Ann Example", "ann@example.com");
+    await bookStaff(token, { start: THU }, db, now);
+    await deliverStaffBooking(db, row.id);
+    await expect(staffAction({ action: "result", candidateId: row.id, result: "passed" }, db, now)).rejects.toMatchObject({ status: 409 });
+    const later = new Date(now.getTime() + 60_000);
+    vi.setSystemTime(later);
+    await staffAction({ action: "rebook", candidateId: row.id }, db, later);
+    expect(deleteStaffEvent).toHaveBeenCalledTimes(1);
+    const [after] = await db.select().from(s.hiringStaffCandidates).where(eq(s.hiringStaffCandidates.id, row.id));
+    expect(after).toMatchObject({ stage: "invited", interviewStart: null, calendarEventId: null });
+    expect(sent(2).subject).toMatch(/choose a new interview time/i);
+    await expect(staffView(token, db, later)).rejects.toMatchObject({ status: 404 });
+    const fresh = bookingToken(row.id, "staff-interview", after.linkExpiresAt!);
+    await bookStaff(fresh, { start: THU }, db, later);
+    const afterStart = new Date("2026-12-03T04:00:00Z");
+    await staffAction({ action: "result", candidateId: row.id, result: "not_selected", note: "Kept on file" }, db, afterStart);
+    const [done] = await db.select().from(s.hiringStaffCandidates).where(eq(s.hiringStaffCandidates.id, row.id));
+    expect(done).toMatchObject({ stage: "not_selected", resultNote: "Kept on file" });
+  });
+});
+
 describe("one-time import and one invite per person", () => {
   it("adds rows once and invites a person in two roles once", async () => {
     const rows = [
