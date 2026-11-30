@@ -169,6 +169,10 @@
 .columnBar {
   display: none;
 }
+.sample {
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+}
 .leaders {
   position: absolute;
   inset: 0;
@@ -188,9 +192,9 @@
 }
 .figure {
   position: absolute;
-  inset: 5% 3%;
+  inset: 2% 3%;
   width: 94%;
-  height: 90%;
+  height: 96%;
   display: block;
 }
 .figure g {
@@ -345,9 +349,9 @@
   }
 }
 .journeySubject i {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 6px;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
   border-radius: 50%;
   background: var(--subject-color);
 }
@@ -584,6 +588,46 @@
 }
 .contact > summary {
   cursor: pointer;
+  list-style: none;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+}
+.contact > summary::-webkit-details-marker {
+  display: none;
+}
+.contact > summary:hover {
+  background: var(--muted);
+}
+.contact > summary:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 1px;
+}
+.chevron {
+  transition: transform 0.12s;
+}
+.contact[open] .chevron {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}
+/* Caveats that change how the chart's numbers read: short tags, always visible. */
+.caveats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 8px 0 0;
+  flex-shrink: 0;
+}
+.caveats span {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
 }
 .contact[open] {
   flex-basis: 100%;
@@ -768,6 +812,23 @@
   .figures b {
     font-size: 0.9rem;
   }
+  /* "Updated" is read out but not drawn on the phone, so the figures keep one line. */
+  .updatedWord {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .caveats {
+    gap: 2px 10px;
+    margin-top: 6px;
+  }
+  .caveats span {
+    padding: 0;
+    border: 0;
+  }
   .refresh {
     order: 1;
     width: 40px;
@@ -816,7 +877,7 @@
   .journey {
     display: grid;
     grid-template-columns: minmax(108px, 34%) 1fr;
-    grid-template-rows: clamp(250px, 36vh, 340px) auto;
+    grid-template-rows: clamp(240px, 33vh, 320px) auto;
     padding: 8px;
     gap: 3px;
   }
@@ -833,7 +894,7 @@
     display: flex;
     gap: 4px;
     align-items: baseline;
-    font-size: clamp(0.66rem, 2.85vw, 0.75rem);
+    font-size: clamp(0.72rem, 3vw, 0.8rem);
   }
   .timingKey {
     display: none;
@@ -846,7 +907,7 @@
     width: 100%;
     gap: 1px 4px;
   }
-  .nodeTimes { display: block; width: 100%; margin: 0; font-size: 0.65rem; }
+  .nodeTimes { display: block; width: 100%; margin: 0; font-size: 0.72rem; }
   .nodeTimes em { display: none; }
   .nodeTimes i { display: inline; font-style: normal; }
   .journeyHeaders b {
@@ -937,7 +998,7 @@
   .funnelColumns button {
     display: grid;
     grid-template-columns: 1fr auto;
-    grid-template-areas: "name figures" "times figures" "bar bar";
+    grid-template-areas: "name figures" "times figures" "sample figures" "bar bar";
     align-items: center;
     gap: 1px 8px;
     padding: 5px 6px;
@@ -965,6 +1026,9 @@
   .funnelColumns .nodeTimes {
     grid-area: times;
     display: block;
+  }
+  .sample {
+    grid-area: sample;
   }
   .columnBar {
     grid-area: bar;
