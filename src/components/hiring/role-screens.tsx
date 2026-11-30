@@ -12,7 +12,7 @@ import { universityName } from "@/lib/hiring/seek-view";
 import { offerAge, offerNext } from "@/lib/hiring/offer-rows";
 import { OFFER_LETTERS, type OfferType } from "@/lib/hiring/offer-letters";
 import { ContractTemplates, PrintContract, SignedContract, useContractTemplates } from "./contract-templates";
-import { FinalReview, reviewBlocks } from "./final-review";
+import { FinalReview, rejectionWaits, reviewBlocks } from "./final-review";
 import { ResultUpload } from "./assessment-screen";
 import { callCommand, callState, callSubjects, triesText } from "./calls-screen";
 import { PhoneLink, ResumePeek, SeekApplicationReview } from "./candidate-inspector";
@@ -676,17 +676,44 @@ function headVisit(row: Pick<RunSheetRow, "visitId" | "candidateId" | "date" | "
   const missingOutcome = ended && !!confirmed && active && !path && !decision && !uncertain && !needsCheck && (scored || (!bookingResult && !draft));
   const needsAction = due || missingOutcome || (active && (needsCheck || (!!bookingResult && !scored)));
   const end = mock ? formatInTimeZone(new Date(mock.endTime), ZONE, "HH:mm") : null;
-  return { row, candidate, active, path, ended, decision, scored, checkingScores, needsCheck, due, missingOutcome, needsAction, status, end };
+  const startsAt = mock ? new Date(mock.startTime) : null;
+  const endsAt = mock ? new Date(mock.endTime) : null;
+  return { row, candidate, active, path, ended, decision, scored, checkingScores, needsCheck, due, missingOutcome, needsAction, status, end, startsAt, endsAt };
 }
 
-/** One line on the left and one page on the right: a mock, a paper visit, or a near-miss paper to re-mark. */
+/** How long, in the shortest words: "40 min", "2 h", "1 day", "3 days". */
+const span = (ms: number) => {
+  const min = Math.max(1, Math.round(Math.abs(ms) / 60000));
+  const days = Math.floor(min / 1440);
+  return min < 60 ? `${min} min` : days < 1 ? `${Math.round(min / 60)} h` : days === 1 ? "1 day" : `${days} days`;
+};
+/** "3 days ago", from a time on record. A time that cannot be read gives no age. */
+const ago = (at: Date | string | null | undefined, now: Date) => {
+  const then = at ? new Date(at).getTime() : NaN;
+  // A time just ahead of this device's clock is "now", not an age.
+  return Number.isNaN(then) ? undefined : then > now.getTime() ? "now" : `${span(now.getTime() - then)} ago`;
+};
+/** "Waiting 15 h": how long a head's Hire has waited for the final decision. The row has no other time, so the age says what it counts. */
+const waited = (at: Date | string | null | undefined, now: Date) => {
+  const then = at ? new Date(at).getTime() : NaN;
+  return Number.isNaN(then) ? undefined : `Waiting ${span(Math.max(0, now.getTime() - then))}`;
+};
+
+/**
+ * One line on the left and one page on the right: a mock, a paper visit, a near-miss paper to mark, or a final review.
+ * Every row has one pattern (Kevin, 30 Nov 2026): when, who, what, and one verb at the same place when it needs the head.
+ */
 interface HeadItem {
   id: string;
   name: string;
   candidate?: HiringCandidate;
-  /** The time (or the AI score of a paper) on top, the day under it. */
-  time: string | null;
-  day: string;
+  /** The day and the time, or the AI score of a paper. Empty when only the age counts. */
+  when: string;
+  /** How long a job has waited ("3 days ago", "ended 2 h ago"), or how soon a mock is ("in 2 h", "now"). */
+  age?: string;
+  /** The subject on the row. The heading or the verb says the kind. */
+  what: string;
+  /** The subject and the kind, for the open page of a row with no link. */
   detail: string;
   tags: { text: string; tone?: "hire" | "reject" }[];
   /** What the head must know or do. Empty when the open page says it. */
@@ -696,7 +723,7 @@ interface HeadItem {
   /** Gift signed this review here; the row keeps the result if its review mounts again. */
   signed?: "hired" | "rejected";
   task: string;
-  /** The job in words on the row (Re-mark paper, Score mock…), for a row that needs the head now. */
+  /** The one verb on a row that needs the head: Decide, Score, Mark paper, Prepare. */
   action?: string;
   /** Needs the head now: a paper to re-mark, a mock to score, a packet to sign. The first one is open on arrival. */
   urgent?: boolean;
@@ -705,38 +732,45 @@ interface HeadItem {
 }
 
 /** `owner`: Gift's own mock, which ends in her decision and the offer, not a recommendation (Kevin, 25 Nov 2026). */
-function visitItem(visit: ReturnType<typeof headVisit>, today: string, live = false, owner = false): HeadItem {
-  const { row, candidate, active, path, decision, scored, checkingScores, needsCheck, due, missingOutcome, status, end } = visit;
+function visitItem(visit: ReturnType<typeof headVisit>, today: string, now: Date, live = false, owner = false): HeadItem {
+  const { row, candidate, active, path, ended, decision, scored, checkingScores, needsCheck, due, missingOutcome, needsAction, status, end, startsAt, endsAt } = visit;
   const mock = !!row.mockStart;
   const open = path && active;
+  const day = row.date === today ? "Today" : shortDay(row.date);
+  // The whole appointment in one place: the calendar date and the time range (Sol review, rounds 13–14).
+  const time = row.mockStart && end ? `${row.mockStart}–${end}` : row.mockStart ?? row.paperStart;
+  // A mock that ended and waits for the head keeps its day and start time, then says how long ago it ended.
+  const waits = ended && needsAction && !checkingScores && !!endsAt;
+  const action = due && open ? (scored ? "Decide" : "Score") : live && open && !scored ? "Score" : undefined;
+  const final = owner && !!candidate && isDecided(candidate.stage);
   return {
     id: row.visitId,
     name: candidate?.name ?? "Needs review: candidate record not found",
     candidate,
-    // The whole appointment in one place: the time range and the calendar date (Sol review, rounds 13–14).
-    time: row.mockStart && end ? `${row.mockStart}–${end}` : row.mockStart ?? row.paperStart,
-    day: row.date === today ? "Today" : shortDay(row.date),
+    // The whole appointment, start to end, also on a row that waits (the end time was on every row before).
+    when: time ? `${day} · ${time}` : day,
+    age: waits ? `ended ${ago(endsAt, now)}` : live ? "now"
+      : !ended && startsAt && row.date === today && startsAt > now ? `in ${span(startsAt.getTime() - now.getTime())}` : undefined,
+    what: row.subject ?? "Subject not recorded",
     // A no-break space keeps the dot with the subject when the line wraps.
     detail: `${row.subject ?? "Subject not recorded"}\u00a0· ${mock ? "Mock" : "Paper test"}`,
     tags: [
       ...(status ? [{ text: status }] : []),
       ...(scored && !decision && !due ? [{ text: "Scores sent", tone: "hire" as const }] : []),
-      ...(decision ? [{ text: owner && candidate && isDecided(candidate.stage) ? `Decision: ${decision.decision === "hire" ? "Hire" : "Reject"}` : `Recommendation: ${decision.decision === "hire" ? "Yes" : "No"}`, tone: decision.decision }] : []),
+      // Hire / Reject is what the head said; Hired / Rejected is Gift's own mock after the result went out.
+      ...(decision ? [{ text: decision.decision === "hire" ? (final ? "Hired" : "Hire") : final ? "Rejected" : "Reject", tone: decision.decision }] : []),
     ],
-    action: due && open ? (scored ? (owner ? "Decide" : "Recommend") : "Score mock") : live && open && !scored ? "Score mock"
-      : checkingScores ? undefined
-      : needsCheck ? "Ask admin: check scores"
-      : mock && !path && !status && missingOutcome ? "Ask admin: outcome missing" : undefined,
-    // The reason is in the action for Ask admin rows, so the row reads as one task.
-    note: checkingScores ? "Admin checking scores"
-      : needsCheck ? null
-      : mock && !path && !status ? (missingOutcome ? null : "No brief yet")
-      : path && !active ? "Brief closed"
+    action,
+    // A row the head cannot finish alone says who acts, in plain words.
+    note: checkingScores ? "Admin is checking the scores"
+      : needsCheck ? "Scores need a check: ask admin"
+      : mock && !path && !status ? (missingOutcome ? "Link ended with no scores: ask admin" : ended ? "Link has ended" : "Cannot open yet: ask admin")
+      : path && !active ? "Hiring has ended"
       : candidate?.resumeState === "none" ? "No résumé"
       : candidate?.resumeState === "deleted" ? "Résumé deleted"
       : null,
     href: open ? (due ? `${path}#${scored ? "recommendation" : "scores"}` : path) : null,
-    task: decision && !needsCheck && !checkingScores ? "View brief" : !due ? "Interview brief" : scored ? "Record recommendation" : "Score and recommend",
+    task: decision && !needsCheck && !checkingScores ? "View brief" : !due ? "Interview brief" : scored ? "Decide" : "Score and decide",
     urgent: !!open && (due || live),
   };
 }
@@ -748,20 +782,25 @@ const embedded = (href: string) => {
   return `${base}${base.includes("?") ? "&" : "?"}embed=1${hash ? `#${hash}` : ""}`;
 };
 
+/** The parts of one line. Each has its dot in its own left gap, so the CSS lets no dot start or end a line. */
+const dotted = (line: string) => line.split(" · ").map((part, index) => <span key={part}>{index > 0 && <span className={r.dot}> · </span>}{part}</span>);
+
 function ItemLink({ item, selected, onSelect, wide, readOnly, paneId }: { item: HeadItem; selected: boolean; onSelect: () => void; wide: boolean; readOnly: boolean; paneId: string }) {
   const body = (
     <>
       <span className="sr-only">{item.task}: </span>
-      <span className={r.itemTime}>
-        {item.time}
-        <span>{item.day}</span>
-        {/* The open row on a laptop says it is the one showing; "Open" read as a command (Sol review, round 16). */}
-        {selected && wide && <span className={r.itemOpen} aria-hidden="true">Selected</span>}
-      </span>
+      {/* The when line has the full width of the row. A line breaks between its parts (day, time, age), never inside one. */}
+      {(item.when || item.age) && (
+        <span className={`${r.itemWhen} ${r.dots}`}>
+          <span>
+            {item.when && dotted(item.when)}
+            {item.age && <span className={r.itemAge}>{item.when && <span className={r.dot}> · </span>}{item.age}</span>}
+          </span>
+        </span>
+      )}
       <span className={r.itemMain}>
         <span className={r.itemName}>{item.name}</span>
-        <span className={r.itemDetail}>{item.detail}</span>
-        {item.action && <span className={r.itemAction}>{item.action}</span>}
+        <span className={`${r.itemDetail} ${r.dots}`}><span>{dotted(item.what)}</span></span>
         {(item.tags.length > 0 || item.note) && (
           <span className={r.itemNotes}>
             {item.tags.map((tag) => <span key={tag.text} className={r.tag} data-tone={tag.tone}>{tag.text}</span>)}
@@ -769,8 +808,10 @@ function ItemLink({ item, selected, onSelect, wide, readOnly, paneId }: { item: 
           </span>
         )}
       </span>
-      {/* Every row opens something. */}
-      {!(selected && wide) && <span className={r.itemGo} aria-hidden="true">›</span>}
+      {/* The verb is at the same place on every row. A row with no verb needs nothing; its arrow says it opens. The task
+          name above already holds the verb for a screen reader when the two start the same. */}
+      {item.action ? <span className={r.itemVerb} data-verb="" aria-hidden={item.task.startsWith(item.action) || undefined}>{item.action}</span>
+        : !(selected && wide) && <span className={r.itemGo} aria-hidden="true">›</span>}
     </>
   );
   // On a phone the list is the page, so the link opens the brief or the paper check itself.
@@ -798,11 +839,22 @@ function ItemLink({ item, selected, onSelect, wide, readOnly, paneId }: { item: 
 }
 
 /** The right side: the real brief or paper check page, or the résumé when there is no page to open. */
-function ItemPane({ item, data, readOnly, reload, onSigned }: { item: HeadItem; data: HiringData; readOnly: boolean; reload?: () => Promise<void>; onSigned?: (item: HeadItem, stage: "hired" | "rejected") => void }) {
+function ItemPane({ item, data, readOnly, reload, onSigned, live = false }: { item: HeadItem; data: HiringData; readOnly: boolean; reload?: () => Promise<void>; onSigned?: (item: HeadItem, stage: "hired" | "rejected") => void;
+  /** The mock in this pane is under way. */
+  live?: boolean }) {
   // The paper-check link is signed again on every list load. Keep the first address, so a list refresh never reloads
   // the open page and loses marks the head is typing (code review, 24 Nov 2026). The pane is keyed by the row.
   const [src] = useState(() => (item.href ? embedded(item.href) : null));
   const [loaded, setLoaded] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  // A mock under way: number keys go to the score sheet at once, with no click in the pane first. The sheet takes a digit
+  // when nothing in it has focus. Not when she is on a control of this page (a row, the head menu): her place stays.
+  useEffect(() => {
+    if (!live || !loaded) return;
+    const active = document.activeElement;
+    if (active?.matches("a, button, select, input, textarea, summary, iframe")) return;
+    frame.current?.contentWindow?.focus();
+  }, [live, loaded]);
   // Only Gift signs. A preview or another account sees the facts and the résumé.
   if (item.review && data.reviewAccess?.gift && !readOnly) {
     return (
@@ -810,7 +862,7 @@ function ItemPane({ item, data, readOnly, reload, onSigned }: { item: HeadItem; 
         <div className={r.reviewMain}>
           <h2 className={r.paneName}>{item.name}</h2>
           {/* The open packet states the head's recommendation; a phone shows it here. */}
-          <p className={`${r.meta} ${r.reviewWho}`}>{item.review.reason || "No reason given"}</p>
+          <p className={`${r.meta} ${r.reviewWho}`}>{item.review.reason ? `${item.review.head} says: “${item.review.reason}”` : "No reason given"}</p>
           {item.review.draftProblem && <p className={r.warn}>No email draft yet: {item.review.draftProblem}</p>}
           <FinalReview id={item.review.candidateId!} autoLoad hideHeading inline signed={item.signed} {...reviewBlocks(data.writeGate, data.config, item.review.candidateId!)}
             onChanged={async (stage) => {
@@ -827,7 +879,7 @@ function ItemPane({ item, data, readOnly, reload, onSigned }: { item: HeadItem; 
       <>
         {!loaded && <p role="status" className={`${r.quiet} ${r.opening}`}>Opening…</p>}
         {/* Hidden until it has loaded, so the page's own loading frame never shows in the pane. */}
-        <iframe key={item.id} className={r.paneFrame} src={src ?? embedded(item.href)} title={`${item.task}: ${item.name}`} onLoad={() => setLoaded(true)}
+        <iframe ref={frame} key={item.id} className={r.paneFrame} src={src ?? embedded(item.href)} title={`${item.task}: ${item.name}`} onLoad={() => setLoaded(true)}
           style={{ visibility: loaded ? "visible" : "hidden" }} />
       </>
     );
@@ -835,10 +887,10 @@ function ItemPane({ item, data, readOnly, reload, onSigned }: { item: HeadItem; 
   return (
     <div className={r.paneFacts}>
       <h2 className={r.paneName}>{item.name}</h2>
-      <p className={r.meta}>{[item.day, item.time, item.detail].filter(Boolean).join(" · ")}</p>
+      <p className={r.meta}>{[item.when, item.detail].filter(Boolean).join(" · ")}</p>
       {item.note && <p className={r.meta}>{item.note}</p>}
       {readOnly && item.href && <p className={r.quiet}>Preview: the brief and the scores open only for the head.</p>}
-      {item.review && <p className={r.quiet}>The packet and the sign-off open only for the final reviewer.</p>}
+      {item.review && <p className={r.quiet}>Only the final reviewer can open this review.</p>}
       {item.candidate && <ResumePeek candidate={item.candidate} months={data.config.resumeRetentionMonths} />}
     </div>
   );
@@ -880,7 +932,8 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
   const keepSigned = (item: HeadItem, stage: "hired" | "rejected") => {
     setPicked(item.id);
     setSignedItems((current) => [...current.filter((kept) => kept.id !== item.id),
-      { ...item, urgent: false, action: undefined, time: "Signed", day: stage === "hired" ? "Offer queued" : "Rejection queued", tags: [], signed: stage }]);
+      { ...item, urgent: false, action: undefined, age: undefined, note: null, tags: [], signed: stage,
+        when: stage === "hired" ? "Hired · Offer email on its way" : `Rejected · ${rejectionWaits() ? "Email goes at 18:00" : "Email on its way"}` }]);
   };
   const choose = (value: string) => {
     setChosen(value);
@@ -933,7 +986,7 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
         || event.source !== document.querySelector<HTMLIFrameElement>("#open-item iframe")?.contentWindow) return;
       const open = openNameRef.current;
       const kind = event.data.kind;
-      const text = open && `${kind === "marks" ? "Marks saved" : kind === "recommendation" ? "Recommendation saved" : kind === "scores" ? "Scores saved" : "Saved"} for ${open.name}`;
+      const text = open && `${kind === "marks" ? "Marks saved" : kind === "recommendation" ? "Decision saved" : kind === "scores" ? "Scores saved" : "Saved"} for ${open.name}`;
       setSavedFor(open && text ? { id: open.id, text } : null);
       setAnnounce("");
       if (text) window.setTimeout(() => setAnnounce(text), 100);
@@ -970,9 +1023,9 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
     ended && (row.date >= since || missingOutcome || (due && scored))).reverse();
   const checks: HeadItem[] = key ? data.paperChecks.filter((check) => !check.done && check.head === key).map((check) => {
     const candidate = data.candidates.find((c) => c.id === check.candidateId);
-    return { id: check.resultId, name: candidate?.name ?? "Needs review: candidate record not found", candidate, time: `${check.percent}%`, day: "AI score",
-      detail: `${check.subject}\u00a0· Paper\u00a0check`, tags: [], note: null,
-      href: check.path, task: "Re-mark paper", action: "Re-mark paper", urgent: !!check.path };
+    return { id: check.resultId, name: candidate?.name ?? "Needs review: candidate record not found", candidate, when: `AI score ${check.percent}%`,
+      age: ago(check.requestedAt, now), what: check.subject, detail: `${check.subject}\u00a0· Paper\u00a0check`, tags: [], note: null,
+      href: check.path, task: "Mark paper", action: "Mark paper", urgent: !!check.path };
   }) : [];
   // Gift's final reviews: each newest Yes from a head that no sent result has closed. A ready packet comes first.
   const byId = new Map(data.candidates.map((candidate) => [candidate.id, candidate]));
@@ -982,35 +1035,43 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
     .map((d) => {
       const candidate = byId.get(d.candidateId!);
       const ready = packets.has(d.candidateId!);
-      return { id: `review-${d.candidateId}`, name: candidate?.name ?? "Candidate", candidate, time: ready ? "Your decision" : "Packet",
-        day: ready ? "" : "not ready", detail: `${candidate?.visitSubject ?? candidate?.subjects[0] ?? "Subject not recorded"}\u00a0· Yes from ${d.head.replace(/ /g, "\u00a0")}`,
-        tags: [], note: d.draftProblem && "No email draft yet", href: null, task: "Final review",
-        action: ready ? "Review packet" : undefined, urgent: ready, review: d };
+      const what = `${candidate?.visitSubject ?? candidate?.subjects[0] ?? "Subject not recorded"} · ${d.head.replace(/ /g, "\u00a0")} says\u00a0Hire`;
+      // The same test as the open review (reviewBlocks): with Hire and Reject both blocked, the row offers no "Decide".
+      const { approveBlock, rejectBlock } = reviewBlocks(data.writeGate, data.config, d.candidateId!);
+      const blocked = ready && !!approveBlock && approveBlock === rejectBlock && (data.writeGate ? "Paused: ask Kevin" : "Works only on the live site");
+      // The age counts from the head's Hire. Until Kevin has made the review, the row says so and has no verb.
+      return { id: `review-${d.candidateId}`, name: candidate?.name ?? "Candidate", candidate, when: "",
+        age: waited(d.at, now), what, detail: what,
+        tags: [], note: [!ready && "Kevin prepares the review", blocked, d.draftProblem && "No email draft yet"].filter(Boolean).join(" · ") || null,
+        href: null, task: "Final review", action: ready && !blocked ? "Decide" : undefined, urgent: ready, review: d };
     })
     : [];
   const reviewer = !!key && key === data.finalReviewer;
-  const item = (visit: ReturnType<typeof headVisit>, live = false) => visitItem(visit, today, live, reviewer);
+  const item = (visit: ReturnType<typeof headVisit>, live = false) => visitItem(visit, today, now, live, reviewer);
   // To do in the order of the work: papers to re-mark, then mocks to score; Gift's packets follow under Final review.
   const actionVisits = ended.filter((visit) => visit.needsAction && !visit.checkingScores).map((visit) => item(visit));
   const checking = ended.filter((visit) => visit.needsAction && visit.checkingScores).map((visit) => item(visit));
   // The next mock says what to do before it, where the head scans the list (Sol review, round 20).
   const nextRow = nextMock ? item(nextMock, mockNow) : undefined;
-  const nextItem = nextRow && !mockNow && nextRow.href && !nextRow.note ? { ...nextRow, note: "Prepare" } : nextRow;
+  const nextItem = nextRow && !mockNow && nextRow.href && !nextRow.action ? { ...nextRow, action: "Prepare" } : nextRow;
   // A signed review leaves Final review at once, before the reload drops it, and stays under Just finished for this visit.
+  const later = coming.map((visit) => item(visit));
   const signedIds = new Set(signedItems.map((item) => item.id));
   const unsigned = reviews.filter((item) => !signedIds.has(item.id));
   const stillSigned = signedItems;
   const ready = reviewer ? unsigned.filter((item) => item.urgent) : [];
   // Gift's sign-offs have their own heading under To do, so she sees at once whether a hire waits for her (Sol review, round 12).
   const groups: { title: string; label?: string; items: HeadItem[] }[] = [
-    // Gift's ready packets have their own heading only while one waits; then her first heading says it is assessment work
-    // (Sol and critic reviews, round 13). With nothing in either, one line covers both.
-    { title: "To do", label: ready.length ? "Assessment tasks" : undefined, items: [...checks, ...actionVisits].sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent)) },
+    // One name for every head: a paper to mark or a mock to score is under "To do" (review, 1 Dec 2026). Gift's ready
+    // reviews keep their own heading, "Final review".
+    { title: "To do", items: [...checks, ...actionVisits].sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent)) },
     { title: "Final review", items: ready },
     { title: "Just finished", items: stillSigned },
-    { title: mockNow ? "Mock now" : "Next mock", items: nextItem ? [nextItem] : [] },
-    { title: "Coming up", items: coming.map((visit) => item(visit)) },
-    // Rows where the head can only wait: admin is checking the scores, or the packet is not ready.
+    // One heading for the mocks ahead (Kevin, 30 Nov 2026: fewer words). A mock under way leads the list alone, and the
+    // later ones keep their place under their own heading.
+    { title: mockNow ? "Mock now" : "Next mock", label: !mockNow && coming.length ? "Next mocks" : undefined, items: nextItem ? [nextItem, ...(mockNow ? [] : later)] : [] },
+    { title: "Coming up", label: later.length > 1 ? "Next mocks" : "Next mock", items: mockNow ? later : [] },
+    // Rows where the head can only wait: admin is checking the scores, or Kevin has not made the review yet.
     { title: "Waiting", items: [...checking, ...unsigned.filter((item) => !item.urgent)] },
   ];
   // A mock in progress leads the list.
@@ -1131,15 +1192,16 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
           <section key={group.title} className={r.group} data-tone={(group.title === "To do" || group.title === "Final review") && group.items.length ? "todo" : undefined}>
             <h2 className={r.groupTitle}>
               {group.label ?? group.title}
-              {group.items.length > 1 && <span className={r.count}>{group.items.length}</span>}
+              {/* The number counts work that waits, not the mocks on the calendar. */}
+              {group.items.length > 1 && !["Mock now", "Next mock", "Coming up"].includes(group.title) && <span className={r.count}>{group.items.length}</span>}
             </h2>
             {group.title === savedIn && <p className={r.saved} aria-hidden="true">{savedFor?.text}</p>}
-            {group.items.length ? list(group.items) : group.title === savedIn ? null : <p className={r.quiet}>{group.title === "To do" ? (reviewer ? (unsigned.length ? "No assessment tasks. No hires ready for approval." : "No assessment tasks. No hires to approve.") : nextItem?.note === "Prepare" ? "No marks or recommendations due." : "Nothing to do now.") : "No mock booked. New bookings also come by LINE."}</p>}
+            {group.items.length ? list(group.items) : group.title === savedIn ? null : <p className={r.quiet}>{group.title === "To do" ? "Nothing needs you now." : "No mock booked. New ones come by LINE."}</p>}
           </section>
         ))}
         {!heads.length ? <p className={r.quiet}>No heads are set up. Add interviewers in Rules and setup.</p>
           : !key ? <p className={r.quiet}>Choose a head to see their list.</p>
-          : !all.length && !givesMocks && !wide && <p className={r.quiet}>Nothing to do. We send you a LINE message when a paper needs you.</p>}
+          : !all.length && !givesMocks && !wide && <p className={r.quiet}>Nothing needs you now. A LINE message comes when a paper needs you.</p>}
         {papers.length > 0 && (
           <details className={r.group}>
             <summary className={r.groupTitle}>Paper tests, no action <span className={r.count}>{papers.length}</span></summary>
@@ -1154,10 +1216,10 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
         )}
       </nav>
       {wide && (
-        <section id="open-item" tabIndex={-1} className={r.pane} onFocus={() => { if (!picked && selected) setPicked(selected.id); }} aria-label={selected ? `${selected.task}: ${selected.name}` : key && !all.length ? "Nothing to do" : "Nothing open"}>
-          {selected ? <ItemPane key={paneKey!} item={selected} data={data} readOnly={readOnly || (!fixedHead && !chosen)} reload={reload} onSigned={keepSigned} />
-            : key && !all.length ? <div className={r.paneFacts}><h2 className={r.paneName}>Nothing to do</h2>
-              <p className={r.quiet}>{givesMocks ? "We send you a LINE message when a mock or a paper needs you." : "We send you a LINE message when a paper needs you."}</p></div>
+        <section id="open-item" tabIndex={-1} className={r.pane} onFocus={() => { if (!picked && selected) setPicked(selected.id); }} aria-label={selected ? `${selected.task}: ${selected.name}` : key && !all.length ? "Nothing needs you now" : "Nothing open"}>
+          {selected ? <ItemPane key={paneKey!} item={selected} data={data} readOnly={readOnly || (!fixedHead && !chosen)} reload={reload} onSigned={keepSigned} live={selected.id === liveId} />
+            : key && !all.length ? <div className={r.paneFacts}><h2 className={r.paneName}>Nothing needs you now</h2>
+              <p className={r.quiet}>{givesMocks ? "A LINE message comes when a mock or a paper needs you." : "A LINE message comes when a paper needs you."}</p></div>
             : null}
         </section>
       )}

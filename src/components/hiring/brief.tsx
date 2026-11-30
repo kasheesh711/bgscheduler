@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ITEM_MAX, RUBRIC_ITEMS, rubricTotals } from "@/lib/hiring/marking-sheet";
 import { ANSWER_LABELS } from "@/lib/hiring/model";
@@ -17,7 +17,7 @@ export type BriefPending = "scores" | "recommendation" | null;
 
 /** The brief has its own wide page. The booking pages keep the narrow card. */
 export const BriefShell = ({ children, bare = false }: { children: ReactNode; bare?: boolean }) => (
-  <main className={c.page} data-brief="" data-bare={bare ? "" : undefined}>
+  <main className={`${c.page} ${b.shell}`} data-brief="" data-bare={bare ? "" : undefined}>
     <div className={b.wrap}>{children}</div>
   </main>
 );
@@ -78,7 +78,34 @@ export function InterviewerBrief({ brief, resumeUrl, rubricUrl, decisionUrl, pdf
     }
   }
   if (brief.decision && !decision) setDecision(brief.decision);
+  // Two views of one page, picked by the clock: before the mock the files lead, from its start the score sheet does.
+  const clockMode = brief.mockStarted || brief.mockEnded || !!brief.rubric || !!brief.decision || brief.form === "closed" ? "score" : "prepare";
+  const [mode, setMode] = useState<"prepare" | "score">(clockMode);
+  const [seenClock, setSeenClock] = useState(clockMode);
+  if (clockMode !== seenClock) {
+    // The list's refresh at mock start moves an open page to the sheet.
+    setSeenClock(clockMode);
+    setMode(clockMode);
+  }
   const [doc, setDoc] = useState<Doc>("resume");
+  // A link to the scores or the decision (the list's Score and Decide rows) opens the view that holds them.
+  // The #part is not known on the server, so it is read after the page is in the browser.
+  const linked = useSyncExternalStore(() => () => {}, () => /^#(scores|recommendation)/.test(window.location.hash), () => false);
+  const [seenLinked, setSeenLinked] = useState(false);
+  if (linked && !seenLinked) {
+    setSeenLinked(true);
+    setMode("score");
+  }
+  // A wide page keeps the notes beside the sheet; a narrow one keeps them in the send bar. 960 matches the stylesheet.
+  const cols = useRef<HTMLDivElement>(null);
+  const [notesHost, setNotesHost] = useState<HTMLElement | null>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    if (!cols.current) return;
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 960));
+    observer.observe(cols.current);
+    return () => observer.disconnect();
+  }, []);
   const [paperOpened, setPaperOpened] = useState(false);
   const unsent = lastSent !== null && lastSent.editCount !== editCount;
   // A check for the recommendation fetches the brief again in place: the open file tab and unsent score edits stay
@@ -93,6 +120,7 @@ export function InterviewerBrief({ brief, resumeUrl, rubricUrl, decisionUrl, pdf
   const asked = useRef<string | null>(null);
   const refresh = (part: string) => {
     asked.current = part;
+    setMode("score");
     setChecked(true);
     startCheck(() => router.refresh());
   };
@@ -113,28 +141,37 @@ export function InterviewerBrief({ brief, resumeUrl, rubricUrl, decisionUrl, pdf
       // A refresh at mock start is not a question about the recommendation, so it says nothing (critic review, round 19).
       if (!part) return startQuiet(() => router.refresh());
       asked.current = part;
+      // The parts the list asks for are in the sheet's view, which the Prepare view hides.
+      setMode("score");
       if (part === "recommendation") setChecked(true);
       startCheck(() => router.refresh());
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [router, pending]);
+  // During the mock the page looks again each minute, so the decision opens by itself when the mock ends and she need
+  // not press a button again and again. Quiet: no "Checking…", and not while a send is in flight or the tab is hidden.
+  const waiting = brief.mockStarted && !brief.mockEnded && !decision;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => {
+      if (!pending && document.visibilityState === "visible") startQuiet(() => router.refresh());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [waiting, pending, router]);
   const blocked = brief.form === "closed" && brief.mockEnded && !brief.recommendationReady && !decision;
   const earlyRecommendation = brief.form === "closed" && brief.recommendationReady;
   const paperUrl = resumeUrl.replace(/resume$/, "paper");
   const runtime = pdfRuntime ?? resumeUrl.replace(/resume$/, "pdf-runtime");
-  // The head is the interviewer and the place does not change, so the short header keeps the subject and the time.
+  // The visit in full, for the Prepare view. The header line already has the subject and the time.
   const facts: [string, string][] = [
-    ["Subject", brief.subject],
-    // The label says whether the mock is still to come or under way (Sol review, round 17). Each instruction sits where it
-    // is used: before the mock under the facts, sending with the scores, recommending by its check (Sol review, round 18).
-    [brief.mockEnded || brief.decision ? "Mock teaching" : brief.mockStarted ? "Mock now" : "Upcoming mock", compact ? brief.mock : `${brief.mock} (Bangkok)`],
     ...(brief.exam && !compact ? ([["Exam", brief.exam]] as [string, string][]) : []),
-    ...(compact ? [] : ([["Place", brief.location], ["Interviewer", brief.interviewer ?? "To be confirmed"]] as [string, string][])),
+    ["Place", brief.location],
+    ...(compact ? [] : ([["Interviewer", brief.interviewer ?? "To be confirmed"]] as [string, string][])),
   ];
   const recommendation = (
-    <section id="recommendation" className={b.panel} tabIndex={-1}>
-      <h2 className={decision ? "sr-only" : b.panelTitle}>{owner ? "Your decision" : "Your recommendation"}</h2>
+    <section id="recommendation" className={`${b.panel} ${b.decision}`} tabIndex={-1}>
+      <h2 className={decision ? "sr-only" : b.panelTitle}>Your decision</h2>
       <BriefDecision
         owner={owner}
         offerSent={brief.offerSent}
@@ -153,50 +190,24 @@ export function InterviewerBrief({ brief, resumeUrl, rubricUrl, decisionUrl, pdf
     </section>
   );
   const wait = !brief.mockEnded && !decision;
+  // The view holds her decision once its panel is on the page: not while the scores are checked, not before they are in.
+  const deciding = !!decision || ((earlyRecommendation || (brief.mockEnded && !blocked)) && (lastSent !== null || brief.form === "closed"));
   const fileUrl = doc === "resume" && brief.resume ? resumeUrl : doc === "paper" ? paperUrl : null;
+  const when = brief.mockEnded || brief.decision ? "Mock teaching" : brief.mockStarted ? "Mock now" : "Upcoming mock";
   return (
     <>
-      <header className={b.top} data-compact={compact ? "" : undefined}>
-        <div>
-          {/* Also in the head's pane, so the open page names itself (Sol review, round 22). */}
-          <p className={b.eyebrow}>Interview brief</p>
+      <header className={b.top}>
+        <div className={b.who}>
           <h1 className={b.name}>{brief.name}</h1>
-          <dl className={b.facts}>
-            {facts.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-          {!brief.mockStarted && !brief.mockEnded && !decision && <p className={`${c.note} ${b.prep}`}>Review the résumé and guide before the mock.</p>}
+          <p className={b.when}>{brief.subject} · <span className={when === "Mock now" ? b.live : undefined}>{when}</span> · {compact ? brief.mock : `${brief.mock} (Bangkok)`}</p>
         </div>
-        {brief.ats && (
-          <section className={b.ats} aria-label="ATS score">
-            <p className={b.atsHead}>
-              <span className={b.eyebrow}>ATS score</span>
-              <strong>{points(brief.ats.score)}/100</strong>
-            </p>
-            <ul className={b.atsParts}>
-              {brief.ats.parts.map(({ name, earned, max }) => (
-                <li key={name}>
-                  <span>{name}</span>
-                  <span className={b.atsBar} aria-hidden="true"><span style={{ width: `${max ? (earned / max) * 100 : 0}%` }} /></span>
-                  <span className={b.num}>{points(earned)}/{points(max)}</span>
-                </li>
-              ))}
-              {brief.ats.penalty > 0 && (
-                <li className={b.penalty}>
-                  <span>Work rights</span>
-                  <span />
-                  <span className={b.num}>−{points(brief.ats.penalty)}</span>
-                </li>
-              )}
-            </ul>
-          </section>
-        )}
+        <div className={b.modes} role="group" aria-label="View">
+          <button type="button" aria-pressed={mode === "prepare"} onClick={() => setMode("prepare")}>Prepare</button>
+          {/* After the mock, with scores in, this view holds her decision, so the button says so. */}
+          <button type="button" aria-pressed={mode === "score"} onClick={() => setMode("score")}>{deciding ? "Decide" : "Score"}</button>
+        </div>
       </header>
-      <div className={b.cols}>
+      <div ref={cols} className={b.cols} data-mode={mode}>
         <div className={b.sheet}>
           {blocked && (
             // A check that ends here, with no recommendation to open, puts focus on this panel (critic review, round 20).
@@ -212,9 +223,14 @@ export function InterviewerBrief({ brief, resumeUrl, rubricUrl, decisionUrl, pdf
           {earlyRecommendation && recommendation}
           {!blocked && (
             <section id="scores" className={b.panel} tabIndex={-1}>
-              <h2 className={b.panelTitle}>Mock scores <span className={c.note}>· {RUBRIC_ITEMS.length} items</span></h2>
-              {!brief.mockEnded && brief.form !== "closed" && !decision && !lastSent && <p className={c.note}>Send scores during the mock.</p>}
+              <h2 className="sr-only">Mock scores</h2>
               <BriefRubric
+                notesHost={wide && mode === "score" ? notesHost : null}
+                shown={mode === "score"}
+                onGuide={() => {
+                  setDoc("guide");
+                  document.getElementById("brief-files")?.scrollIntoView({ block: "start" });
+                }}
                 key={serverRubric ?? "new"}
                 saved={brief.rubric}
                 form={brief.form}
@@ -236,13 +252,50 @@ export function InterviewerBrief({ brief, resumeUrl, rubricUrl, decisionUrl, pdf
           )}
           {brief.mockEnded && !blocked && !earlyRecommendation && recommendation}
           {wait && (
-            <div className={`${b.panel} ${c.field}`}>
-              <p role="status">{checking ? "Checking…" : `${checked ? "Not open yet. " : ""}${owner ? "Decide" : "Recommend"} after the mock ends.`}</p>
-              <button type="button" className={c.button} data-check="" aria-disabled={checking || !!pending || undefined} onClick={() => { if (!checking && !pending) refresh("recommendation"); }}>{owner ? "Check decision" : "Check recommendation"}</button>
+            <div className={`${b.panel} ${b.waitLine}`}>
+              {/* The page looks again each minute during the mock (below), so this small button is only a faster way. */}
+              <p role="status">{checking ? "Checking…" : `${checked ? "Not open yet. " : ""}Decide after the mock ends.`}</p>
+              <button type="button" className={c.ghost} data-check="" aria-disabled={checking || !!pending || undefined} onClick={() => { if (!checking && !pending) refresh("recommendation"); }}>Check now</button>
             </div>
           )}
         </div>
-        <aside className={`${b.panel} ${b.docs}`} aria-label="Candidate files">
+        <section className={`${b.panel} ${b.info}`} aria-label="Visit">
+          <dl className={b.facts}>
+            {facts.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {brief.ats && (
+            <section className={b.ats} aria-label="ATS score">
+              <p className={b.atsHead}>
+                <span className={b.eyebrow}>ATS score</span>
+                <strong>{points(brief.ats.score)}/100</strong>
+              </p>
+              <ul className={b.atsParts}>
+                {brief.ats.parts.map(({ name, earned, max }) => (
+                  <li key={name}>
+                    <span>{name}</span>
+                    <span className={b.atsBar} aria-hidden="true"><span style={{ width: `${max ? (earned / max) * 100 : 0}%` }} /></span>
+                    <span className={b.num}>{points(earned)}/{points(max)}</span>
+                  </li>
+                ))}
+                {brief.ats.penalty > 0 && (
+                  <li className={b.penalty}>
+                    <span>Work rights</span>
+                    <span />
+                    <span className={b.num}>−{points(brief.ats.penalty)}</span>
+                  </li>
+                )}
+              </ul>
+            </section>
+          )}
+        </section>
+        <aside id="brief-files" className={b.side} aria-label="Candidate files">
+          <div ref={setNotesHost} className={b.notesHost} />
+          <div className={`${b.panel} ${b.docs}`}>
           <div className={b.tabs}>
             {DOCS.filter(([key]) => key !== "paper" || brief.gradedPaper).map(([key, label]) => (
               <button key={key} type="button" className={b.tab} aria-pressed={doc === key} onClick={() => {
@@ -250,16 +303,21 @@ export function InterviewerBrief({ brief, resumeUrl, rubricUrl, decisionUrl, pdf
                 if (key === "paper") setPaperOpened(true);
               }}>{label}</button>
             ))}
-            {fileUrl && (
-              <a className={b.open} href={fileUrl} target="_blank" rel="noreferrer" aria-label={doc === "paper" ? "Open paper (graded PDF), opens in a new tab" : brief.resume === "pdf" ? "Open résumé (PDF), opens in a new tab" : undefined}>
-                {/* Names the file, so it does not read as a second "open" for the brief (Sol review, round 16). */}
-                {doc === "resume" && brief.resume !== "pdf" ? "Download résumé (Word)" : <>{doc === "paper" ? "Open paper" : "Open résumé"} <span aria-hidden="true">↗</span></>}
-              </a>
-            )}
           </div>
           {/* Every tab stays in the page while hidden, so a file is fetched once. */}
           <div className={`${b.pane} ${doc === "answers" || doc === "guide" ? b.text : ""}`}>
-            {(doc === "resume" || doc === "paper") && (brief.resume || brief.gradedPaper) && <p className={c.note}>Personal data. Do not share.</p>}
+            {(doc === "resume" || doc === "paper") && (brief.resume || brief.gradedPaper) && (
+              // The way to the whole file sits on the line above it, so the four tabs fit one row.
+              <p className={`${c.note} ${b.fileLine}`}>
+                Personal data. Do not share.
+                {fileUrl && (
+                <a className={b.open} href={fileUrl} target="_blank" rel="noreferrer" aria-label={doc === "paper" ? "Open paper (graded PDF), opens in a new tab" : brief.resume === "pdf" ? "Open résumé (PDF), opens in a new tab" : undefined}>
+                  {/* Names the file, so it does not read as a second "open" for the brief (Sol review, round 16). */}
+                  {doc === "resume" && brief.resume !== "pdf" ? "Download résumé (Word)" : <>{doc === "paper" ? "Open paper" : "Open résumé"} <span aria-hidden="true">↗</span></>}
+                </a>
+              )}
+              </p>
+            )}
             <div hidden={doc !== "resume"}>
               {brief.resume === "pdf" ? <PdfPages src={resumeUrl} title="Résumé" runtime={runtime} />
                 : <p className={c.note}>{brief.resume ? "A Word résumé has no preview. Use the download link." : "No résumé file is stored for this candidate."}</p>}
@@ -304,6 +362,7 @@ export function InterviewerBrief({ brief, resumeUrl, rubricUrl, decisionUrl, pdf
                   ))}
                 </ol>
             </div>
+          </div>
           </div>
         </aside>
       </div>
