@@ -95,8 +95,8 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
       )}
       {unreadable.length > 0 && (
         <section aria-label="Interview calendars" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
-          ✗ {unreadable.map((c) => `${c.email} ${c.reason === "notFound" ? "is not shared" : `not readable${c.reason ? ` (${c.reason})` : ""}`}`).join(", ")} with {data.organizer}.
-          {" "}No times are offered until every calendar is readable.
+          ✗ {unreadable.map((c) => `${c.email} ${c.reason === "notFound" ? "is not shared" : `not readable${c.reason ? ` (${c.reason})` : ""}`}`).join(", ")}.
+          {" "}No times are offered until every calendar is readable: ask the owner to share it with {data.organizer}.
         </section>
       )}
       {message && (
