@@ -66,3 +66,11 @@ export const personProblems = (person: Person) => [
 ];
 export const problems = (roles: Role[]) =>
   each(roles).flatMap((row) => { const list = personProblems(row.person); return list.length ? [{ ...row, list }] : []; });
+
+/** A number with its noun: "1 person", "2 people", "1 free time", "0 free times". */
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const STAGES = ["new", "invited", "booked", "passed", "not_selected", "no_show", "cancelled"] as const satisfies readonly Person["stage"][];
+/** The stages that have people, in pipeline order, each with its count: the filter above a role's people table. */
+export const stageCounts = (people: Person[]) =>
+  STAGES.map((stage) => ({ stage, n: people.filter((p) => p.stage === stage).length })).filter((s) => s.n > 0);
