@@ -20,16 +20,16 @@ import { chromium } from "playwright-core";
 import { METRICS_NOW, buildWorld, capacityPayload, fakeDb, rowsFor } from "./hiring-metrics-fixture.mjs";
 
 const VIEWPORTS = [[1440, 900], [390, 844], [320, 568]];
-// The dashboard's other tabs: [view, the neighbour tab the P5 tab change opens, ready]. Ready is the tab's useful content: an
+// The dashboard's other tabs (short nav labels since 30 Nov 2026; steps match with their number): [view, the neighbour tab the P5 tab change opens, ready]. Ready is the tab's useful content: an
 // element that matches `selector` and whose text matches `text`, never the frame or a loading block.
 const F_TABS = [
-  ["assessment", "Mock teaching", { selector: "[data-workspace] :is(tbody tr, li, article)", text: "Sample " }],
-  ["prescreen", "Paper test", { selector: "[data-workspace] :is(tbody tr, li, article, button)", text: "Sample " }],
-  ["calls", "Pre-screen form", { selector: "[data-workspace] :is(h2, h3, p)", text: "^(Today’s calls|Nobody is waiting for a call)" }],
+  ["assessment", "3Mock", { selector: "[data-workspace] :is(tbody tr, li, article)", text: "Sample " }],
+  ["prescreen", "2Paper", { selector: "[data-workspace] :is(tbody tr, li, article, button)", text: "Sample " }],
+  ["calls", "1Pre-screen", { selector: "[data-workspace] :is(h2, h3, p)", text: "^(Today’s calls|Nobody is waiting for a call)" }],
   ["visitday", "Capacity", { selector: "[data-workspace] :is(tbody tr, li)", text: "Sample " }],
-  ["capacity", "Visit schedule", { selector: "[data-workspace] ol li button", text: "Hire|Enough|Nearly" }],
-  ["seek", "Pre-screen form", { selector: "[data-workspace] [data-candidate]", text: "Sample " }],
-  ["setup", "Visit schedule", { selector: "[data-workspace] input[type=number]", text: "" }],
+  ["capacity", "Visits", { selector: "[data-workspace] ol li button", text: "Hire|Enough|Nearly" }],
+  ["seek", "1Pre-screen", { selector: "[data-workspace] [data-candidate]", text: "Sample " }],
+  ["setup", "Visits", { selector: "[data-workspace] input[type=number]", text: "" }],
 ];
 const NEIGHBOUR = { "A-overview": "Capacity", ...Object.fromEntries(F_TABS.map(([view, next]) => [`F-${view}`, next])) };
 // [record name, URL, page bundle, ready]. A's ready is the first candidate row (it holds an email), not the staffing table above it.
@@ -37,7 +37,7 @@ const SURFACES = [
   ["A-overview", "/hiring?view=overview", "dashboard", { selector: "[data-workspace] tbody tr", text: "@example\\.test" }],
   ["B-current-funnel", "/hiring/current-funnel", "funnel", { selector: "main li", text: "Log call" }],
   ["C-paper-results", "/hiring/paper-results", "paper", { selector: "main button[aria-label^='Inspect ']", text: "" }],
-  ["D-ats-outcomes", "/hiring/ats-outcomes", "ats", { selector: "main p", text: "^Keep the saved weights" }],
+  ["D-ats-outcomes", "/hiring/ats-outcomes", "ats", { selector: "main p", text: "^Keep saved" }],
   ...F_TABS.map(([view, , ready]) => [`F-${view}`, `/hiring?view=${view}`, "dashboard", ready]),
 ];
 const PAGES = {
@@ -118,10 +118,11 @@ async function serverData(root) {
   const out = path.join(root, "node_modules/.cache/hiring-metrics/server.mjs");
   await build({
     stdin: { resolveDir: root, loader: "ts", contents: `
-      export { currentFunnel } from "@/lib/hiring/current-funnel"; export { atsOutcomes } from "@/lib/hiring/ats-outcomes";
+      export { currentFunnel } from "@/lib/hiring/current-funnel"; export { funnelView } from "@/lib/hiring/funnel-view"; export { atsOutcomes } from "@/lib/hiring/ats-outcomes";
       export { approvedOffers, resumeAts, settings } from "@/lib/hiring/service"; export { paperChecks } from "@/lib/hiring/paper-check";
       export { availabilityFraction, highSchoolFraction, highSchoolMatch, preScreenPoints, profileScore, workRightsAccepted, workRightsPenalty } from "@/lib/hiring/scoring";
       export { headWeekMocks } from "@/lib/hiring/limits"; export { FUNNEL_AUDIT_ACTIONS, windowStart } from "@/lib/hiring/funnel";
+      export { listCandidate } from "@/lib/hiring/list-candidate";
       export { getTableName } from "drizzle-orm";` },
     bundle: true, outfile: out, packages: "external", platform: "node", format: "esm", tsconfig: path.join(root, "tsconfig.json"), logLevel: "error",
     plugins: [stubPlugin({ "server-only": "", "next/cache": "export const revalidateTag = () => {}; export const revalidatePath = () => {};",
@@ -156,8 +157,10 @@ async function serverData(root) {
       return { id: p.id, subject: p.subject, status: p.status, source: p.source, marks: p.marks, updatedAt: p.updatedAt, records: 1, candidateId: c.id, name: c.name,
         profileAssessment: c.profileAssessment, universityAssessment: c.universityAssessment, workRightsAnswer: c.workRightsAnswer, preScreen: c.preScreen };
     }), ...excluded.values()];
-    const payload = dashboardPayload(world, config, offers, checks, s, now);
-    return { config, funnel, ats, atsByCandidate, paperRows, paperChecks: checks, payload, unknown,
+    const full = dashboardPayload(world, config, offers, checks, s, now);
+    // GET /api/hiring sends list rows (the server's own listCandidate); the one-candidate read sends the full row.
+    const payload = { ...full, candidates: full.candidates.map(s.listCandidate) };
+    return { config, funnel, funnelView: s.funnelView(funnel), ats, atsByCandidate, paperRows, paperChecks: checks, payload, records: full.candidates, unknown,
       counts: { candidates: world.candidates.length, active: world.candidates.filter((c) => !["soft_rejected", "stopped", "no_reply", "no_booking", "rejected", "hired"].includes(c.stage)).length,
         funnelRows: funnel.rows.length, finalPapers: final.length, paperGroups: new Set(final.map((p) => ["EFL/ESL", "English Literature"].includes(p.subject) ? "English Language" : p.subject)).size,
         backtestPairs: ats.backtest.pairs.length } };
@@ -493,9 +496,9 @@ async function findAction(page, kind, surface, content) {
       const target = kind === "tabChange" ? NEIGHBOUR[surface] : "Overview";
       const direct = await visible(page, `nav[aria-label="Hiring steps"] button, nav[aria-label="Hiring tools"] :is(a, button)`, target);
       if (direct) return { el: direct, label: target };
-      const menu = await visible(page, "summary", "Tools and steps");
+      const menu = await visible(page, "summary", "hiring menu");
       if (!menu) return { reason: `No ${target} tab on screen.` };
-      return { el: page.locator(`details[open] :is(button, a)`).filter({ hasText: target }).first(), before: () => menu.click(), label: `${target} (from the Tools and steps menu)` };
+      return { el: page.locator(`details[open] :is(button, a)`).filter({ hasText: target }).first(), before: () => menu.click(), label: `${target} (from the phone menu)` };
     }
     const tab = await visible(page, `${content} :is([role=tab], button[aria-pressed=false], [role=radio]):not(nav *)`);
     return tab ? { el: tab, label: (await tab.innerText()).slice(0, 40) } : { reason: "No tab, chip or mode button on this surface." };
@@ -531,6 +534,43 @@ async function findAction(page, kind, surface, content) {
   const row = await visible(page, `${content} [data-candidate]`) ?? await visible(page, `${content} :is(button, [role=button], summary, a[href^='#'])`, "^Sample ", true)
     ?? await visible(page, `${content} :is(button[aria-label^='Review '], button[aria-label^='Open '])`);
   return row ? { el: row, label: (await row.innerText()).split("\n")[0].slice(0, 40) } : { reason: "No candidate row to open." };
+}
+
+/** Waits until the panel's one-candidate read has landed (no "Loading score details…" left in it). */
+const loaded = (page, scope) => page.waitForFunction((scope) => ![...document.querySelectorAll(`${scope} [role=status]`)]
+  .some((el) => el.textContent.includes("Loading score details")), scope, { timeout: 30000, polling: 50 }).catch(() => {});
+
+/** Text of three open-candidate panels on this surface, written to <out>/detail/. Picks people by which assessments they have. */
+async function dumpPanels(page, { origin, surface, out, payload, settle }) {
+  mkdirSync(path.join(out, "detail"), { recursive: true });
+  const people = payload.candidates.slice().sort((a, b) => a.id.localeCompare(b.id));
+  const write = (name, text) => writeFileSync(path.join(out, "detail", `${surface}-${name}.txt`), text + "\n");
+  if (surface === "A-overview") {
+    const picks = [people.find((c) => c.profileAssessment && c.preScreenAssessment), people.find((c) => c.profileAssessment && !c.preScreen),
+      people.find((c) => !c.profileAssessment)].filter(Boolean);
+    for (const [i, c] of picks.entries()) {
+      await page.goto(`${origin}/hiring?view=overview&candidate=${c.id}`);
+      const panel = "aside[aria-label^='Candidate ']:not([aria-label='Candidate record'])";
+      await page.waitForSelector(panel, { timeout: 30000 }).catch(() => {});
+      await loaded(page, panel);
+      await settle(page);
+      write(`record-${i + 1}`, (await page.evaluate(collect, { scope: panel })).text);
+    }
+  } else {
+    await page.goto(`${origin}/hiring?view=prescreen`);
+    await page.getByRole("button", { name: /^All$/ }).click({ timeout: 10000 }).catch(() => {});
+    await settle(page);
+    const ids = await page.$$eval("button[data-review-id]", (buttons) => buttons.slice(0, 3).map((b) => b.getAttribute("data-review-id")));
+    for (const [i, id] of ids.entries()) {
+      await page.click(`button[data-review-id="${id}"]`, { timeout: 10000 }).catch(() => {});
+      await page.waitForSelector("dialog[open] #prescreen-name", { timeout: 30000 }).catch(() => {});
+      await loaded(page, "dialog[open]");
+      await settle(page);
+      write(`review-${i + 1}`, (await page.evaluate(collect, { scope: "dialog[open]" })).text);
+      await page.keyboard.press("Escape");
+      await settle(page, 300);
+    }
+  }
 }
 
 /** Run every surface at every viewport. Writes <out>/metrics.json, shots/, text/, summary.md. */
@@ -579,7 +619,7 @@ export async function runMetrics({ root, out, chrome }) {
     if (url.pathname.startsWith("/bundle/")) return send("text/javascript", bundles[path.basename(url.pathname, ".js")].js);
     if (url.pathname === "/api/hiring" && url.searchParams.get("capacity") === "1") return send("application/json", capacity);
     if (url.pathname === "/api/hiring" && url.searchParams.get("record") === "1")
-      return send("application/json", JSON.stringify({ candidate: data.payload.candidates.find((c) => c.id === url.searchParams.get("candidateId")) ?? null }));
+      return send("application/json", JSON.stringify({ candidate: data.records.find((c) => c.id === url.searchParams.get("candidateId")) ?? null }));
     // The extracted résumé text of one person, and the name search: the shapes of the real GET branches.
     if (url.pathname === "/api/hiring" && url.searchParams.has("candidateId"))
       return send("application/json", JSON.stringify({ id: url.searchParams.get("candidateId"), profileText: "Sample extracted resume text. ".repeat(80) }));
@@ -589,7 +629,8 @@ export async function runMetrics({ root, out, chrome }) {
         .slice(0, 25).map(({ id, name, email, visitSubject }) => ({ id, name, email, visitSubject })) }));
     }
     if (url.pathname === "/api/hiring") return send("application/json", payload);
-    if (url.pathname === "/api/hiring/current-funnel") return send("application/json", JSON.stringify(data.funnel));
+    // The real GET shapes the report with funnelView, as here.
+    if (url.pathname === "/api/hiring/current-funnel") return send("application/json", JSON.stringify(data.funnelView));
     if (url.pathname === "/api/hiring/ats-outcomes") return send("application/json", JSON.stringify(data.ats));
     if (url.pathname.startsWith("/api/")) { response.writeHead(404); response.end("{}"); return; }
     const page = url.pathname === "/hiring/current-funnel" ? "funnel" : url.pathname === "/hiring/paper-results" ? "paper" : url.pathname === "/hiring/ats-outcomes" ? "ats" : "dashboard";
@@ -657,6 +698,14 @@ export async function runMetrics({ root, out, chrome }) {
           fullText = (await page.evaluate(collect, { scope: null })).text;
           await open();
         }
+        // Open-candidate panels, once at 1440: the Overview record and the pre-screen review sheet of three people each, after
+        // their reads land. A before/after diff of these shows that a smaller list payload left the panels' facts the same.
+        // On its own page, so its reads stay out of this surface's byte counts.
+        if (width === 1440 && (surface === "A-overview" || surface === "F-prescreen")) {
+          const side = await context.newPage();
+          await dumpPanels(side, { origin, surface, out, payload: data.payload, settle });
+          await side.close();
+        }
         const { text, drawnFiles, ...measured } = await page.evaluate(collect, { scope: null });
         const record = { surface, viewport: `${width}x${height}`, url: route, ...measured };
         record.rawColours = surfaceColours(drawnFiles, bundles[bundle].imports, counts, bundle === "dashboard" ? [] : [PAGES[bundle]]);
@@ -685,6 +734,28 @@ export async function runMetrics({ root, out, chrome }) {
         record.axe = { counts: axe.counts, seriousOrCriticalRules: axe.seriousOrCritical };
         record.contrastFailures = axe.contrast;
         phase("axe");
+        // The funnel page's second chart mode: its own shot and axe count, then back to Sankey.
+        if (bundle === "funnel") {
+          const toggle = page.getByRole("button", { name: "Funnel", exact: true });
+          if (await toggle.count()) {
+            await toggle.first().click();
+            await settle(page, 300);
+            await page.screenshot({ path: path.join(out, "shots", `${stem}-funnelmode.png`), animations: "disabled" });
+            record.funnelMode = await page.evaluate(async () => {
+              const r = await window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"], resultTypes: ["violations"] });
+              return { seriousOrCritical: r.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => `${v.id} (${v.nodes.length})`),
+                contrast: r.violations.find((v) => v.id === "color-contrast")?.nodes.length ?? 0, domNodes: document.querySelectorAll("*").length };
+            });
+          }
+        }
+        // METRICS_QUICK=1: shots, text and axe only (a look pass), without the timing and refresh measures.
+        if (process.env.METRICS_QUICK) {
+          record.nodesBySection = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("main section, main nav, main header, [data-workspace] > *")]
+            .map((el, i) => [`${i}:${el.tagName}#${el.id || el.getAttribute("aria-label") || el.className.toString().slice(0, 20)}`, el.querySelectorAll("*").length])));
+          record.smallText = await page.evaluate(() => [...document.querySelectorAll("#root *")].filter((el) => el.checkVisibility() && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
+            && parseFloat(getComputedStyle(el).fontSize) < 11).slice(0, 12).map((el) => `${el.tagName}.${el.className.toString().slice(0, 30)} ${el.textContent.trim().slice(0, 30)}`));
+        }
+        if (process.env.METRICS_QUICK) { record.cls = await page.evaluate(() => Math.round(window.__m.cls * 1000) / 1000); records.push(record); await context.close(); continue; }
         record.cls = await page.evaluate(() => Math.round(window.__m.cls * 1000) / 1000);
         record.scriptBytes = { bundleBytesNotForScore: bundles[bundle].bytes, note: "One esbuild bundle with no route splitting. P3 comes from the real build (routes.json)." };
         const loaded = await since(0);

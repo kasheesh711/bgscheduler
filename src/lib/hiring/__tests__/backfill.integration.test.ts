@@ -6,7 +6,7 @@ import { startTestDb, stopTestDb } from "@/tests/integration/db-helper";
 import { type Database } from "@/lib/db";
 import * as s from "@/lib/db/schema";
 import * as sheets from "@/lib/sales-dashboard/sheets";
-import { dashboard } from "../service";
+import { dashboard, hiringCandidateRecord } from "../service";
 import { configSchema } from "../model";
 import { profileGate } from "../insights";
 import { autoInviteEligible, onsiteQueue, preScreenQueue } from "../queue";
@@ -433,7 +433,7 @@ describe("source text in the dashboard", () => {
     expect(byEmail(empty.email!).hasSourceText).toBe(false);
     const tracker = byEmail("t@example.com");
     expect(tracker.hasSourceText).toBe(false);
-    expect(tracker.reviewNote).toBe("Added from the tracker. No SEEK application is linked yet.");
+    expect((await hiringCandidateRecord(db, tracker.id)).reviewNote).toBe("Added from the tracker. No SEEK application is linked yet.");
     expect(JSON.stringify(candidates)).not.toContain("Invented profile text");
     expect(JSON.stringify(candidates)).not.toContain("workRightsConfirmed");
   });

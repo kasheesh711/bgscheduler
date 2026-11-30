@@ -4,9 +4,12 @@ import { candidateExtras, type CandidateExtras } from "@/lib/hiring/status";
 import { buildFunnel } from "@/lib/hiring/funnel";
 import { CandidateInspector } from "../candidate-inspector";
 import { CandidateTable, matchesFilter } from "../candidate-table";
-import { NO_FILTER, type HiringCandidate, type HiringData } from "../dashboard";
+import { NO_FILTER, type HiringCandidate, type HiringData, type HiringRecord } from "../dashboard";
 import { PreScreenScreen } from "../prescreen-screen";
 import type { Insights } from "../pipeline-charts";
+
+// The panel draws its list row and its one-candidate read; here both are the same object.
+const both = (c: unknown) => ({ candidate: c as HiringRecord, record: c as HiringRecord });
 
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 
@@ -162,7 +165,7 @@ describe("CandidateInspector pre-screen answers", () => {
   const inspect = (candidate: HiringCandidate) =>
     renderToStaticMarkup(
       <CandidateInspector
-        candidate={candidate}
+        {...both(candidate)}
         extras={extras.get(candidate.id)!}
         seekJobId="1"
         weights={weights}
@@ -205,7 +208,7 @@ describe("CandidateInspector pre-screen score parts", () => {
   };
   const html = renderToStaticMarkup(
     <CandidateInspector
-      candidate={person("p", { preScreen: pre, preScreenAssessment: six, preScreenScore: 78, preScreenParts: parts })}
+      {...both(person("p", { preScreen: pre, preScreenAssessment: six, preScreenScore: 78, preScreenParts: parts }))}
       extras={extras.get("c")!}
       seekJobId="1"
       weights={weights}
@@ -271,7 +274,7 @@ describe("table for the visit stages and holds", () => {
   it("lists the reasons in the panel", () => {
     const html = renderToStaticMarkup(
       <CandidateInspector
-        candidate={people[3]}
+        {...both(people[3])}
         extras={extras.get("d")}
         hold={{ short: "Work-rights answer not accepted +1", long: ["The work-rights answer is missing or not accepted.", "There is no usable email."] }}
         seekJobId="94844236"

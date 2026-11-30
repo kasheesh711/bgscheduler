@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { bookingKnownAt, cohortWindow, CLOSED_STAGES, FUNNEL_STEPS, roundTo, STEP_TIMING, type FunnelReport, type FunnelStep, type GroupFunnel } from "@/lib/hiring/funnel";
@@ -9,6 +9,7 @@ import { buildNextEmails, type EmailKind, type NextEmail } from "@/lib/hiring/ne
 import { currentStageRows, OverviewPriorities } from "./overview-priorities";
 import type { CapacityReport } from "@/lib/hiring/capacity";
 import { ZONE } from "@/lib/hiring/model";
+import { campaignNames } from "@/lib/hiring/seek-view";
 import { groupOptions, pickGroup } from "./funnel-panel";
 import type { HiringData } from "./dashboard";
 import css from "./overview-analytics.module.css";
@@ -30,6 +31,8 @@ export function OverviewAnalytics({
   capacity,
   onShow,
   onOpen,
+  onPaperTest,
+  children,
 }: {
   data: HiringData;
   now: Date;
@@ -38,8 +41,12 @@ export function OverviewAnalytics({
   capacity: CapacityReport | null;
   onShow: Show;
   onOpen: (id: string) => void;
+  onPaperTest?: () => void;
+  /** The candidate table, drawn right under the pipeline chart. */
+  children?: ReactNode;
 }) {
   const stages = useMemo(() => currentStageRows(data, report, now), [data, report, now]);
+  const [more, setMore] = useKeptState("overview.more", false);
   const [group, setGroup] = useKeptState("overview.group", "all");
   const value = pickGroup(report, group);
   const g = report.groups[value];
@@ -69,11 +76,12 @@ export function OverviewAnalytics({
   const paused = !data.config.enabled || !data.config.deliveryEnabled;
   const scoreOf = useMemo(() => new Map(data.candidates.map((c) => [c.id, c.profileScore])), [data]);
   return (
-    <div className={css.board}>
-      <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} />
-      <details className={css.moreDetails}>
+    <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} frame={css.board}
+      onOpen={onOpen} onShow={onShow} onPaperTest={onPaperTest} after={
+      <details className={css.moreDetails} open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
       <summary>Pipeline details, send queues and candidate groups</summary>
-      <div className={css.detailGrid}>
+      {/* Drawn when opened, so the closed section holds no nodes. */}
+      {more && <div className={css.detailGrid}>
       <Pulse data={data} report={report} stages={stages} now={now} onShow={onShow} />
       <div className={`${css.col} ${css.colA}`}>
       <section className={`${css.card} ${css.stages}`} aria-labelledby="ov-stage-detail">
@@ -131,9 +139,9 @@ export function OverviewAnalytics({
         <Emails rows={emails} scoreOf={scoreOf} pass={data.config.profileThreshold} now={now} workerLate={workerLate} onOpen={onOpen} onShow={onShow} />
       </section>
       </div>
-      </div>
+      </div>}
       </details>
-    </div>
+    }>{children}</OverviewPriorities>
   );
 }
 
@@ -181,7 +189,7 @@ function Pulse({ data, report, stages, now, onShow }: { data: HiringData; report
   return (
     <div className={css.pulse}>
       <div className={css.total}>
-        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns{report.capped ? " · newest only, counts can be low" : ""}</span>
+        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns: SEEK {campaignNames(data.config.seekJobs)} · Threshold {data.config.profileThreshold}/100{report.capped ? " · latest updated only, counts can be low" : ""}</span>
       </div>
       <p className={css.basis}>Counts use all loaded candidates at {dateLabel(report.now)}. Open and Offer stage use all candidates as the denominator. Score uses scored candidates. Score left counts open candidates out of those who met the threshold. Confirmed overdue uses candidates with a dated event and an active wait limit. {undated} have no dated event for that limit.</p>
       {items.map((item) => (
