@@ -11,6 +11,7 @@ import {
   ArrowDownWideNarrow,
   Mail,
   GripVertical,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FunnelChart, SubjectSankey, chartSubjects, type ChartMode } from "./funnel-chart";
@@ -398,8 +399,11 @@ export function CurrentFunnelWorkspace({
         <h1>Hiring funnel</h1>
         <p className={layout.figures}>
           <span><b>{report.rows.length}</b> active</span>
-          <span title="Signed from SEEK"><b>{report.journeys.filter((j) => j.signedAt).length}</b> signed</span>
-          <span title={"Updated " + date(report.now) + " Bangkok"}>Updated <b>{date(report.now)}</b></span>
+          <span title="Signed from SEEK"><b>{report.journeys.filter((j) => j.signedAt).length}</b> signed · SEEK</span>
+          <span title={"Updated " + date(report.now) + " Bangkok"}>
+            <span className={layout.updatedWord}>Updated </span>
+            <b>{date(report.now)}</b> <abbr title="Bangkok time">BKK</abbr>
+          </span>
         </p>
         <button
           className={layout.refresh}
@@ -444,6 +448,7 @@ export function CurrentFunnelWorkspace({
             <MemoFunnelChart
               stages={report.stages}
               eligible={eligibleStages}
+              selected={stage}
               highlight={hovered ?? stage}
               onHighlight={setHovered}
               onSelect={selectChart}
@@ -458,6 +463,15 @@ export function CurrentFunnelWorkspace({
               onDrop={dropCandidate}
             />
           )}
+          <p className={layout.caveats}>
+            <span title="Spreadsheet-flow candidates are excluded">excl. sheet flow</span>
+            {chartMode === "Sankey" && (
+              <span title="Each person’s width is shared across their subjects, so subject counts add to more than the total">
+                shared across subjects
+              </span>
+            )}
+            <span title="Average stay includes exits in the past 12 weeks">stay: 12 wk</span>
+          </p>
         </section>
         {drag && (
           <aside className={layout.dock} aria-label="Move candidate">
@@ -768,8 +782,7 @@ const FunnelCard = memo(function FunnelCard({
         {actions.length > 0 && (
           <span
             className={layout.grip}
-            role="img"
-            aria-label={"Drag " + p.name}
+            aria-hidden="true"
             title={"Drag " + p.name + " to a stage"}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
@@ -849,6 +862,7 @@ const FunnelCard = memo(function FunnelCard({
             <details className={layout.contact}>
               <summary title={"Latest contact · " + date(p.contact.at) + " Bangkok"}>
                 {p.contact.label.split(" · ")[0]} · {date(p.contact.at).split(",")[0]}
+                <ChevronDown size={12} aria-hidden="true" className={layout.chevron} />
               </summary>
               <p>
                 {p.contact.label} · {date(p.contact.at)} · {((now - Date.parse(p.contact.at)) / day).toFixed(1)} days ago

@@ -34,16 +34,23 @@ type ChartProps = {
   onDrop: (event: DragEvent, stage: FunnelStage) => void;
   /** Stages the dragged person may move to (empty when nobody is dragged). */
   eligible?: ReadonlySet<FunnelStage>;
+  /** The stage that filters the candidate list. */
+  selected?: FunnelStage | null;
 };
 function ribbon(x0: number, x1: number, radius0: number, radius1: number) {
   const mid = (x0 + x1) / 2;
   return `M ${x0} ${50 - radius0} C ${mid} ${50 - radius0} ${mid} ${50 - radius1} ${x1} ${50 - radius1}
     L ${x1} ${50 + radius1} C ${mid} ${50 + radius1} ${mid} ${50 + radius0} ${x0} ${50 + radius0} Z`;
 }
-const share = (n: number, total: number) => (total ? Number(((100 * n) / total).toFixed(1)) : 0) + "%";
+/** A stage's share of all active candidates, as shown on the funnel. */
+export const stageShare = (n: number, total: number) => (total ? Number(((100 * n) / total).toFixed(1)) : 0) + "%";
+const share = stageShare;
 const days = (value: number | null) => value === null ? "—" : value.toFixed(1) + "d";
+const spoken = (value: number | null) => value === null ? "none" : Number(value.toFixed(1)) + " days";
+// The first stage's name is long for a column; the full name is in its accessible name and the text table.
+const columnLabel = (stage: FunnelStage) => stage === "Application screening" ? "Screening" : stage;
 
-export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, eligible }: ChartProps) {
+export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, eligible, selected }: ChartProps) {
   const total = stages.reduce((sum, s) => sum + s.count, 0);
   if (!total) return <div className={styles.emptyChart}>No active candidates</div>;
   // These boundaries give each person equal area under the point-symmetric taper.
@@ -53,10 +60,22 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
     const before = stages.slice(0, index).reduce((sum, step) => sum + step.count, 0);
     const start = boundary(before / total) * 100;
     const end = boundary((before + s.count) / total) * 100;
-    return { ...s, start, end, index, radius: (x: number) => 42 * (1 - (0.82 * x) / 100) };
+    return { ...s, start, end, index, radius: (x: number) => 47 * (1 - (0.82 * x) / 100) };
   });
   const columnX = (i: number) => ((i + 0.5) * 100) / stages.length;
   const shapeX = (x: number) => 3 + 0.94 * x;
+  const shapeY = (y: number) => 2 + 0.96 * y;
+  // Leader ends: the top edge of each stage's part. A part too close to the one before ends at the
+  // shape's centre line instead, so the thin late stages do not meet in one point.
+  let lastEnd = -Infinity;
+  let lastLow = true;
+  const leaderEnds = bands.map((b) => {
+    const mid = (b.start + b.end) / 2;
+    const close = shapeX(mid) - lastEnd < 2.5 && lastLow;
+    lastEnd = shapeX(mid);
+    lastLow = !close;
+    return { x: shapeX(mid), y: close ? shapeY(50) : shapeY(50 - b.radius(mid) * 0.84) };
+  });
   return (
     <div className={styles.funnelMode}>
       <div className={styles.funnelColumns}>
@@ -67,6 +86,8 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
             data-drop-stage={b.stage}
             data-eligible={eligible?.has(b.stage) ?? false}
             data-selected={highlight === b.stage}
+            aria-pressed={selected === b.stage}
+            aria-label={`${b.stage}: ${b.count} ${b.count === 1 ? "person" : "people"}, ${share(b.count, total)}, wait ${spoken(b.current)}, stay ${spoken(b.history)}, n ${b.dated} and ${b.completed}`}
             style={{ "--share": b.count / total, "--color": stageColors[b.index] } as CSSProperties}
             title={`${b.stage} · Average wait from ${b.dated} dated waits · Average stay from ${b.completed} dated exits in the past 12 weeks`}
             onMouseEnter={() => onHighlight(b.stage)}
@@ -80,7 +101,7 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
             }}
             onDrop={(e) => onDrop(e, b.stage)}
           >
-            <span className={styles.columnName}>{b.stage}</span>
+            <span className={styles.columnName}>{columnLabel(b.stage)}</span>
             <span className={styles.columnFigures}>
               <b>{b.count}</b>
               <small className={styles.columnShare}>{share(b.count, total)}</small>
@@ -90,6 +111,7 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
               <i> / </i>
               <strong><em>stay </em>{days(b.history)}</strong>
             </small>
+            <small className={styles.sample}>n {b.dated} · {b.completed}</small>
             <i className={styles.columnBar} aria-hidden="true" />
           </button>
         ))}
@@ -137,25 +159,24 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
         </svg>
         {/* Leader lines: each stage column to the middle of its part of the shape. */}
         <svg className={styles.leaders} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          {bands.map((b) => {
-            const mid = (b.start + b.end) / 2;
-            return (
-              <line
-                key={b.stage}
-                x1={columnX(b.index)}
-                y1="0"
-                x2={shapeX(mid)}
-                y2={5 + 0.9 * (50 - b.radius(mid) * 0.84)}
-                stroke={stageColors[b.index]}
-                strokeOpacity={highlight && highlight !== b.stage ? 0.25 : 0.7}
-                strokeWidth={1}
-                vectorEffect="non-scaling-stroke"
-              />
-            );
-          })}
+          {bands.map((b) => (
+            <line
+              key={b.stage}
+              x1={columnX(b.index)}
+              y1="0"
+              x2={leaderEnds[b.index].x}
+              y2={leaderEnds[b.index].y}
+              stroke={stageColors[b.index]}
+              strokeOpacity={highlight && highlight !== b.stage ? 0.25 : 0.75}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
         </svg>
       </div>
-      <table className="sr-only">
+      {/* The text form of the columns. The columns carry the same figures in their names, so this is hidden from
+          assistive tech to avoid reading every number twice; it stays for copy, print and text tools. */}
+      <table className="sr-only" aria-hidden="true">
         <caption>Active candidates by stage</caption>
         <thead>
           <tr>
