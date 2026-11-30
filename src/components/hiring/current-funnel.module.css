@@ -1247,3 +1247,43 @@
 }
 @media (max-width: 780px) { .identity .candidateName { display: inline-flex; align-items: center; min-height: 44px; } }
 @media (max-width: 780px) { .queueTop { flex-wrap: wrap; } .queueTop .searchBox { flex: 1 1 100%; } }
+/* Round 5. Phone Sankey: centred bands on the common scale, 16 px thick. Cards: names wrap to two lines. 320 tools. */
+@media (max-width: 780px) {
+  .phoneBar { justify-self: center; height: 16px; min-width: 6px; border-radius: 4px; }
+  .phoneRows small span.nLabel { display: none; }
+  .mobileChartTools .mobileSubject { flex: 1 1 100%; max-width: none; }
+  .queueTop .searchBox { width: 100%; flex: 1 1 100%; }
+  .queueTop .searchBox .search { width: 100%; }
+  .contact > summary { min-height: 44px; display: inline-flex; align-items: center; }
+}
+@media (max-width: 360px) { .phoneBar { height: 16px; } }
+.identity .candidateName { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; }
+/* Funnel mode: one smooth shape under the stage columns (the columns are its hit areas); a lit column dims the rest. */
+.funnelShape, .funnelShapeV { pointer-events: none; width: 100%; height: 100%; }
+.funnelShape { grid-row: 5; grid-column: 2 / -1; align-self: stretch; }
+.funnelShapeV { display: none; }
+.columnBar, .funnelColumns button[data-empty] .columnBar { background: none; clip-path: none; transition: background 0.12s; }
+.columnBar::after { display: none; }
+.funnelColumns[data-highlight] button:not([data-selected="true"]) .columnBar { background: #141414; opacity: 0.55; }
+@media (max-width: 780px) {
+  .funnelShape { display: none; }
+  .funnelShapeV { display: block; grid-column: 3; grid-row: 2 / span var(--n); }
+  .columnBar { margin: 0; height: 100%; }
+}
+@media (max-width: 360px) {
+  .phoneRows button { padding: 0 2px 2px; }
+  .phoneRows button > span, .phoneRows small, .phoneRows b { line-height: 1; }
+  .phoneBar { margin-top: 2px; }
+}
+/* Explicit places, so the shape (which spans the stage columns) never pushes a column aside. */
+.funnelKey { grid-column: 1; }
+.funnelColumns > button { grid-column: var(--c); }
+@media (max-width: 780px) {
+  .funnelKey { grid-row: 1; grid-column: 1 / -1; }
+  .funnelColumns > button { grid-row: var(--c); grid-column: 1 / -1; }
+}
+/* The n pairs carry their label on every column. */
+.journeyHeaders .nodeTimes > span em { display: inline; font-style: normal; }
+@media (max-width: 780px) { .queueTop .searchBox { max-width: none; } }
+/* 320: the three chart modes are icons (each keeps its name), so the title and modes share one row. */
+@media (max-width: 360px) { .modeWord { display: none; } .modeBar button { min-width: 44px; justify-content: center; padding: 0 10px; } .panelTitle { flex-wrap: nowrap; } }

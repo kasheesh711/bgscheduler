@@ -20,7 +20,7 @@ export const stageColors = [
   "#f79b93",
   "#f6bb81",
 ];
-export type ChartMode = "Funnel" | "Sankey";
+export type ChartMode = "Funnel" | "Sankey" | "Mix";
 export function chartSubjects(person: FunnelPerson): string[] {
   const subjects = [...new Set([...person.appliedSubjects, ...person.subjects])];
   return subjects.length ? subjects : ["Subject unknown"];
@@ -64,21 +64,58 @@ const share = stageShare;
 const days = (value: number | null) => value === null ? "—" : value.toFixed(1) + "d";
 const spoken = (value: number | null) => value === null ? "none" : Number(value.toFixed(1)) + " days";
 
+/** The funnel's outline through each stage's height (centred), with smooth S-curves between stages like the Sankey
+ *  ribbons. `at(along, across)` places a point (the phone swaps the axes). */
+function funnelPath(height: number[], at: (along: number, across: number) => string) {
+  const n = height.length, mid = (i: number) => i * 100 + 50;
+  // One edge, left to right (sign −1: top) or right to left (sign 1: bottom), through each stage's middle.
+  const edge = (sign: number, order: number[]) => order.map((i, k) => {
+    const y = 50 + (sign * height[i]) / 2;
+    if (!k) return `L${at(mid(i), y)}`;
+    const p = order[k - 1], y0 = 50 + (sign * height[p]) / 2, m = (mid(p) + mid(i)) / 2;
+    return `C${at(m, y0)} ${at(m, y)} ${at(mid(i), y)}`;
+  }).join("");
+  const right = [...height.keys()], left = [...right].reverse();
+  return `M${at(0, 50 - height[0] / 2)}${edge(-1, right)}L${at(n * 100, 50 - height[n - 1] / 2)}L${at(n * 100, 50 + height[n - 1] / 2)}`
+    + `${edge(1, left)}L${at(0, 50 + height[0] / 2)}Z`;
+}
+
 /**
- * Funnel mode: one column per stage, each holding its part of the shape, so no line joins a figure to its part. The
- * shape's height at a stage is the square root of its count with a floor (the panel says "√ + floor"), so a stage of 2
- * still reads; a stage of 0 keeps its place as a thin dashed neck. Each part tapers to the mid-height with its
- * neighbours, so the columns draw one continuous funnel; the phone turns it top to bottom.
+ * Funnel mode: one column per stage over one smooth shape, so no line joins a figure to its part. The shape's height at
+ * a stage is the square root of its count with a floor (the panel says "√ + floor"), centred, so a stage of 2 still
+ * reads and a stage of 0 keeps a thin neck (its column says 0). The stages share one gradient across the shape; the
+ * phone turns it top to bottom.
  */
 export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, eligible, selected }: ChartProps) {
   const total = stages.reduce((sum, s) => sum + s.count, 0);
   if (!total) return <div className={styles.emptyChart}>No active candidates</div>;
   const max = Math.max(...stages.map((s) => s.count));
-  // √ + floor (tagged on the panel): a stage of 1 keeps a 3% neck, an empty stage a 1.5% one.
-  const height = stages.map((s) => (s.count ? Math.max(3, 92 * Math.sqrt(s.count / max)) : 1.5));
+  // √ + floor (tagged on the panel): every stage, an empty one too, keeps an 8% neck.
+  const height = stages.map((s) => Math.max(8, 92 * Math.sqrt(s.count / max)));
+  const n = stages.length;
+  const shape = (phone: boolean) => {
+    const at = (along: number, across: number) => (phone ? `${across} ${along}` : `${along} ${across}`);
+    const id = phone ? "fv" : "fh";
+    return <svg className={phone ? styles.funnelShapeV : styles.funnelShape} viewBox={phone ? `0 0 100 ${n * 100}` : `0 0 ${n * 100} 100`} preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        {/* One gradient across the stages, as the Sankey ribbons share theirs. */}
+        <linearGradient id={`${id}-stages`} x1="0" x2={phone ? "0" : "1"} y1="0" y2={phone ? "1" : "0"}>
+          {stages.map((_, i) => <stop key={i} offset={(i + 0.5) / n} stopColor={stageColors[i]} />)}
+        </linearGradient>
+        <linearGradient id={`${id}-depth`} x1="0" x2={phone ? "1" : "0"} y1="0" y2={phone ? "0" : "1"}>
+          <stop offset="0" stopColor="#fff" stopOpacity=".22" /><stop offset=".45" stopColor="#fff" stopOpacity="0" /><stop offset="1" stopColor="#000" stopOpacity=".28" />
+        </linearGradient>
+      </defs>
+      <path d={funnelPath(height, at)} fill={`url(#${id}-stages)`} />
+      <path d={funnelPath(height, at)} fill={`url(#${id}-depth)`} />
+      <path d={funnelPath(height.map((h) => h * 0.3), at)} fill="#fff" opacity=".1" />
+    </svg>;
+  };
   return (
     <div className={styles.funnelMode}>
-      <div className={styles.funnelColumns} data-highlight={highlight ? "" : undefined}>
+      <div className={styles.funnelColumns} data-highlight={highlight ? "" : undefined} style={{ "--n": n } as CSSProperties}>
+        {shape(false)}
+        {shape(true)}
         {/* Row names for the figures under each stage. */}
         <div className={styles.funnelKey} aria-hidden="true">
           <span />
@@ -97,10 +134,8 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
             aria-pressed={selected === b.stage}
             aria-label={`${b.stage}: ${b.count} ${b.count === 1 ? "person" : "people"}, ${share(b.count, total)}, wait ${spoken(b.current)}, stay ${spoken(b.history)}, n ${b.dated} and ${b.completed}`}
             style={{
+              "--c": index + 2,
               "--color": stageColors[index],
-              "--a": (height[index - 1] ?? height[index]) / 2 + height[index] / 2,
-              "--b": height[index],
-              "--c": (height[index + 1] ?? height[index]) / 2 + height[index] / 2,
             } as CSSProperties}
             onMouseEnter={() => onHighlight(b.stage)}
             onMouseLeave={() => onHighlight(null)}
@@ -193,7 +228,10 @@ export function SubjectSankey({
   selection,
   onSelect,
   onDrop,
+  perStage = false,
 }: {
+  /** Mix: each stage's column fills the plot (per-stage scale); otherwise one common √ + floor scale. */
+  perStage?: boolean;
   journeys: HiringJourney[];
   timings: CurrentFunnel["seekTimings"];
   selection: JourneyFilter | null;
@@ -223,9 +261,11 @@ export function SubjectSankey({
     gap = 1.2;
   const mainHeight = 75 + Math.max(0, subjects.length - 1) * gap + 12;
   const scale = 75 / Math.max(total, 1);
-  // Per-stage scale (tagged on the panel): each stage's column fills the plot height, so it shows the subject mix of the
-  // people who reached it; a ribbon tapers between its two columns' scales. The exact counts are the header numerals.
-  const scaleOf = (m: number) => (m ? 75 / m : scale);
+  // One common scale (tagged "√ + floor"): a column of m people is 75 × (0.1 + 0.9 √(m / total)) tall, centred, so 954
+  // narrows to 15 at a glance and the last stages keep a readable band. Mix (tagged "per-stage scale") fills each
+  // column to the plot height to show its subject mix. A ribbon tapers between its two columns' scales.
+  const heightOf = (m: number) => (perStage ? 75 : 75 * (0.1 + 0.9 * Math.sqrt(m / Math.max(total, 1))));
+  const scaleOf = (m: number) => (m ? heightOf(m) / m : scale);
   const countAt = (label: Milestone) => cohort.filter((j) => matchesJourney(j, { subject: focusedSubject, to: label })).length;
   // Head recheck is a side branch, drawn on the Paper column's scale, so its 2 people stay a thin line beside the
   // ribbons they left.
@@ -629,8 +669,8 @@ export function SubjectSankey({
               : "")}
         </div>
       </div>
-      {/* Phone: one full-width row per stage: its name and wait · stay · n, the "reached" count, and a bar of the subject
-          mix of the people who reached it (per-stage scale). A row filters the list as a stage header does. */}
+      {/* Phone: one row per stage: its name and wait · stay · n, the "reached" count, and a centred band of the subject mix
+          of the people who reached it, as wide as its column is tall in the wide chart. A row filters the list. */}
       <ol className={styles.phoneRows} role="list" aria-label="Hiring journey by stage">
         <li className={styles.phoneRowsKey} aria-hidden="true"><span /><small><span>wait</span><span>stay</span><span>n</span></small><small>reached</small></li>
         {columns.map((col) => (
@@ -641,7 +681,8 @@ export function SubjectSankey({
               <span>{MILESTONE_WORDS[col.label]}</span>
               <small>{col.timing ? <><span>{days(col.timing.current)}</span><span>{days(col.timing.history)}</span><span>{col.timing.dated}&thinsp;·&thinsp;{col.timing.completed}</span></> : null}</small>
               <b>{col.members.length}</b>
-              <i className={styles.phoneBar}>{col.lanes.filter((l) => l.weight > 0).map((l) =>
+              {/* The band's width is the column's height on the same scale as the wide chart, centred: a vertical funnel. */}
+              <i className={styles.phoneBar} style={{ width: `${Math.min(100, (100 * col.members.length * col.k) / 75)}%` }}>{col.lanes.filter((l) => l.weight > 0).map((l) =>
                 <i key={l.subject} style={{ flexGrow: l.weight, background: l.color }} />)}</i>
             </button>
           </li>

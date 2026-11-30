@@ -108,6 +108,6 @@ describe("visible caveats", () => {
     const html = renderToStaticMarkup(<CurrentFunnelWorkspace initial={view} fullAccess />);
     expect(html).toContain("BKK</abbr>");
     expect(html).toContain("signed · SEEK");
-    for (const tag of ["per-stage scale", "excl. sheet flow", "shared across subjects", "stay: 12 wk"]) expect(html).toContain(`>${tag}</span>`);
+    for (const tag of ["√ + floor", "excl. sheet flow", "shared across subjects", "stay: 12 wk"]) expect(html).toContain(`>${tag}</span>`);
   });
 });
