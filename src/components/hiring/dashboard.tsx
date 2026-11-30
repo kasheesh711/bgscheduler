@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
+import { Search } from "lucide-react";
 import { Instrument_Serif } from "next/font/google";
 import { signIn } from "next-auth/react";
 import { isRoleView, nickname } from "@/lib/hiring/role-views";
@@ -143,7 +144,11 @@ const STEPS = ["prescreen", "assessment", "mock", "review", "offer"] as const;
 const WORKSPACE = ["overview", "capacity", "visitday"] as const;
 const MORE_TOOLS = ["setup", "admin", "heads"] as const;
 const TOOL_HINTS = { setup: "Scores, limits and messages", admin: "Prepare rooms and papers", heads: "Mock teaching and decisions" } as const;
-const REPORT_HINTS = { "current-funnel": "Stage waits and follow-up", "paper-results": "Scores and cutoffs", "ats-outcomes": "Invitation scores and outcomes" } as const;
+/** Short labels for the one-row nav (Kevin, 30 Nov 2026). Each link and step keeps its full name as its accessible name. */
+const SHORT: Partial<Record<HiringView, string>> = { visitday: "Visits", prescreen: "Pre-screen", assessment: "Paper", mock: "Mock", review: "Review", offer: "Offer" };
+const REPORT_SHORT = { "current-funnel": "Funnel", "paper-results": "Papers", "ats-outcomes": "ATS" } as const;
+/** The accessible name holds the visible short label (WCAG 2.5.3): the full name alone when it contains it. */
+const nameFor = (short: string, full: string) => full.toLowerCase().includes(short.toLowerCase()) ? full : `${short}: ${full}`;
 
 function closeToolsMenu(menu: HTMLDetailsElement) {
   menu.open = false;
@@ -200,7 +205,8 @@ function ToolsMenu({ label, children, className, panelClass, review }: {
 
 /** One line under the tabs, so a new user can name what each tab is for. */
 const PURPOSE: Record<Exclude<HiringView, "hr" | "heads" | "offer" | "prescreen">, string> = {
-  overview: "Where every candidate stands, and who is ready for the next step.",
+  // The Overview's chart names its own purpose.
+  overview: "",
   capacity: "Which subjects need new tutors first, from busy-hours use and new students.",
   seek: "Check applications from SEEK and their ATS scores.",
   calls: "HR speaks to the candidate and records the call outcome and notes.",
@@ -348,6 +354,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     return value;
   }
   const reload = async () => { await load(true); };
+  const [retryFocus, setRetryFocus] = useState(false);
+  const clearRetryFocus = useCallback(() => setRetryFocus(false), []);
   /**
    * The list reload after a command, with the open record read beside it so the row and the panel change together.
    * If they disagree on the revision (a write landed between the two reads), the list loads once more.
@@ -551,29 +559,25 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     if (menu) closeToolsMenu(menu);
     switchView(name);
   };
-  const workspaceLink = (name: HiringView, label: string, hint?: string, descriptionId?: string) => (
-    <a key={name} href={`/hiring?view=${name}${demo ? "&demo=1" : ""}`} aria-label={label}
+  const workspaceLink = (name: HiringView, label: string, hint?: string, descriptionId?: string, short?: string) => (
+    <a key={name} href={`/hiring?view=${name}${demo ? "&demo=1" : ""}`} aria-label={short ? nameFor(short, label) : label} title={short ? label : undefined}
       aria-current={view === name ? "page" : undefined} aria-describedby={descriptionId} onClick={(event) => chooseWorkspace(event, name)}>
       {view === name && <span className={nav.activeMark} aria-hidden="true">✓</span>}
-      <span>{label}{hint && <small id={descriptionId}>{hint}</small>}</span>
+      <span>{short ?? label}{hint && <small id={descriptionId}>{hint}</small>}</span>
     </a>
   );
   const workspace = <div className={nav.toolGroup} role="group" aria-label="Workspace">
-    <span className={nav.groupLabel} aria-hidden="true">Workspace</span>
-    {WORKSPACE.map((name) => workspaceLink(name, VIEWS[name]))}
+    {WORKSPACE.map((name) => workspaceLink(name, VIEWS[name], undefined, undefined, SHORT[name]))}
   </div>;
-  const reportLinks = (phone: boolean) => (
-    <div className={`${nav.toolGroup} ${nav.reportGroup}`} role="group" aria-label="Reports">
-      <span className={nav.groupLabel}>Hiring reports</span>
-      {(["current-funnel", "paper-results", "ats-outcomes"] as const).map((report) => {
-        const descriptionId = `hiring-${phone ? "phone" : "desktop"}-${report}-task`;
-        return <Link key={report} href={hiringReportHref(report, reportFrom)} prefetch={false} scroll={false}
-          aria-label={HIRING_REPORTS[report]} aria-describedby={descriptionId}
+  const reportLinks = (
+    <div className={`${nav.toolGroup} ${nav.reportGroup}`} role="group" aria-label="Hiring reports">
+      {(["current-funnel", "paper-results", "ats-outcomes"] as const).map((report) =>
+        <Link key={report} href={hiringReportHref(report, reportFrom)} prefetch={false} scroll={false}
+          aria-label={nameFor(REPORT_SHORT[report], HIRING_REPORTS[report])} title={HIRING_REPORTS[report]}
           target={newReportTab ? "_blank" : undefined} rel={newReportTab ? "noopener" : undefined}
           onNavigate={() => saveHiringScroll(scrollKey, surface.current)}>
-          <span>{HIRING_REPORTS[report]}<small id={descriptionId} className={phone ? "sr-only" : undefined}>{REPORT_HINTS[report]}</small></span>
-        </Link>;
-      })}
+          <span>{REPORT_SHORT[report]}</span>
+        </Link>)}
     </div>
   );
   const staffTools = (phone: boolean) => <>
@@ -588,24 +592,20 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       <span>Practice demo <span aria-hidden="true">↗</span><small id={phone ? "hiring-phone-practice-data" : "hiring-desktop-practice-data"}>Sample data</small></span>
     </a>}
   </>;
-  const tools = (
-    <nav className={nav.tools} aria-label="Hiring tools">
-      {workspace}
-      {!demo && reportLinks(false)}
-      <ToolsMenu className={nav.moreTools} panelClass={nav.moreItems}
-        label={view === "setup" ? <>More tools <span className={nav.activeTool}>· {VIEWS.setup}</span></> : "More tools"}>
-        {staffTools(false)}
-      </ToolsMenu>
-    </nav>
-  );
   const workflow = (
     <nav className={nav.workflow} aria-label="Hiring steps">
       <ol className={nav.steps} role="list">
         {STEPS.map((name, index) => (
           <li key={name}>
-            <button type="button" data-review={name === "review" ? "" : undefined} aria-pressed={view === name} onClick={() => switchView(name)}>
+            <button type="button" data-review={name === "review" ? "" : undefined} aria-pressed={view === name} onClick={(event) => {
+              // From the phone menu, a step closes the menu as a tab link does.
+              const menu = event.currentTarget.closest("details");
+              if (menu) closeToolsMenu(menu);
+              switchView(name);
+            }}
+              aria-label={nameFor(SHORT[name] ?? VIEWS[name], VIEWS[name])} title={VIEWS[name]}>
               <span aria-hidden="true">{index + 1}</span>
-              {VIEWS[name]}
+              {SHORT[name] ?? VIEWS[name]}
             </button>
           </li>
         ))}
@@ -613,6 +613,16 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     </nav>
   );
 
+  const tools = (
+    <nav className={nav.tools} aria-label="Hiring tools">
+      {workspace}
+      {!demo && reportLinks}
+      <ToolsMenu className={nav.moreTools} panelClass={nav.moreItems}
+        label={view === "setup" ? <>More<span className="sr-only"> tools</span> <span className={nav.activeTool}>· {VIEWS.setup}</span></> : <>More<span className="sr-only"> tools</span></>}>
+        {staffTools(false)}
+      </ToolsMenu>
+    </nav>
+  );
   const paused = data && [
     !data.config.enabled && "Automation paused",
     !data.config.deliveryEnabled && "Messages paused",
@@ -622,15 +632,18 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
 
   return (
     <KeptState value={kept}>
-    <div ref={surface} data-workspace className={`${css.surface} ${serif.variable}`} data-heads-review={view === "heads" || view === "review" ? "" : undefined} data-offer={offer ? "" : undefined} data-prescreen={prescreen ? "" : undefined}>
+    <div ref={surface} data-workspace data-view={view} className={`${css.surface} ${serif.variable}`} data-heads-review={view === "heads" || view === "review" ? "" : undefined} data-offer={offer ? "" : undefined} data-prescreen={prescreen ? "" : undefined}>
       {demo && <DemoBar onStep={(name: DemoView) => setView(name, true)} briefOpen={briefOpen} setBriefOpen={setBriefOpen} />}
       <header className={css.topbar} data-compact={view === "hr" || view === "heads" || giftReview || compactQueue ? "" : undefined} data-heads={view === "heads" ? "" : undefined}>
         <div>
           <h1 className={css.title}>
-            {giftReview ? VIEWS[view] : <>Tutor <em>hiring</em></>}
+            {giftReview ? VIEWS[view] : "Tutor hiring"}
           </h1>
-          {/* Always one line, so the tabs below do not move down when the data arrives. */}
-          {!giftReview && !compactQueue && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
+          {/* Always one line, so the tabs below do not move down when the data arrives. The Overview's line holds only what
+              is paused (or a blank), drawn before and after the data arrives. */}
+          {/* The Overview shows its settings as tags in the pipeline panel. */}
+          {view === "overview" && !role ? null
+          : !giftReview && !compactQueue && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
             {role ? (
               view === "heads" && data?.viewerHead ? nickname(headName(data.viewerHead, data.tutors)) : view === "heads" && head ? "My list" : VIEWS[view]
             ) : data ? (
@@ -643,9 +656,14 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               "\u00a0"
             )}
           </p>}
-          {!role && !giftReview && paused && <p className={compactQueue ? css.subtitle : css.mobileStatus}>{paused}</p>}
+          {!role && !giftReview && paused && view !== "overview" && <p className={compactQueue ? css.subtitle : css.mobileStatus}>{paused}</p>}
           {view !== "heads" && !compactQueue && data?.reviewAccess?.hr && <Link className="mt-2 inline-block text-sm underline underline-offset-4" href="/hiring/onboarding">Tutor onboarding and Experts access</Link>}
         </div>
+        {view === "overview" && data && <button type="button" className={css.findCandidate} aria-label="Find candidate" title="Find candidate" onClick={() => {
+          const input = document.getElementById("hiring-candidate-search");
+          input?.focus({ preventScroll: true });
+          input?.scrollIntoView({ block: "center", inline: "nearest" });
+        }}><Search aria-hidden size={18} /></button>}
         <div role="status" className={css.notice}>
           {/* Rules and setup shows these beside its Save button, where they are in view. */}
           {view === "setup" || prescreen ? "" : notice}
@@ -670,13 +688,14 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
         )}
       </header>
       {!role && <header className={`${nav.toolsBar} ${demo || view === "setup" ? "" : nav.stickyTools}`} data-layout={toolsLayout} data-empty-mobile={giftReview || (view === "review" && !loaded) ? "" : undefined}>
-        <div className={nav.desktop}>{tools}</div>
+        <div className={nav.desktop}>{tools}{workflow}</div>
+        {/* Phone: one sticky control, named after the open tab, holds the tabs, reports and steps (Kevin, 30 Nov 2026). */}
         {!giftReview && (view !== "review" || loaded) && <div className={nav.mobileBar}>
-          {!demo && <nav className={nav.phoneReports} aria-label="Hiring reports">{reportLinks(true)}</nav>}
           <ToolsMenu className={`${nav.mobile} ${css.stepMenu}`} panelClass={nav.phonePanel} review={view === "review"}
-            label={<span className={nav.mobileLabel}>Tools and steps<small><span aria-hidden="true">✓ </span>{step ? `${step} ${VIEWS[view]}` : VIEWS[view]}</small></span>}>
+            label={<span className={nav.mobileLabel}>{step ? `${step} ` : ""}{SHORT[view] ?? VIEWS[view]}<span className="sr-only">, hiring menu</span></span>}>
             <nav className={nav.tools} aria-label="Hiring tools">
               {workspace}
+              {!demo && reportLinks}
               <div className={nav.phoneStaff} role="group" aria-label="More tools">
                 <span className={nav.groupLabel} aria-hidden="true">More tools</span>
                 {staffTools(true)}
@@ -686,16 +705,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           </ToolsMenu>
         </div>}
       </header>}
-      {!role && <div className={`${nav.desktop} ${nav.workflowBar}`} data-layout={toolsLayout}>{workflow}</div>}
       {view !== "hr" && view !== "heads" && view !== "offer" && view !== "prescreen" && !giftReview && PURPOSE[view] && (
-        <p className={view === "overview" ? `${css.purpose} ${css.overviewPurpose}` : css.purpose}>
-          {PURPOSE[view]}
-          {view === "overview" && data && <button type="button" className={css.findCandidate} onClick={() => {
-            const input = document.getElementById("hiring-candidate-search");
-            input?.focus({ preventScroll: true });
-            input?.scrollIntoView({ block: "center", inline: "nearest" });
-          }}>Find candidate</button>}
-        </p>
+        <p className={css.purpose}>{PURPOSE[view]}</p>
       )}
       {/* A head's failed first load has its own message and retry below. */}
       {error && view !== "setup" && !prescreen && !offerLoadFailed && !(view === "heads" && !data) && (
@@ -708,20 +719,23 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           {data.workerError}
         </p>
       )}
-      {!role && data && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} />}
+      <div className={css.alertRow}>
+      {/* The Overview carries the worker and clash warnings as tags in its pipeline panel. */}
+      {!role && data && view !== "overview" && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} />}
       {!role && view !== "setup" && data && data.configProblems.length > 0 && (
         <p role="alert" className={css.alert}>
           The saved rules have a problem, so the worker has stopped. Open Rules and setup. {data.configProblems.join(" ")}
         </p>
       )}
       {/* The assessment calendar explains its own clashes and old data. */}
-      {view !== "hr" && data && (clashes.size > 0 || data.visitClashes.stale) && (
+      {view !== "hr" && view !== "overview" && data && (clashes.size > 0 || data.visitClashes.stale) && (
         <p role="alert" className={css.alert}>
           {clashes.size > 0
             ? `${clashes.size} booked visit${clashes.size === 1 ? "" : "s"} now clash${clashes.size === 1 ? "es" : ""} with a Wise class, leave or sit-in. The app did not move ${clashes.size === 1 ? "it" : "them"}. Staff must act. See the calendar under Paper test.`
             : "Wise data is old or missing, so visit clashes may not show. Check the calendar under Paper test."}
         </p>
       )}
+      </div>
       {/* Outside the main load: this tab reads its own endpoint, so it opens at once and survives a failed load. */}
       <div hidden={view !== "capacity"} className={css.viewPane}>
         <CapacityScreen active={view === "capacity"} onReport={setCapacity} />
@@ -756,11 +770,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
                 setRetrying(true);
                 load(true).then(() => {
                   setError("");
-                  // The list, or the open area when an empty list hides it on a laptop (Sol review, round 21).
-                  window.requestAnimationFrame(() => {
-                    const list = document.getElementById("hiring-list");
-                    (list && list.offsetParent !== null ? list : document.getElementById("open-item"))?.focus();
-                  });
+                  // HeadsScreen moves focus when it is drawn: its code can arrive after the data.
+                  setRetryFocus(true);
                 }).catch((e) => setError(e.message)).finally(() => setRetrying(false));
               }}>Try again</button>
               <p role="status">{retrying ? "Loading your hiring list…" : "If it fails again, ask BeGifted admin."}</p>
@@ -813,7 +824,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           setAssessmentVisit(id);
           setView("assessment", true);
         }} />}
-        {(view === "heads" || view === "mock") && <HeadsScreen data={data} head={view === "heads" ? data.viewerHead : undefined} open={linkedReview} reload={reload} />}
+        {(view === "heads" || view === "mock") && <HeadsScreen data={data} head={view === "heads" ? data.viewerHead : undefined} open={linkedReview} reload={reload} focusOnMount={retryFocus} onFocused={clearRetryFocus} />}
         {(view === "review" || view === "offer") && (
           <HiringReviewScreen key={view} data={data} offers={view === "offer"} linkedReview={linkedReview} reload={reload}
             onOpenEmailLog={openEmailLog}
@@ -838,6 +849,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               funnel={funnel}
               capacity={capacity}
               onOpen={setSelected}
+              onPaperTest={() => switchView("assessment")}
               onShow={(ids, label, opener, timingEvidence) => {
                 // An empty list shows nobody, so a zero count never opens the whole table.
                 setPreviousResults({
@@ -846,29 +858,30 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
                 });
                 showTableFilter({ ...NO_FILTER, ids: [...ids], label, timingEvidence });
               }}
-            />
-            {/* The table is the main work surface, so it sits right under the meters. The charts follow and read the same filter. */}
-            <CandidateTable
-              candidates={data.candidates}
-              funnel={funnel}
-              insights={insights}
-              ready={ready}
-              extras={extras}
-              holds={holds}
-              clashes={clashes}
-              weights={data.config.profileWeights}
-              threshold={data.config.profileThreshold}
-              filter={filter}
-              setFilter={setFilter}
-              onReturnFromFinding={filter.ids && previousResults ? () => {
-                setFilter(previousResults.filter);
-                setPreviousResults(null);
-                previousResults.opener?.focus();
-              } : undefined}
-              selected={selected}
-              onSelect={setSelected}
-              onOpenResume={openResume}
-            />
+            >
+              {/* The table is the main work surface, so it sits right under the pipeline chart. The charts follow and read the same filter. */}
+              <CandidateTable
+                candidates={data.candidates}
+                funnel={funnel}
+                insights={insights}
+                ready={ready}
+                extras={extras}
+                holds={holds}
+                clashes={clashes}
+                weights={data.config.profileWeights}
+                threshold={data.config.profileThreshold}
+                filter={filter}
+                setFilter={setFilter}
+                onReturnFromFinding={filter.ids && previousResults ? () => {
+                  setFilter(previousResults.filter);
+                  setPreviousResults(null);
+                  previousResults.opener?.focus();
+                } : undefined}
+                selected={selected}
+                onSelect={setSelected}
+                onOpenResume={openResume}
+              />
+            </OverviewAnalytics>
             <div className={css.charts}>
               <ScoreChart
                 insights={insights}
