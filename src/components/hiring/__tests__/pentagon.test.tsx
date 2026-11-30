@@ -131,14 +131,14 @@ describe("SubjectChart", () => {
     expect(html.match(/No head/g)).toHaveLength(1);
     expect(html).toMatch(/Biology<\/span><span[^>]*>No head</);
     expect(html).not.toMatch(/Physics<\/span><span[^>]*>No head</);
-    expect(html).toContain("1 subject has no interviewer");
+    expect(html).toContain(">1 no interviewer<");
     expect(html).not.toContain("amber");
     expect(html).not.toContain("sr-only");
   });
   it("shows no tag when every subject has an interviewer", () => {
     const html = chart([{ subject: "Physics", interviewers: ["Peat"] }]);
     expect(html).not.toContain("No head");
-    expect(html).toContain("Every subject has an interviewer");
+    expect(html).toContain(">All have interviewers<");
   });
 });
 

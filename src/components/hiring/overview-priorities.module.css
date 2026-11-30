@@ -33,12 +33,15 @@
 .sub em, .lateNum { color: var(--late); font-style: normal; font-weight: 650; }
 .sub em { font-size: 1.05rem; }
 .sub small { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-soft); font-size: .85rem; }
+.noLimit { grid-row: 3; z-index: 2; align-self: start; margin-top: 8px; padding: 1px 8px; border-radius: 999px; background: var(--raise); color: #faf8f4; font-size: .75rem; white-space: nowrap; }
 .undatedMark { width: 7px; height: 7px; border-radius: 1px; background: var(--undated); }
 .flow { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 /* The lit stage: its figures and longest waits sit in the river's lower right (desktop), or under it. */
 .lit { display: grid; grid-template-columns: minmax(250px, auto) minmax(0, 1fr); gap: 12px 28px; align-items: start; padding: 14px 4px 0; border-top: 1px solid var(--line-soft); }
-.lit[data-inside] { grid-row: 3; grid-template-rows: none; list-style: none; align-self: end; z-index: 3; margin: 0 0 4px 12px; padding: 14px 16px 6px; border: 1px solid var(--line-soft); border-radius: 10px; background: #141414e8; grid-template-columns: minmax(0, 1fr); }
-.lit[data-inside] .litHead { max-width: none; }
+.lit[data-inside] { grid-row: 3; grid-template-rows: none; list-style: none; align-self: end; z-index: 3; margin: 0 0 4px calc(30% / var(--span, 1)); padding: 14px 16px 6px; border: 1px solid var(--line-soft); border-radius: 10px; background: #141414e8; grid-template-columns: minmax(0, 1fr); }
+.lit[data-inside] .litHead { max-width: 340px; }
+.lit[data-inside] { grid-template-columns: minmax(250px, auto) minmax(0, 1fr); }
+.lit[data-inside] .waitList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .litHead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; max-width: 360px; }
 .litName { flex-basis: 100%; margin: 0; color: var(--film); font-size: 1rem; font-weight: 650; }
 .figure { display: flex; flex-direction: column; margin: 0; line-height: 1; }
@@ -104,7 +107,7 @@
   .heroHead h2 { font-size: 1.05rem; margin-right: auto; }
   .wide { display: none; }
   .hero .alertTag { min-height: 28px; padding: 1px 8px; font-size: .75rem; }
-  .stages { flex: none; grid-template-columns: max-content minmax(40px, 1fr) auto 2.6em; grid-template-rows: none; grid-auto-rows: 28px; column-gap: 8px; padding-top: 2px; }
+  .stages { flex: none; grid-template-columns: max-content minmax(40px, 1fr) auto 5.4em; grid-template-rows: none; grid-auto-rows: 44px; column-gap: 8px; padding-top: 2px; }
   .stages > li { grid-row: var(--i); grid-column: 1 / -1; grid-template-rows: none; grid-template-columns: subgrid; }
   .stages > li[data-focus] { border-radius: 6px; }
   .stages > .flowItem { grid-column: 2; grid-row: 1 / span var(--n); }
@@ -113,19 +116,32 @@
   .num { grid-row: 1; grid-column: 3; padding: 0; font-size: 1.3rem; justify-self: end; }
   .sub { grid-row: 1; grid-column: 4; top: 0; align-self: center; gap: 4px; padding: 0; line-height: 1; }
   .sub em { font-size: .9rem; }
-  .sub small { font-size: .75rem; }
+  .sub small { font-size: .72rem; white-space: nowrap; }
+  .sub { flex-direction: column; align-items: flex-start; gap: 0; }
   /* The lit stage: one row of figures with the action, then its longest waits. */
   .lit { grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 6px; padding-top: 6px; }
   .litHead { flex-wrap: nowrap; gap: 10px; max-width: none; }
-  .litName, .litHead .tag, .hero .allButton { display: none; }
+  .litName { display: none; }
+  .litHead { flex-wrap: wrap; }
+  .litHead .tag { order: 5; }
+  .hero .allButton { order: 6; }
   .figure b { font-size: 1.4rem; }
   .figure span { margin-top: 2px; font-size: .72rem; }
-  .litHead .heroButton { margin-left: auto; }
+  .litHead .heroButton { margin-left: auto; order: 4; }
+  .noLimit { grid-row: 1; grid-column: 4; margin: 0; align-self: center; justify-self: end; padding: 0 6px; font-size: .72rem; }
   .waitList { grid-template-columns: minmax(0, 1fr); }
   .facts { gap: 4px; }
   .facts .legend { flex-basis: 100%; margin: 0 0 4px; }
 }
-@media(max-width:400px) { .panel th,.panel td{padding:4px 3px;} .panel thead th{font-size:11px;} .panel tbody{font-size:12px;} .stages { grid-template-columns: max-content minmax(32px, 1fr) auto 2.4em; column-gap: 6px; } }
+@media(max-width:400px) { .panel th,.panel td{padding:4px 3px;} .panel thead th{font-size:11px;} .panel tbody{font-size:12px;} .stages { grid-template-columns: max-content minmax(32px, 1fr) auto 5.2em; column-gap: 6px; } }
 /* Chart colours for the light panels, scoped here: brand ink, then sand (orange stays "needs attention"). */
 .priorities { --chart-1: #141414; --chart-2: #a5916c; --chart-3: #6b6b6b; }
 .chartSlot { min-height: 190px; }
+/* 320 × 568 cannot hold ten 44 px rows under the header (568 − 175 header − 36 panel head − 50 Inspect row − 12 = 295
+   px, so 29 px a row): the stage rows are 28 px there, 44 px from 361 px up. */
+@media (max-width: 360px) { .stages { grid-auto-rows: 28px; } }
+/* The lower panels: staffing chart and table side by side, the invitations card full width under them. */
+.panels { grid-template-columns: minmax(0, 1fr); }
+.staffingBody { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px 28px; align-items: start; }
+@media (max-width: 900px) { .staffingBody { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .waitList span { white-space: normal; overflow: visible; line-height: 1.2; } }

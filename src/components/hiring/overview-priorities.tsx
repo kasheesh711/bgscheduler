@@ -78,7 +78,7 @@ const FLOW = ["#f3efe8", "#e0d6c6", "#cdbea6", "#b9a787"]; // chart-palette: pap
 
 /** Band thickness, in % of the river: the square root of the open count, with a 3% floor so a stage of 1 is still a
  *  line (the chart says "√ + floor"). A stage of 3 stays about a third of a stage of 25, as the square roots are. */
-export const bandSize = (n: number, max: number) => Math.max(3, 92 * Math.sqrt(n / max));
+export const bandSize = (n: number, max: number) => Math.max(3, 78 * Math.sqrt(n / max));
 
 /**
  * The pipeline as a river in the style of the Hiring journey sankey (funnel-chart.tsx): one band per stage, joined by
@@ -98,7 +98,7 @@ function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof c
     const a = i * 100 + 36, b = i * 100 + 64, base = edges(t)[1];
     // The part of the band between two depths, measured from its base.
     const part = (from: number, to: number) => `M${at(a, base - to)}L${at(b, base - to)}L${at(b, base - from)}L${at(a, base - from)}Z`;
-    return <g key={s.name} opacity={lit && s.name !== lit ? .8 : 1}>
+    return <g key={s.name}>
       <path d={part(0, t)} fill={`url(#ov-band-${phone ? "v" : "h"})`} />
       {unknown > 0 && <path d={part(late, late + unknown)} fill="var(--undated)" />}
       {late > 0 && <path d={part(0, late)} fill="var(--late)" />}
@@ -117,7 +117,7 @@ function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof c
     <defs>
       {/* Depth across the river: lit edges, a darker bed, as on the sankey ribbons. */}
       <linearGradient id={`ov-river-${id}`} x1="0" x2={phone ? "1" : "0"} y1="0" y2={phone ? "0" : "1"}>
-        <stop offset="0" stopColor={FLOW[1]} stopOpacity=".55" /><stop offset=".5" stopColor={FLOW[3]} stopOpacity=".22" /><stop offset="1" stopColor={FLOW[1]} stopOpacity=".5" />
+        <stop offset="0" stopColor={FLOW[1]} stopOpacity=".26" /><stop offset=".5" stopColor={FLOW[3]} stopOpacity=".1" /><stop offset="1" stopColor={FLOW[1]} stopOpacity=".24" />
       </linearGradient>
       <linearGradient id={`ov-band-${id}`} x1="0" x2={phone ? "1" : "0"} y1="0" y2={phone ? "0" : "1"}>
         <stop offset="0" stopColor={FLOW[0]} /><stop offset="1" stopColor={FLOW[2]} />
@@ -125,7 +125,7 @@ function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof c
     </defs>
     {stages.slice(1).map((s, i) => <g key={s.name}>
       <path d={ribbon(i, size(stages[i].ids.length), size(s.ids.length))} fill={`url(#ov-river-${id})`} />
-      <path d={ribbon(i, size(stages[i].ids.length), size(s.ids.length), .45)} fill={FLOW[0]} opacity=".14" />
+      <path d={ribbon(i, size(stages[i].ids.length), size(s.ids.length), .45)} fill={FLOW[0]} opacity=".06" />
     </g>)}
     {stages.map(band)}
   </svg>;
@@ -215,14 +215,15 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   const phone = usePhone();
   const [litName, setLit] = useKeptState<string | null>("overview.priorities.lit", null);
   const lit = ordered.find(s => s.name === litName) ?? stalled ?? ordered[0];
-  const label = (s: typeof stages[number]) => `${s.name}: ${s.ids.length} open${s.limit !== null ? `, ${s.overdue.length} over ${s.limit} days${s.unknown ? `, ${s.unknown} undated` : ""}` : ""}`;
+  const label = (s: typeof stages[number]) => `${s.name}: ${s.ids.length} open${s.limit !== null ? `, ${s.overdue.length} over ${s.limit} days${s.unknown ? `, ${s.unknown} undated` : ""}` : ", no overdue limit"}`;
   const inspectLit = (trigger: HTMLButtonElement) => lit && inspect(lit.overdue.length
     ? { title: `Overdue in ${lit.name}`, description: `Confirmed waits longer than ${lit.limit} days in the current stage.`, ids: lit.overdue, wait: true }
     : { title: lit.name, description: "Loaded candidates currently in this stage.", ids: lit.ids, wait: lit.limit !== null }, trigger);
   // The lit stage's candidates, longest wait first: the same ids the stage filter puts in the table.
   const waiting = lit ? [...lit.ids].sort((a, b) => (report.byCandidate[b].importDateOnly ? -1 : report.byCandidate[b].daysInStage)
     - (report.byCandidate[a].importDateOnly ? -1 : report.byCandidate[a].daysInStage)) : [];
-  const shown = waiting.slice(0, phone ? 5 : 9);
+  // Desktop shows the six longest waits beside the figures (two columns of three, full names), the phone five.
+  const shown = waiting.slice(0, phone ? 5 : 6);
   const days = (id: string) => report.byCandidate[id].importDateOnly ? "–" : `${roundTo(report.byCandidate[id].daysInStage, 1)}d`;
   const old = ordered.some(s => shortName(s.name).old);
   const warning = workerWarning(data.config.enabled, data.workerAt, now);
@@ -230,8 +231,8 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   // Desktop: the lit stage's waits sit in the river's lower right, from the first column after which every band (and
   // its overdue figure) stays in the top half. With no such run of four columns, they sit under the river.
   const sizes = ordered.map(s => bandSize(s.ids.length, max));
-  const tail = ordered.findIndex((_, i) => i >= 2 && i <= ordered.length - 4 && sizes.slice(i - 1).every((t, j) => t <= (j ? 50 : 62)));
-  const litStyle = !phone && tail > 0 ? { gridColumn: `${tail + 1} / -1` } as CSSProperties : undefined;
+  const tail = ordered.findIndex((_, i) => i >= 1 && i <= ordered.length - 4 && sizes.slice(i).every(t => t <= 52));
+  const litStyle = !phone && tail > 0 ? { gridColumn: `${tail + 1} / -1`, "--span": ordered.length - tail } as CSSProperties : undefined;
   // Inside the stage list it is a list item, so the list holds only items.
   const LitTag = litStyle ? "li" : "div";
   const litBlock = lit && <LitTag className={css.lit} data-inside={litStyle ? "" : undefined} style={litStyle} aria-live="polite">
@@ -251,13 +252,13 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
       </button></li>)}
     </ul>
   </LitTag>;
-  const legend = <p className={css.legend}><span><i className={css.late} aria-hidden />Overdue</span>{undated > 0 && <span><i className={css.undated} aria-hidden />Undated</span>}
+  const legend = <p className={css.legend}><span><i className={css.late} aria-hidden />Overdue</span>
     {old && <span><span aria-hidden>◇</span> old flow</span>}<span className={css.tag}>√ + floor</span></p>;
   return <>
   <section className={`${frame} ${css.priorities}`} aria-label="Hiring priorities">
     <div className={css.hero}>
       <header className={css.heroHead}>
-        <h2 id="ov-now">Pipeline</h2>
+        <h2 id="ov-now" className="sr-only">Pipeline</h2>
         {warning && <span className={css.alertTag} role="note" aria-label={`Worker last ran ${workerAgo(data.workerAt, now)}`}>Worker · {workerAgo(data.workerAt, now).replace(/ ago$/, "")}</span>}
         {(clashCount > 0 || data.visitClashes.stale) && <button type="button" className={css.alertTag} onClick={onPaperTest}
           aria-label={clashCount ? `${clashCount} clash${clashCount === 1 ? "" : "es"} → Paper test: ${count(clashCount, "booked visit")} clash with Wise, staff must act` : "Clash data old → Paper test: Wise data is old or missing"}>
@@ -274,10 +275,11 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
             <button type="button" className={css.stage} aria-label={label(s)} aria-pressed={s === lit} onClick={() => setLit(s.name)}>
               <span className={css.stageName}>{main}{old && <span aria-hidden> ◇</span>}</span>
               <b className={css.num}>{s.ids.length}</b>
-              {(s.overdue.length > 0 || quiet) && <span className={css.sub} aria-hidden style={phone ? undefined : { "--t": `${2 + sizes[i]}%` } as CSSProperties}>
+              {(s.overdue.length > 0 || quiet) && <span className={css.sub} style={phone ? undefined : { "--t": `${2 + sizes[i]}%` } as CSSProperties}>
                 {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
-                {quiet && <small><i className={css.undatedMark} />{s.unknown}</small>}
+                {quiet && <small><i className={css.undatedMark} />{s.unknown} undated</small>}
               </span>}
+              {s.limit === null && (s.key === "new" || s.key.startsWith("new ") || s.key === "review") && <small className={css.noLimit}>no limit</small>}
             </button>
           </li>;
         })}
@@ -299,6 +301,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
           <li><b>√ + floor</b>: each band grows with the square root of its count, with a thin floor so a stage of 1 still shows; the numerals are exact.</li>
           <li><b>◇ old flow</b>: rows from the old tracker flow that still need a decision.</li>
           <li><b>How need and supply are measured.</b> Need is the Capacity estimate for the next four weeks of busy teaching hours. Applicants list the subject. Booked candidates have a confirmed paper booking for it and are in Onsite booked. The gap is need minus booked, down to zero. A booking still requires assessment. Subjects can overlap. A stale or unmeasured need is unknown.</li>
+          <li><b>Evidence in profiles.</b> Each share divides “Met” results by all recorded results for that criterion, over the loaded profiles. <b>Subject supply</b> counts candidates who list the subject in every stage except Stopped, Hired and Rejected (it includes No reply, No booking and Soft rejected); Paper passed counts those with a recorded pass in the subject. Selecting a subject shows its records under the current table filters.</li>
           <li><b>What the invitation comparison measures.</b> Each week counts the initial pre-screen invitations marked sent for loaded candidates, in Bangkok weeks. A bulk import records when a row entered the system, so it cannot establish applications, conversions or waiting times for that week.</li>
         </ul></NotesPopover>
       </div>
@@ -310,6 +313,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
       <section className={css.panel} aria-labelledby="subject-coverage">
         <h3 id="subject-coverage">Staffing by subject</h3>
         <p className={css.note}>{capacity ? <>Need · {dateLabel(instant(capacity.from,0))}–{dateLabel(instant(capacity.to,0))}{capacity.stale && " · capacity stale"}</> : "Capacity unavailable"}</p>
+        <div className={css.staffingBody}>
         <StaffingChart rows={subjects.map(s => ({ subject: s.name, need: s.hire, booked: s.booked.length }))} />
         <table><thead><tr><th>Subject</th><th>Need</th><th>Applicants</th><th>Booked</th><th>Gap</th></tr></thead><tbody>
           {subjects.map(s => <tr key={s.name} data-gap={s === gap ? "" : undefined}>
@@ -320,6 +324,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
             <td>{s.gap ?? "–"}</td>
           </tr>)}
         </tbody></table>
+        </div>
       </section>
       <section className={css.panel} aria-labelledby="weekly-sends">
         <h3 id="weekly-sends">Pre-screen invitations sent</h3>

@@ -912,3 +912,8 @@
 .surface[data-view="overview"] { --accent-text: #141414; }
 @media (max-width: 760px) { .surface[data-view="overview"] .topbar { padding-block: 4px; } }
 @media (max-width: 760px) { :global(#candidate-table) :is(.holdNote, .pillNote, .pill) { white-space: normal; overflow-wrap: anywhere; } }
+.panelTags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.panelTags span { padding: 1px 8px; border-radius: 999px; background: var(--tint); color: #4a4a4a; font-size: .75rem; white-space: nowrap; }
+/* Phone: the table's chips are a compact grid, several to a row, each a 44 px target. */
+@media (max-width: 760px) { :global(#candidate-table) .tableTools .tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 0 10px; } }
+@media (max-width: 760px) { :global(#candidate-table) .tabs button { white-space: normal; text-align: left; } }
