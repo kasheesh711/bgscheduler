@@ -82,7 +82,7 @@ export function AtsOutcomes({ initialReport }: { initialReport: Report }) {
       <AtsTitle />
       <p className={s.figures}>
         <span role="status">{state === "stale" ? <strong>Refresh failed </strong> : state === "checking" ? <strong>Checking… </strong> : null}
-          <b>{bangkokReadTime(report.checkedAt)}</b> BKK</span><em className={s.chip}>auto 1 min</em></p>
+          <b>{bangkokReadTime(report.checkedAt)}</b> BKK</span><em className={s.chip} aria-label="Updates every minute">↻ 1 min</em></p>
       <button type="button" className={s.refresh} disabled={state === "checking"} onClick={refresh}
         aria-label={(state === "stale" ? "Retry refresh" : "Refresh now") + ", updates every minute"}>
         <RefreshCw size={15} aria-hidden="true" /></button>

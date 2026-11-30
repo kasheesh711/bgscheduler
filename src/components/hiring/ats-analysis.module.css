@@ -324,3 +324,41 @@
   .ranks { grid-template-rows: auto repeat(var(--n), 19px) 0; grid-template-columns: minmax(2.6em, max-content) 45% minmax(0, 1fr); }
   .hero { padding: 8px 10px; gap: 8px; }
 }
+/* Round 5: "orange = problem". The misplaced are orange and the finding is a numeral; the rest are quiet paper or
+   grey; a thin ink edge keeps crossing ribbons apart. */
+.finding { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+.finding b { color: #ff7518; font-size: clamp(2.2rem, 3vw, 2.8rem); font-weight: 650; line-height: 1; letter-spacing: -.04em; }
+.finding span { color: var(--soft); font-size: .9rem; }
+.decision::before { content: none; }
+.passRibbon { fill: #e8e2d6; fill-opacity: .42; stroke: #141414; stroke-width: .8; vector-effect: non-scaling-stroke; }
+.failRibbon { fill: #8c877f; fill-opacity: .4; stroke: #141414; stroke-width: .8; vector-effect: non-scaling-stroke; }
+.missRibbon { fill: #ff7518; fill-opacity: .78; stroke: #141414; stroke-width: .8; vector-effect: non-scaling-stroke; }
+.legend .pass { background: #e8e2d6; opacity: .7; }
+.legend .fail { opacity: .7; }
+/* Whole names at 1440: 12 px names in wider name columns. */
+.rankLeft .longName, .rankRight .longName { font-size: .75rem; }
+@media (min-width: 761px) { .ranks { grid-template-columns: minmax(0, 14rem) minmax(46%, 1fr) minmax(0, 14rem); } .rankLeft > span, .rankRight > span { overflow: visible; text-overflow: clip; } }
+.table tbody th, .table .link { overflow-wrap: normal; word-break: normal; }
+.rs small { white-space: normal; }
+.jumps { display: grid; grid-template-columns: repeat(6, max-content); }
+@media (max-width: 760px) {
+  .rankRight > .longName { display: none; }
+  .rankRight > .shortName { display: inline; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .table tbody th > .longName { display: none; }
+  .table tbody th > .shortName { display: inline; }
+  /* The ATS side's rows keep a 44 px hit area over their thin rows. */
+  .rankLeft { position: relative; z-index: 1; height: 44px; margin: -7px 0; align-self: center; }
+  .jumps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hero .legend { display: flex; }
+}
+@media (max-width: 360px) {
+  .rankLeft { margin: -12px 0; }
+  .hero .legend { display: flex; flex-wrap: nowrap; gap: 8px; font-size: .7rem; margin: 2px 0 0; }
+  .rankHead span:last-child { white-space: nowrap; }
+}
+/* A long name takes a second line at 1440 rather than end in "…" or run into its score. */
+@media (min-width: 761px) {
+  .rankLeft, .rankRight { white-space: normal; }
+  .rankLeft .longName, .rankRight .longName { white-space: normal; overflow-wrap: normal; line-height: 1.15; }
+}
+@media (max-width: 760px) { .rankRight > .shortName { font-size: .7rem; } }

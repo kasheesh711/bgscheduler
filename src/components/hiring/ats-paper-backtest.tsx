@@ -19,7 +19,9 @@ export function Legend({ items }: { items: [string, string][] }) {
   return <p className={s.legend}>{items.map(([cls, label]) => <span key={label}><i className={s[cls]} aria-hidden="true" />{label}</span>)}</p>;
 }
 
-type Rank = { id: string; name: string; score: number; mark: number; verdict: "pass" | "fail" | "none" };
+type Rank = { id: string; name: string; score: number; saved: number; mark: number; verdict: "pass" | "fail" | "none" };
+/** Misplaced by the live rule: saved ATS at or over the cutoff but failed the paper, or under it but passed. */
+const isMisplaced = (r: Rank, cutoff: number) => r.verdict !== "none" && (r.saved >= cutoff) !== (r.verdict === "pass");
 
 /** A short form for narrow columns: the first name's initial and the rest ("M. Jane Watson"), so names that share a
  *  first word stay apart; the full name is the row's accessible name. */
@@ -42,7 +44,7 @@ function RankRibbons({ rows, cutoff, scoreLabel }: { rows: Rank[]; cutoff: numbe
   const n = rows.length, line = left.filter(r => r.score >= cutoff).length;
   const ribbon = (y0: number, y1: number, t: number) =>
     `M0 ${y0 - t}C38 ${y0 - t} 62 ${y1 - t} 100 ${y1 - t}L100 ${y1 + t}C62 ${y1 + t} 38 ${y0 + t} 0 ${y0 + t}Z`;
-  const misplaced = (r: Rank) => r.verdict !== "none" && (r.score >= cutoff) !== (r.verdict === "pass");
+  const misplaced = (r: Rank) => isMisplaced(r, cutoff);
   // Up and down step through the people on the ATS side.
   const step = (event: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const next = event.key === "ArrowDown" ? i + 1 : event.key === "ArrowUp" ? i - 1 : null;
@@ -56,7 +58,7 @@ function RankRibbons({ rows, cutoff, scoreLabel }: { rows: Rank[]; cutoff: numbe
       data-on={active === r.id ? "" : undefined} style={{ gridRow: i + 2 }}
       aria-label={`${r.name}: ${scoreLabel} ${decimal.format(r.score)}, rank ${i + 1}; paper ${decimal.format(r.mark)}%, rank ${place.get(r.id)! + 1}, ${r.verdict}${misplaced(r) ? ", misplaced by the cutoff" : ""}`}
       onMouseEnter={() => setActive(r.id)} onFocus={() => setActive(r.id)} onBlur={() => setActive(null)} onKeyDown={event => step(event, i)}>
-      <span>{shortName(r.name)}</span><b>{decimal.format(r.score)}</b></button>)}
+      <span className={s.longName}>{r.name}</span><b>{decimal.format(r.score)}</b></button>)}
     {line === n && <i className={s.rankCutEnd} style={{ gridRow: n + 2 }} aria-hidden="true" />}
     <svg className={s.rankFlow} viewBox={`0 0 100 ${n * 10}`} preserveAspectRatio="none" aria-hidden="true">
       <defs><linearGradient id="ats-pass" x1="0" x2="1" y1="0" y2="0">
@@ -68,7 +70,7 @@ function RankRibbons({ rows, cutoff, scoreLabel }: { rows: Rank[]; cutoff: numbe
       <line x1="0" x2="14" y1={line * 10} y2={line * 10} className={s.cutLine} />
     </svg>
     {right.map((r, i) => <p key={r.id} className={s.rankRight} data-verdict={r.verdict} data-misplaced={misplaced(r) ? "" : undefined} data-on={active === r.id ? "" : undefined} style={{ gridRow: i + 2 }}>
-      <b>{decimal.format(r.mark)}</b><span>{shortName(r.name)}</span></p>)}
+      <b>{decimal.format(r.mark)}</b><span className={s.longName}>{r.name}</span><span className={s.shortName} aria-hidden="true">{shortName(r.name)}</span></p>)}
   </div>;
 }
 
@@ -85,7 +87,7 @@ export function PaperBacktest({ report }: { report: Report }) {
   const savedAbove = atCutoff(false), trialAbove = atCutoff(true);
   const passes = (list: typeof savedAbove) => list.filter(p => verdicts.get(p.id) === "pass").length;
   const tuned = replay && fit !== null;
-  const ranks: Rank[] = b.pairs.map(p => ({ id: p.id, name: p.name, score: tuned ? replayed.get(p.id)! : p.saved, mark: p.mark,
+  const ranks: Rank[] = b.pairs.map(p => ({ id: p.id, name: p.name, score: tuned ? replayed.get(p.id)! : p.saved, saved: p.saved, mark: p.mark,
     verdict: verdicts.get(p.id) ?? "none" }));
   const decision = fit?.mae != null && fit.savedMae != null && fit.mae > fit.savedMae ? "Keep saved weights"
     : fit && fit.bestR > (fit.savedR ?? -2) + 1e-9 ? "Keep saved weights · trial in parallel" : "Keep saved weights";
@@ -104,7 +106,9 @@ export function PaperBacktest({ report }: { report: Report }) {
           : <p className={s.calm}>No paired candidates yet</p>}
       </div>
       <div className={s.heroSide}>
-        <p className={s.decision} data-label="Decision" aria-label={"Weight decision for next month: " + decision}>
+        {/* The finding: how many of the paired candidates the saved cutoff sorts the wrong way. */}
+        <p className={s.finding}><b>{ranks.filter(r => isMisplaced(r, report.threshold)).length}</b><span>of {n} misplaced</span></p>
+        <p className={s.decision} aria-label={"Weight decision for next month: " + decision}>
           <b>{decision.split(" · ")[0]}</b>{decision.split(" · ").slice(1).map(part => <em key={part} className={s.n}>{part}</em>)}</p>
         {fit ? <div className={s.rs} role="group" aria-label="Correlation shown on the plot">
           {[{ label: "Saved r", name: "Saved r", r: fit.savedR, trial: false }, { label: "Replay r", name: "Best replay r", r: fit.bestR, trial: true }].map(item =>
@@ -114,7 +118,7 @@ export function PaperBacktest({ report }: { report: Report }) {
               {item.trial && <small>{fit.tried.toLocaleString("en-US")} checked · {fit.ties.toLocaleString("en-US")} tied</small>}
             </button>)}
         </div> : <p className={s.calm}>{n < 3 ? "Need 3+ paired sitters" : "Too little variation"}</p>}
-        <div className={s.tags}><em>r −1 to +1</em><em>ties: nearest saved</em><em>compare next cohort</em><em>scores may differ</em>
+        <div className={s.tags}><em>r −1 to +1</em><em>ties: nearest saved</em><em>scores may differ</em>
           <NotesPopover align="end"><ul>
             <li><b>Replay search.</b> It maximizes Pearson’s r across five-point weight allocations totaling 100, with the saved work-rights deduction and a zero floor, and replays current résumé evidence. Among ties it keeps the weights closest to the saved rule. Actual scores used before the paper may differ.</li>
             <li><b>Paper %</b> is each person’s average settled subject paper; only candidates who reached testing have one. <b>Misplaced</b> (orange): at or over the cutoff but failed the paper, or under it but passed.</li>
@@ -123,7 +127,7 @@ export function PaperBacktest({ report }: { report: Report }) {
             <li>Record the saved and replay scores before each new written paper, and compare their correlations on the next cohort before changing invitations.</li>
           </ul></NotesPopover></div>
         {fit && <div className={s.heroWeights}>
-          <div className={s.heroHead}><h3>Weight changes</h3><Legend items={[["a", "Saved"], ["b", "Replay"]]} /></div>
+          <div className={s.heroHead}><h3>Weights</h3><Legend items={[["a", "Saved"], ["b", "Replay"]]} /></div>
           {moved.length ? <WeightBars rows={changes} className={s.heroBars} /> : <p>Keep all seven weights</p>}
         </div>}
       </div>
@@ -156,7 +160,7 @@ export function PaperBacktest({ report }: { report: Report }) {
         <div className={s.cardHead}><h3>Paired sitters</h3>{nTag}</div>
         <table className={s.table}>
           <thead><tr><th scope="col">Candidate</th><th scope="col">Subjects</th><th scope="col">Saved</th><th scope="col">Replay</th><th scope="col">Paper %</th></tr></thead>
-          <tbody>{b.pairs.map(p => <tr key={p.id}><th scope="row">{p.name}</th><td className={s.wrap}>{p.subjects.join(", ")}</td>
+          <tbody>{b.pairs.map(p => <tr key={p.id}><th scope="row"><span className={s.longName}>{p.name}</span><span className={s.shortName} aria-hidden="true">{shortName(p.name)}</span></th><td className={s.wrap}>{p.subjects.join(", ")}</td>
             <td>{decimal.format(p.saved)}</td><td>{replayed.has(p.id) ? decimal.format(replayed.get(p.id)!) : "—"}</td><td>{decimal.format(p.mark)}</td></tr>)}</tbody></table>
       </div>}
       <p className={s.foot}><em>{b.paperCount} papers</em><em>{n + b.missingAts} sitters</em><em>{n} with ATS</em><em>{b.missingAts} no ATS</em>
