@@ -14,7 +14,7 @@ import { startTestDb, stopTestDb } from "@/tests/integration/db-helper";
 import { type Database } from "@/lib/db";
 import * as s from "@/lib/db/schema";
 import { configSchema, HiringError, type HiringConfig, type Slot } from "../model";
-import { bookingToken } from "../tokens";
+import { bookingToken, readBookingToken } from "../tokens";
 import { resumePath } from "../resume-files";
 import { submitOnboarding, onboardingView, linkOnboardingLine, updateOnboarding } from "../onboarding";
 import { deliverExpertsAlerts, recordExpertsEvent, updateExperts } from "../experts";
@@ -762,11 +762,12 @@ describe("hiring workflow persistence", () => {
   describe("one-visit booking", () => {
     const LINE = "https://line.me/R/ti/p/@699fovgg";
     const LINK = new Date("2026-11-30T00:00:00Z");
-    const EXAM = "2026-11-02T03:00:00.000Z";
+    // 11:00 Bangkok: a 10:00 exam puts the mock at 12:15, and no mock touches 12:00-13:00 (85fbf783, 25 Nov 2026).
+    const EXAM = "2026-11-02T04:00:00.000Z";
     // The mock starts 15 minutes after the exam ends (VISIT_GAP_MINUTES).
-    const MOCK = "2026-11-02T05:15:00.000Z";
-    const MOCK_END = "2026-11-02T06:15:00.000Z";
-    const EXAM_TUE = "2026-11-03T03:00:00.000Z";
+    const MOCK = "2026-11-02T06:15:00.000Z";
+    const MOCK_END = "2026-11-02T07:15:00.000Z";
+    const EXAM_TUE = "2026-11-03T04:00:00.000Z";
     const week = [null, ...Array.from({ length: 5 }, () => ({ start: "10:00", end: "16:00" })), null];
     const peat = { canonicalKey: "Peat", email: "peat@example.com", subjects: ["Mathematics", "Physics"], fallbackWeek: week };
     const ek = { canonicalKey: "Ek", email: "ek@example.com", subjects: ["Mathematics", "Physics"], fallbackWeek: week };
@@ -892,7 +893,7 @@ describe("hiring workflow persistence", () => {
       const row = await invited();
       await bookVisit(link(row), choice(), db);
       const [exam, mock] = await rowsOf(row.id);
-      expect([exam.kind, exam.startTime.toISOString(), exam.endTime.toISOString(), exam.interviewerKey]).toEqual(["paper", EXAM, "2026-11-02T05:00:00.000Z", null]);
+      expect([exam.kind, exam.startTime.toISOString(), exam.endTime.toISOString(), exam.interviewerKey]).toEqual(["paper", EXAM, "2026-11-02T06:00:00.000Z", null]);
       expect([mock.kind, mock.startTime.toISOString(), mock.endTime.toISOString(), mock.interviewerKey]).toEqual(["mock", MOCK, MOCK_END, "Peat"]);
       expect(exam.visitId).toBeTruthy();
       expect(mock.visitId).toBe(exam.visitId);
@@ -1157,9 +1158,9 @@ describe("hiring workflow persistence", () => {
       const jobs = (await jobsOf(row.id)).filter((j) => j.bookingId);
       expect(jobs.map((j) => j.kind).sort()).toEqual(["calendar", "calendar", "email", "line"]);
       const text = String(jobs.find((j) => j.kind === "email")!.payload.text);
-      expect(text).toContain("10:00");
-      expect(text).toContain("12:15");
+      expect(text).toContain("11:00");
       expect(text).toContain("13:15");
+      expect(text).toContain("14:15");
       expect(text).toContain("Mock teaching, if you pass:");
       expect(text).toContain("3. We grade your test");
       expect(text).toContain("What to bring:");
@@ -1274,6 +1275,8 @@ describe("hiring workflow persistence", () => {
       const { queued } = await saveBriefDecision(token, no, db);
       await expect(saveBriefDecision(token, no, db)).rejects.toMatchObject({ status: 404 });
       expect((await jobsOf(row.id)).filter((job) => job.payload.workflowStage === "rejected")).toMatchObject([{ key: queued }]);
+      // A rejection waits until 18:00 Bangkok that day (5df1aeef, 26 Nov 2026).
+      vi.setSystemTime(new Date("2026-11-02T11:00:00Z"));
       expect(await deliverOutbox(db, (await settings(db)).config, 20, true)).toBe(1);
       expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: row.email }));
       expect((await read(row.id)).stage).toBe("rejected");
@@ -1338,7 +1341,7 @@ describe("hiring workflow persistence", () => {
       expect((await rowsOf(row.id)).map((booking) => booking.kind)).toEqual(["paper"]);
       // A paper-only booking keeps a paper-only Move link, though new invitations use the paired kind.
       const moveToken = String((await jobsOf(row.id)).find((j) => j.kind === "email" && j.bookingId)!.payload.text).match(/\/hiring\/book\/([\w.-]+)/)![1];
-      expect(JSON.parse(Buffer.from(moveToken.split(".")[0], "base64url").toString()).kind).toBe("paper-visit");
+      expect(readBookingToken(moveToken).kind).toBe("paper-visit");
       vi.setSystemTime(paper.endTime);
       await expect(click(row.id, "paper_pass")).rejects.toThrow(/passing paper/);
       const [file] = await db.insert(s.hiringAssessmentFiles).values({ candidateId: row.id, subject: "Mathematics",
@@ -1517,7 +1520,7 @@ describe("hiring workflow persistence", () => {
       expect([exam.kind, mock.kind]).toEqual(["paper", "mock"]);
       const view = await briefView(token, db, now);
       expect(view).toMatchObject({ name: row.name, subject: "Mathematics", interviewer: "Peat", answers: pre, resume: null });
-      expect(view.exam).toContain("10:00");
+      expect(view.exam).toContain("11:00");
       // No contact details and no scores reach the interviewer's page.
       expect(JSON.stringify(view)).not.toMatch(/@example\.com|criteria|score/i);
       expect(await briefCandidateId(token, db, now)).toBe(row.id);
@@ -1593,11 +1596,11 @@ describe("hiring workflow persistence", () => {
       expect((await read(row.id)).stage).toBe("onsite_booked");
       await deliverOutbox(db, base);
       expect(sendEmail).toHaveBeenCalledTimes(1);
-      // The head can tell which of two mocks moved: it prints the old 12:15 and the new time.
+      // The head can tell which of two mocks moved: it prints the old 13:15 and the new time.
       const moved = vi.mocked(pushLineTextMessage).mock.calls[0][0].text;
       expect(moved).toMatch(/moved/i);
-      expect(moved).toContain("Old time (cancelled): Mon 2 Nov, 12:15");
-      expect(moved).toContain("\nTue 3 Nov, 12:15–");
+      expect(moved).toContain("Old time (cancelled): Mon 2 Nov, 13:15");
+      expect(moved).toContain("\nTue 3 Nov, 13:15–");
       expect(vi.mocked(deliverCalendar).mock.calls.filter((c) => c[4] === true)).toHaveLength(2);
       // The moved notice carries a new candidate page link, and the old one has ended.
       expect(briefOf(moved)).not.toBe(oldBrief);
@@ -1637,32 +1640,32 @@ describe("hiring workflow persistence", () => {
       const row = await invited();
       await bookVisit(link(row), choice(), db);
       await bookVisit(link(row), choice(EXAM_TUE, { move: true }), db);
-      await expect(bookVisit(link(row), choice("2026-11-04T03:00:00.000Z", { move: true }), db)).rejects.toThrow(LINE);
+      await expect(bookVisit(link(row), choice("2026-11-04T04:00:00.000Z", { move: true }), db)).rejects.toThrow(LINE);
       const view = await visitView(link(row), db);
       expect(view.notice).toContain(LINE);
       expect(view.slots).toEqual([]);
 
       const late = await invited();
-      await bookVisit(link(late), choice("2026-11-04T03:00:00.000Z"), db);
-      // Tuesday 11:00 Bangkok: 23 hours before Wednesday's exam.
-      vi.setSystemTime(new Date("2026-11-03T04:00:00Z"));
-      await expect(bookVisit(link(late), choice("2026-11-05T03:00:00.000Z", { move: true }), db)).rejects.toThrow(LINE);
+      await bookVisit(link(late), choice("2026-11-04T04:00:00.000Z"), db);
+      // Tuesday 12:00 Bangkok: 23 hours before Wednesday's exam.
+      vi.setSystemTime(new Date("2026-11-03T05:00:00Z"));
+      await expect(bookVisit(link(late), choice("2026-11-05T04:00:00.000Z", { move: true }), db)).rejects.toThrow(LINE);
       expect((await visitView(link(late), db)).canMove).toBe(false);
       // At exactly 24 hours the move is still allowed.
-      vi.setSystemTime(new Date("2026-11-03T03:00:00Z"));
+      vi.setSystemTime(new Date("2026-11-03T04:00:00Z"));
       expect((await visitView(link(late), db)).canMove).toBe(true);
     });
     it("keeps a booked link valid until the visit starts, past the unbooked expiry", async () => {
       const booked = await invited();
-      await bookVisit(link(booked), choice("2026-11-06T03:00:00.000Z"), db);
+      await bookVisit(link(booked), choice("2026-11-06T04:00:00.000Z"), db);
       const unbooked = await invited({}, new Date("2026-10-24T00:00:00Z"));
       // Seven days after the send: the worker has not run, and the unbooked link is closed all the same.
       await expect(visitView(link(unbooked), db)).rejects.toThrow(LINE);
       await expect(bookVisit(link(unbooked), choice(EXAM_TUE), db)).rejects.toThrow(LINE);
       // Booked: open just before the start, closed at the start.
-      vi.setSystemTime(new Date("2026-11-06T02:59:00Z"));
+      vi.setSystemTime(new Date("2026-11-06T03:59:00Z"));
       expect((await visitView(link(booked), db)).visit).not.toBeNull();
-      vi.setSystemTime(new Date("2026-11-06T03:00:00Z"));
+      vi.setSystemTime(new Date("2026-11-06T04:00:00Z"));
       await expect(visitView(link(booked), db)).rejects.toThrow(LINE);
     });
     it("offers only times inside the link's 30-day life, so a booked link outlives the wait to the visit", async () => {
@@ -1888,9 +1891,9 @@ describe("hiring workflow persistence", () => {
       // A no-show waits for the start, then frees the head's weekly place.
       await bookVisit(link(other), choice(), db);
       await expect(click(other.id, "mark_no_show")).rejects.toThrow(/not started/);
-      vi.setSystemTime(new Date("2026-11-02T03:30:00Z"));
+      vi.setSystemTime(new Date("2026-11-02T04:30:00Z"));
       await expect(click(other.id, "cancel_visit")).rejects.toThrow(/started/);
-      await click(other.id, "mark_no_show", [], "Did not arrive at 10:00");
+      await click(other.id, "mark_no_show", [], "Did not arrive at 11:00");
       expect((await rowsOf(other.id)).map((b) => b.status)).toEqual(["no_show", "no_show"]);
       expect((await read(other.id)).stage).toBe("no_booking");
       // Only the mock is still ahead, so only it loses its calendar event.
@@ -2258,7 +2261,7 @@ describe("hiring workflow persistence", () => {
         await setVisit({ onsiteLimits: { perWeek: 3, unbooked: 0, perHeadPerWeek: 2, perSubject: 2 } });
         await expect(click(open.id, "invite_onsite")).rejects.toThrow(/invited, not booked/);
         await setVisit();
-        expect(await releaseQueues(db)).toEqual({ preScreen: 0, onsite: 0 });
+        expect(await releaseQueues(db)).toEqual({ preScreen: 0, onsite: 0, softRejected: 0, broughtBack: 0 });
         expect((await read(open.id)).stage).toBe("stopped");
         // A later first-invitation click after this one still cannot repeat.
         await click(open.id, "invite_onsite");
@@ -2751,8 +2754,9 @@ describe("hiring workflow persistence", () => {
       profileThreshold: 85,
       profileWeights: {
         ...config.profileWeights,
-        curriculum: 10,
-        teaching: 30,
+        // 10 from curriculum to teaching, so the total stays 100.
+        curriculum: config.profileWeights.curriculum - 10,
+        teaching: config.profileWeights.teaching + 10,
       },
     };
     // Importing the accepted answer for the first time raised the revision.

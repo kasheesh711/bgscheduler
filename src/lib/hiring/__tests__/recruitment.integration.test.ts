@@ -34,6 +34,8 @@ beforeEach(async () => {
   await db.insert(s.hiringSettings).values({ config, updatedBy: "test" });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+// A new row's next_attempt_at is the database default, the real clock, which is after the fake `now`. Make new rows due now.
+const due = () => db.update(s.hiringRecruitmentDeliveries).set({ nextAttemptAt: now }).where(eq(s.hiringRecruitmentDeliveries.attempts, 0));
 async function candidate(name = "Candidate", email: string | null = `${name.toLowerCase().replace(/\W/g, "")}@example.com`) {
   const [row] = await db.insert(s.hiringCandidates).values({ name, email, subjects: ["Mathematics"] }).returning(); return row;
 }
@@ -59,11 +61,13 @@ it("requires an admin in the exact group, then binds without changing hiring swi
 it("queues each mock notice once and suppresses a cancelled booking's old notice", async () => {
   const b = await mock();
   await queueRecruitmentMock(db, b, "booked"); await queueRecruitmentMock(db, b, "booked");
+  await due();
   expect(await deliverRecruitment(db)).toBe(1);
   expect(await deliverRecruitment(db)).toBe(0);
   expect(pushLineTextMessage).toHaveBeenCalledWith(expect.objectContaining({ to: groupId, tutorBot: true, text: "🧑‍🏫 Mock teaching booked\nCandidate · Mathematics\nTue 17 Nov, 10:00–11:00 · Head: Peat\ncandidate@example.com" }));
   await queueRecruitmentMock(db, b, "moved", new Date("2026-11-16T10:00:00+07:00"));
   await endVisit(db, [b], "cancelled", now);
+  await due();
   expect(await deliverRecruitment(db)).toBe(1);
   expect(vi.mocked(pushLineTextMessage).mock.calls.at(-1)?.[0].text).toContain("cancelled");
   const rows = await db.select().from(s.hiringRecruitmentDeliveries);
@@ -71,6 +75,7 @@ it("queues each mock notice once and suppresses a cancelled booking's old notice
 });
 it("retries with the same key and stops uncertain sends after the retry window", async () => {
   const b = await mock(); await queueRecruitmentMock(db, b, "booked");
+  await due();
   vi.mocked(pushLineTextMessage).mockRejectedValueOnce(new Error("connection lost"));
   expect(await deliverRecruitment(db)).toBe(0);
   const first = vi.mocked(pushLineTextMessage).mock.calls[0][0].retryKey;
@@ -78,6 +83,7 @@ it("retries with the same key and stops uncertain sends after the retry window",
   expect(await deliverRecruitment(db, new Date())).toBe(1);
   expect(vi.mocked(pushLineTextMessage).mock.calls[1][0].retryKey).toBe(first);
   await queueRecruitmentMock(db, b, "moved", now);
+  await due();
   await db.update(s.hiringRecruitmentDeliveries).set({ firstAttemptAt: new Date(now.getTime() - 24 * 3600000) }).where(eq(s.hiringRecruitmentDeliveries.notice, "moved"));
   expect(await deliverRecruitment(db, new Date())).toBe(0);
   expect((await db.select().from(s.hiringRecruitmentDeliveries).where(eq(s.hiringRecruitmentDeliveries.notice, "moved")))[0].status).toBe("uncertain");
@@ -128,12 +134,15 @@ it("queues one Bangkok morning digest with only confirmed calls that day", async
 });
 it("shows None for empty sections and sends nothing when paused or the group changes", async () => {
   await queueRecruitmentWeekly(db, now);
+  await due();
   const [row] = await db.select().from(s.hiringRecruitmentDeliveries);
   expect(row.message.match(/None/g)).toHaveLength(2);
   await db.update(s.hiringSettings).set({ config: { ...config, deliveryEnabled: false } });
   expect(await deliverRecruitment(db)).toBe(0);
   await db.update(s.hiringSettings).set({ config: { ...config, recruitmentLineGroupId: "C" + "3".repeat(32) } });
   expect(await deliverRecruitment(db)).toBe(0); expect(pushLineTextMessage).not.toHaveBeenCalled();
+  // The group check, not the clock, stopped it.
+  expect((await db.select().from(s.hiringRecruitmentDeliveries))[0].status).toBe("cancelled");
 });
 
 it("announces an invitation only after Gmail accepts it, once across delivery retries", async () => {
