@@ -27,7 +27,7 @@ const TEN = "2026-12-02T03:00:00.000Z";
 // Thursday 3 December 10:00 and 10:30: more than 24 hours away, so one move is allowed.
 const THU = "2026-12-03T03:00:00.000Z", THU_HALF = "2026-12-03T03:30:00.000Z";
 type Sent = { to: string; subject: string; text: string; html: string; cc?: string[]; idempotencyKey?: string };
-const sendEmail = vi.fn(async (_input: Sent) => ({ id: "gmail-1" }));
+const sendEmail = vi.fn<(input: Sent) => Promise<{ id: string }>>(async () => ({ id: "gmail-1" }));
 const sent = (n: number) => sendEmail.mock.calls[n]![0];
 
 beforeAll(async () => {

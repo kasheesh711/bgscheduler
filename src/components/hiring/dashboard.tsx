@@ -578,6 +578,10 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           onNavigate={() => saveHiringScroll(scrollKey, surface.current)}>
           <span>{REPORT_SHORT[report]}</span>
         </Link>)}
+      {/* Office roles have their own tab. Heads (Hiring for tutor mocks only) cannot open it, so only full access sees the link. */}
+      {fullAccess && !demo && <Link href="/hiring/staff" prefetch={false} aria-label="Staff hiring: office roles" title="Staff hiring: office roles">
+        <span>Staff</span>
+      </Link>}
     </div>
   );
   const staffTools = (phone: boolean) => <>
