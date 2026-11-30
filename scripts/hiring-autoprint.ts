@@ -139,4 +139,8 @@ async function run() {
     ledger.close();
   }
 }
-run().catch(() => { console.error("Hiring print scan failed before completion."); process.exitCode = 1; });
+run().catch((error) => {
+  const reason = error instanceof Error && !/https?:|postgres:|bearer|\n/i.test(error.message) ? ` ${error.message}` : "";
+  console.error(`Hiring print scan failed before completion.${reason}`);
+  process.exitCode = 1;
+});
