@@ -20,7 +20,7 @@ const view = {
   questions: [1, 2, 3, 4].map((n) => ({ id: String(n), level: "IGCSE / GCSE", max: 10, marks: n === 4 ? 6 : 7, reason: n === 4 ? "Wrong units." : "Method correct." })),
 } as unknown as Parameters<typeof PaperCheck>[0]["view"];
 // The page works out the server's sheet from view.rules and view.required; the samples have one level at view.passMark.
-const html = (patch: { rules?: unknown; required?: unknown } & object = {}) => {
+const html = (patch: Record<string, unknown> = {}) => {
   const merged = { ...view, ...patch } as typeof view;
   const rules = merged.passMark === null ? [] : [["IGCSE / GCSE", merged.passMark]];
   return renderToStaticMarkup(<PaperCheck view={{ ...merged, rules: patch.rules ?? rules, required: patch.required ?? [] } as typeof view} token="t" />);
