@@ -10,6 +10,7 @@ import { STAGE_LABELS } from "@/lib/hiring/insights";
 import { instant, localDate, shiftDate, weekStart, ZONE } from "@/lib/hiring/model";
 import { workerWarning } from "@/lib/hiring/status";
 import { campaignNames } from "@/lib/hiring/seek-view";
+import { NotesPopover } from "./notes-popover";
 import type { HiringData } from "./dashboard";
 import css from "./overview-priorities.module.css";
 
@@ -75,32 +76,41 @@ const usePhone = () => useSyncExternalStore(subscribePhone, () => window.matchMe
 /** Paper and sand tones on ink; orange stays "overdue", grey "undated". */
 const FLOW = ["#f3efe8", "#e0d6c6", "#cdbea6", "#b9a787"]; // chart-palette: paper and sand tones on ink
 
+/** Band thickness, in % of the river: the square root of the open count, with a 3% floor so a stage of 1 is still a
+ *  line (the chart says "√ + floor"). A stage of 3 stays about a third of a stage of 25, as the square roots are. */
+export const bandSize = (n: number, max: number) => Math.max(3, 92 * Math.sqrt(n / max));
+
 /**
  * The pipeline as a river in the style of the Hiring journey sankey (funnel-chart.tsx): one band per stage, joined by
- * ribbons in pipeline order. Band width is the square root of the open count (a floor of 10 units of 100), so a stage
- * of 3 still reads as a band; the chart says "√ scale" and every numeral is exact. Overdue fills the band's base in
- * orange, undated sits above it in grey. Desktop runs left to right, the phone top to bottom.
+ * ribbons in pipeline order. Overdue fills the band's base in orange, undated sits above it in grey. Desktop runs left
+ * to right with the river hung from its top edge, so the small late stages leave the lower right free for the lit
+ * stage's waits; the phone runs top to bottom, centred.
  */
 function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof currentStageRows>; max: number; lit?: string; phone: boolean }) {
-  const size = (n: number) => 10 + 82 * Math.sqrt(n / max);
+  const size = (n: number) => bandSize(n, max);
   const n = stages.length;
   // Desktop: x runs along the pipeline, y across the river. The phone swaps the two.
   const at = (along: number, across: number) => phone ? `${across} ${along}` : `${along} ${across}`;
+  // The band's two edges across the river: centred on the phone, hung from the top on desktop.
+  const edges = (t: number) => phone ? [50 - t / 2, 50 + t / 2] : [2, 2 + t];
   const band = (s: typeof stages[number], i: number) => {
     const t = size(s.ids.length), late = (t * s.overdue.length) / s.ids.length, unknown = (t * s.unknown) / s.ids.length;
-    const a = i * 100 + 36, b = i * 100 + 64, base = 50 + t / 2;
+    const a = i * 100 + 36, b = i * 100 + 64, base = edges(t)[1];
     // The part of the band between two depths, measured from its base.
     const part = (from: number, to: number) => `M${at(a, base - to)}L${at(b, base - to)}L${at(b, base - from)}L${at(a, base - from)}Z`;
-    return <g key={s.name} opacity={lit && s.name !== lit ? .78 : 1}>
+    return <g key={s.name} opacity={lit && s.name !== lit ? .8 : 1}>
       <path d={part(0, t)} fill={`url(#ov-band-${phone ? "v" : "h"})`} />
       {unknown > 0 && <path d={part(late, late + unknown)} fill="var(--undated)" />}
       {late > 0 && <path d={part(0, late)} fill="var(--late)" />}
     </g>;
   };
-  const ribbon = (i: number, ra: number, rb: number, k = 1) => {
+  const ribbon = (i: number, ta: number, tb: number, k = 1) => {
     const a = i * 100 + 64, b = (i + 1) * 100 + 36, m = (a + b) / 2;
-    ra *= k; rb *= k;
-    return `M${at(a, 50 - ra)}C${at(m, 50 - ra)} ${at(m, 50 - rb)} ${at(b, 50 - rb)}L${at(b, 50 + rb)}C${at(m, 50 + rb)} ${at(m, 50 + ra)} ${at(a, 50 + ra)}Z`;
+    const [a0, a1] = edges(ta), [b0, b1] = edges(tb);
+    // k < 1: a thinner core inside the ribbon, on the same middle line.
+    const shrink = (lo: number, hi: number) => [(lo + hi) / 2 - (k * (hi - lo)) / 2, (lo + hi) / 2 + (k * (hi - lo)) / 2];
+    const [p0, p1] = shrink(a0, a1), [q0, q1] = shrink(b0, b1);
+    return `M${at(a, p0)}C${at(m, p0)} ${at(m, q0)} ${at(b, q0)}L${at(b, q1)}C${at(m, q1)} ${at(m, p1)} ${at(a, p1)}Z`;
   };
   const id = phone ? "v" : "h";
   return <svg className={css.flow} viewBox={phone ? `0 0 100 ${n * 100}` : `0 0 ${n * 100} 100`} preserveAspectRatio="none" aria-hidden>
@@ -114,8 +124,8 @@ function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof c
       </linearGradient>
     </defs>
     {stages.slice(1).map((s, i) => <g key={s.name}>
-      <path d={ribbon(i, size(stages[i].ids.length) / 2, size(s.ids.length) / 2)} fill={`url(#ov-river-${id})`} />
-      <path d={ribbon(i, size(stages[i].ids.length) / 2, size(s.ids.length) / 2, .45)} fill={FLOW[0]} opacity=".14" />
+      <path d={ribbon(i, size(stages[i].ids.length), size(s.ids.length))} fill={`url(#ov-river-${id})`} />
+      <path d={ribbon(i, size(stages[i].ids.length), size(s.ids.length), .45)} fill={FLOW[0]} opacity=".14" />
     </g>)}
     {stages.map(band)}
   </svg>;
@@ -217,18 +227,43 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   const old = ordered.some(s => shortName(s.name).old);
   const warning = workerWarning(data.config.enabled, data.workerAt, now);
   const clashCount = new Set(data.visitClashes.candidateIds).size;
+  // Desktop: the lit stage's waits sit in the river's lower right, from the first column after which every band (and
+  // its overdue figure) stays in the top half. With no such run of four columns, they sit under the river.
+  const sizes = ordered.map(s => bandSize(s.ids.length, max));
+  const tail = ordered.findIndex((_, i) => i >= 2 && i <= ordered.length - 4 && sizes.slice(i - 1).every((t, j) => t <= (j ? 50 : 62)));
+  const litStyle = !phone && tail > 0 ? { gridColumn: `${tail + 1} / -1` } as CSSProperties : undefined;
+  // Inside the stage list it is a list item, so the list holds only items.
+  const LitTag = litStyle ? "li" : "div";
+  const litBlock = lit && <LitTag className={css.lit} data-inside={litStyle ? "" : undefined} style={litStyle} aria-live="polite">
+    <div className={css.litHead}>
+      <h3 className={litStyle ? "sr-only" : css.litName}>{shortName(lit.name).main}</h3>
+      {lit.limit !== null && <p className={css.figure}><b className={lit.overdue.length ? css.lateNum : undefined}>{lit.overdue.length}</b><span>{`> ${lit.limit}d`}</span></p>}
+      <p className={css.figure}><b>{lit.median === null ? "–" : `${lit.median}d`}</b><span>median</span></p>
+      <span className={css.tag}>{nextStep(lit)}</span>
+      {waiting.length > shown.length && <button type="button" className={css.allButton} onClick={event => onShow(lit.ids, lit.name, event.currentTarget)}>
+        All {waiting.length} <span aria-hidden>↓</span></button>}
+      <button type="button" className={css.heroButton} aria-label={`Inspect waiting candidates: ${lit.overdue.length || lit.ids.length} in ${lit.name}${lit.overdue.length ? ` over ${lit.limit} days` : ""}`}
+        onClick={event => inspectLit(event.currentTarget)}>Inspect <span aria-hidden>→</span></button>
+    </div>
+    <ul className={css.waitList} aria-label={`${lit.name}: longest waits`}>
+      {shown.map(id => <li key={id}><button type="button" aria-label={`${candidates.get(id)?.name}, ${days(id)} in ${lit.name}`} onClick={() => onOpen(id)}>
+        <span>{candidates.get(id)?.name}</span><b className={report.byCandidate[id].stuck && !report.byCandidate[id].importDateOnly ? css.lateNum : undefined}>{days(id)}</b>
+      </button></li>)}
+    </ul>
+  </LitTag>;
+  const legend = <p className={css.legend}><span><i className={css.late} aria-hidden />Overdue</span>{undated > 0 && <span><i className={css.undated} aria-hidden />Undated</span>}
+    {old && <span><span aria-hidden>◇</span> old flow</span>}<span className={css.tag}>√ + floor</span></p>;
   return <>
   <section className={`${frame} ${css.priorities}`} aria-label="Hiring priorities">
     <div className={css.hero}>
       <header className={css.heroHead}>
         <h2 id="ov-now">Pipeline</h2>
-        {warning && <details className={css.alertTag}><summary>Worker · {workerAgo(data.workerAt, now)}</summary><p>{warning}</p></details>}
-        {(clashCount > 0 || data.visitClashes.stale) && <span className={css.alertTag}>
-          <button type="button" onClick={onPaperTest} aria-label={clashCount ? `${clashCount} visit clash${clashCount === 1 ? "" : "es"} · act, open Paper test: ${count(clashCount, "booked visit")} clash with Wise, staff must act` : "Clash data old, open Paper test: Wise data is old or missing"}>
-            {clashCount ? `${clashCount} visit clash${clashCount === 1 ? "" : "es"} · act` : "Clash data old"} <span aria-hidden>→</span> Paper</button></span>}
+        {warning && <span className={css.alertTag} role="note" aria-label={`Worker last ran ${workerAgo(data.workerAt, now)}`}>Worker · {workerAgo(data.workerAt, now).replace(/ ago$/, "")}</span>}
+        {(clashCount > 0 || data.visitClashes.stale) && <button type="button" className={css.alertTag} onClick={onPaperTest}
+          aria-label={clashCount ? `${clashCount} clash${clashCount === 1 ? "" : "es"} → Paper test: ${count(clashCount, "booked visit")} clash with Wise, staff must act` : "Clash data old → Paper test: Wise data is old or missing"}>
+          {clashCount ? `${clashCount} clash${clashCount === 1 ? "" : "es"}` : "Clash data old"} <span aria-hidden>→</span> Paper</button>}
         {report.capped && <span className={css.tag}>Latest {PAYLOAD_ROW_CAP} updated</span>}
-        <p className={css.legend}><span><i className={css.late} aria-hidden />Overdue</span>{undated > 0 && <span><i className={css.undated} aria-hidden />Undated</span>}
-          {old && <span><span aria-hidden>◇</span> old flow</span>}<span className={css.tag}>√ scale</span></p>
+        {!phone && legend}
       </header>
       {/* One column (desktop) or row (phone) per stage; the drawn river sits under the buttons and lets clicks through. */}
       <ol className={css.stages} role="list" style={{ "--n": ordered.length } as CSSProperties}>
@@ -239,7 +274,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
             <button type="button" className={css.stage} aria-label={label(s)} aria-pressed={s === lit} onClick={() => setLit(s.name)}>
               <span className={css.stageName}>{main}{old && <span aria-hidden> ◇</span>}</span>
               <b className={css.num}>{s.ids.length}</b>
-              {(s.overdue.length > 0 || quiet) && <span className={css.sub} aria-hidden style={phone ? undefined : { "--t": `${(10 + 82 * Math.sqrt(s.ids.length / max)) / 2}%` } as CSSProperties}>
+              {(s.overdue.length > 0 || quiet) && <span className={css.sub} aria-hidden style={phone ? undefined : { "--t": `${2 + sizes[i]}%` } as CSSProperties}>
                 {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
                 {quiet && <small><i className={css.undatedMark} />{s.unknown}</small>}
               </span>}
@@ -247,37 +282,25 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
           </li>;
         })}
         <li className={css.flowItem} aria-hidden><PipelineFlow stages={ordered} max={max} lit={lit?.name} phone={phone} /></li>
+        {litStyle && litBlock}
       </ol>
-      {lit && <div className={css.lit} aria-live="polite">
-        <div className={css.litHead}>
-          <h3 className={css.litName}>{shortName(lit.name).main}</h3>
-          {lit.limit !== null && <p className={css.figure}><b className={lit.overdue.length ? css.lateNum : undefined}>{lit.overdue.length}</b><span>{`over ${lit.limit}d`}</span></p>}
-          <p className={css.figure}><b>{lit.median === null ? "–" : `${lit.median}d`}</b><span>median</span></p>
-          <span className={css.tag}>Next · {nextStep(lit)}</span>
-          {waiting.length > shown.length && <button type="button" className={css.allButton} onClick={event => onShow(lit.ids, lit.name, event.currentTarget)}>
-            All {waiting.length} <span aria-hidden>↓</span></button>}
-          <button type="button" className={css.heroButton} aria-label={`Inspect waiting candidates: ${lit.overdue.length || lit.ids.length} in ${lit.name}${lit.overdue.length ? ` over ${lit.limit} days` : ""}`}
-            onClick={event => inspectLit(event.currentTarget)}>Inspect <span aria-hidden>→</span></button>
-        </div>
-        <ul className={css.waitList} aria-label={`${lit.name}: longest waits`}>
-          {shown.map(id => <li key={id}><button type="button" onClick={() => onOpen(id)}>
-            <span>{candidates.get(id)?.name}</span><b className={report.byCandidate[id].stuck && !report.byCandidate[id].importDateOnly ? css.lateNum : undefined}>{days(id)}</b>
-          </button></li>)}
-        </ul>
-      </div>}
+      {!litStyle && litBlock}
       {!stalled && gap && <button type="button" className={css.heroButton} aria-label={`Check ${gap.name} staffing: ${count(gap.hire!, "tutor")} needed, ${gap.booked.length} booked`} onClick={event => inspectSubject(gap, event.currentTarget)}>Check {gap.name} <span aria-hidden>→</span></button>}
       <div className={css.facts}>
+        {phone && legend}
         <span className={css.tag}>SEEK {campaignNames(data.config.seekJobs)}</span>
         <span className={css.tag}>Threshold <b>{data.config.profileThreshold}</b>/100</span>
         <span className={css.tag}>Automation {data.config.enabled ? "on" : "paused"}</span>
         <span className={css.tag}>Messages {data.config.deliveryEnabled ? "on" : "paused"}</span>
-        {/* How the pipeline is measured, one tap away on touch and keyboard. */}
-        <details className={css.notes}><summary>Notes</summary><ul>
-          <li>Overdue: a confirmed wait longer than the stage’s limit, counted from a dated stage event. Visit stages count from the visit time.</li>
-          <li>Undated: no dated stage event, so the wait cannot be confirmed. Median is the middle wait among dated candidates.</li>
-          <li>√ scale: each band grows with the square root of its count, so small stages stay visible; the numerals are exact.</li>
-          <li>◇ old flow: rows from the old tracker flow that still need a decision.</li>
-        </ul></details>
+        <NotesPopover align={phone ? "end" : "start"}><ul>
+          {warning && <li><b>Worker.</b> {warning}</li>}
+          <li><b>Overdue</b> is a confirmed wait longer than the stage’s limit, counted from a dated stage event; an import date cannot establish stage entry. After a booked visit, the decision clock starts at the visit.</li>
+          <li><b>New and In review</b> have no overdue limit. <b>Undated</b>: no dated stage event, so the wait cannot be confirmed. <b>Median</b> is the middle wait among dated candidates.</li>
+          <li><b>√ + floor</b>: each band grows with the square root of its count, with a thin floor so a stage of 1 still shows; the numerals are exact.</li>
+          <li><b>◇ old flow</b>: rows from the old tracker flow that still need a decision.</li>
+          <li><b>How need and supply are measured.</b> Need is the Capacity estimate for the next four weeks of busy teaching hours. Applicants list the subject. Booked candidates have a confirmed paper booking for it and are in Onsite booked. The gap is need minus booked, down to zero. A booking still requires assessment. Subjects can overlap. A stale or unmeasured need is unknown.</li>
+          <li><b>What the invitation comparison measures.</b> Each week counts the initial pre-screen invitations marked sent for loaded candidates, in Bangkok weeks. A bulk import records when a row entered the system, so it cannot establish applications, conversions or waiting times for that week.</li>
+        </ul></NotesPopover>
       </div>
     </div>
   </section>

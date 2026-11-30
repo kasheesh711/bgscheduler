@@ -12,17 +12,17 @@ const staffingConfig = {
 /** shadcn "Bar Chart - Horizontal" with value labels: tutor need against booked candidates, one pair per subject. */
 export function StaffingChart({ rows }: { rows: { subject: string; need: number | null; booked: number }[] }) {
   return (
-    <ChartContainer config={staffingConfig} className="aspect-auto w-full" style={{ height: rows.length * 34 + 48 }}>
+    <ChartContainer config={staffingConfig} className="aspect-auto w-full" style={{ height: rows.length * 40 + 48 }}>
       <BarChart accessibilityLayer data={rows} layout="vertical" margin={{ left: 0, right: 28, top: 0, bottom: 0 }} barGap={2}>
         <CartesianGrid horizontal={false} />
-        <YAxis dataKey="subject" type="category" tickLine={false} axisLine={false} width={118} interval={0} />
+        <YAxis dataKey="subject" type="category" tickLine={false} axisLine={false} width={150} interval={0} />
         <XAxis type="number" hide allowDecimals={false} />
         <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="dot" />} />
         <ChartLegend verticalAlign="top" content={<ChartLegendContent />} />
-        <Bar dataKey="need" fill="var(--color-need)" radius={3} barSize={10}>
+        <Bar dataKey="need" fill="var(--color-need)" radius={3} barSize={15}>
           <LabelList dataKey="need" position="right" className="fill-foreground" fontSize={11} />
         </Bar>
-        <Bar dataKey="booked" fill="var(--color-booked)" radius={3} barSize={10}>
+        <Bar dataKey="booked" fill="var(--color-booked)" radius={3} barSize={15}>
           <LabelList dataKey="booked" position="right" className="fill-foreground" fontSize={11} />
         </Bar>
       </BarChart>

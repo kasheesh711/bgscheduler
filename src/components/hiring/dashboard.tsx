@@ -618,7 +618,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       {workspace}
       {!demo && reportLinks}
       <ToolsMenu className={nav.moreTools} panelClass={nav.moreItems}
-        label={view === "setup" ? <>More tools <span className={nav.activeTool}>· {VIEWS.setup}</span></> : "More tools"}>
+        label={view === "setup" ? <>More<span className="sr-only"> tools</span> <span className={nav.activeTool}>· {VIEWS.setup}</span></> : <>More<span className="sr-only"> tools</span></>}>
         {staffTools(false)}
       </ToolsMenu>
     </nav>
@@ -632,7 +632,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
 
   return (
     <KeptState value={kept}>
-    <div ref={surface} data-workspace className={`${css.surface} ${serif.variable}`} data-heads-review={view === "heads" || view === "review" ? "" : undefined} data-offer={offer ? "" : undefined} data-prescreen={prescreen ? "" : undefined}>
+    <div ref={surface} data-workspace data-view={view} className={`${css.surface} ${serif.variable}`} data-heads-review={view === "heads" || view === "review" ? "" : undefined} data-offer={offer ? "" : undefined} data-prescreen={prescreen ? "" : undefined}>
       {demo && <DemoBar onStep={(name: DemoView) => setView(name, true)} briefOpen={briefOpen} setBriefOpen={setBriefOpen} />}
       <header className={css.topbar} data-compact={view === "hr" || view === "heads" || giftReview || compactQueue ? "" : undefined} data-heads={view === "heads" ? "" : undefined}>
         <div>
