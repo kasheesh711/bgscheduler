@@ -85,9 +85,10 @@ BeGifted-styled, there is no tab, and Kevin already chose "booking built in BGSc
 ### Data (one migration)
 
 - `hiring_staff_roles`: one row per SEEK ad. `seek_job_id` (unique), `title`, `active`, interview settings:
-  `mode` (`meet` or `onsite`), `minutes`, `day_start_minute`, `day_end_minute`, `calendars` (list of email addresses that
-  must be free and that receive the invite). The migration seeds the four ads above: active, Google Meet, 30 minutes,
-  10:00 to 17:00, calendars = Kem's two addresses.
+  `mode` (`meet` or `onsite`), `minutes`, `day_start_minute`, `day_end_minute`, `calendars` (addresses whose free/busy
+  must be read and free) and `guests` (addresses that receive the Google invite). The migration seeds the four ads above:
+  active, Google Meet, 30 minutes, 10:00 to 17:00, calendars = `kem.w@begiftededucation.com`, guests = Kem's two
+  addresses (see "Changes after approval").
 - `hiring_staff_candidates`: one row per application. `role_id`, `seek_application_id` (unique, null for a person added
   by hand), `name`, `email`, `phone`, `in_prescreen`, `stage`, `invited_at`, `link_expires_at`, `interview_start`,
   `interview_end`, `moved`, `calendar_event_id`, `calendar_error`, `result_note`, `revision`.
@@ -186,7 +187,8 @@ The emails name "the BeGifted team", not a person.
 
 ## Release steps (each needs Kevin)
 
-1. Kem shares her personal calendar with `admin@begiftededucation.com` ("See only free/busy").
+1. No longer needed (free times from Kem's work calendar only). Only if Kevin wants both calendars checked: Kem shares
+   her personal calendar with `admin@begiftededucation.com` ("See only free/busy"), and the role's `calendars` gets it.
 2. Apply the migration to production.
 3. Merge. Vercel deploys.
 4. Update the Mac worker, so the Prescreen folders are imported.
