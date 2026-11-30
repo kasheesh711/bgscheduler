@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 
-import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
+import { Search } from "lucide-react";
 import { Instrument_Serif } from "next/font/google";
 import { signIn } from "next-auth/react";
 import { isRoleView, nickname } from "@/lib/hiring/role-views";
@@ -11,30 +13,94 @@ import { headName } from "@/lib/hiring/run-sheet";
 import { GOOGLE_FREEBUSY_SCOPE, GOOGLE_SCOPES, type HiringConfig, type Stage, type Subject } from "@/lib/hiring/model";
 import { assessmentRows } from "@/lib/hiring/assessment-view";
 import { buildInsights, readyToInvite } from "@/lib/hiring/insights";
+import { buildFunnel } from "@/lib/hiring/funnel";
 import { dedupePriority, headDaysNotice } from "@/lib/hiring/rules";
 import { candidateExtras, holdNote } from "@/lib/hiring/status";
 import { campaignNames } from "@/lib/hiring/seek-view";
-import type { dashboard } from "@/lib/hiring/service";
+import type { dashboard, hiringCandidateRecord } from "@/lib/hiring/service";
 import { HIRING_REPORTS, HIRING_VIEWS as VIEWS, hiringReportHref, restoreHiringScroll, saveHiringScroll } from "./hiring-report-nav";
-import { CandidateInspector } from "./candidate-inspector";
 import { CandidateTable, focusCandidateResults } from "./candidate-table";
 import { EvidenceChart, LimitMeters, ScoreChart, SubjectChart } from "./pipeline-charts";
-import { AssessmentScreen } from "./assessment-screen";
-import { OperationsRail, WorkerBanner } from "./operations-rail";
-import { AdminScreen, HeadsScreen, HrScreen, HiringReviewScreen, TodayCalls } from "./role-screens";
-import { PreScreenScreen } from "./prescreen-screen";
-import { CallsScreen } from "./calls-screen";
+import { WorkerBanner } from "./operations-rail";
 import { CapacityScreen } from "./capacity-screen";
 import { OverviewAnalytics } from "./overview-analytics";
 import type { CapacityReport } from "@/lib/hiring/capacity";
 import { DemoBar, useDemoState, type DemoView } from "./demo-bar";
 import { demoFetchInstalled, installDemoFetch } from "@/lib/hiring/demo";
-import { RunSheetScreen } from "./run-sheet-screen";
-import { SeekScreen } from "./seek-screen";
-import { SetupPanel } from "./setup-panel";
+import { KeptState } from "./kept-state";
+import { nextRecordRead, readHiringRecord, type RecordRead } from "./record-read";
 import { TabSkeleton } from "./tab-skeleton";
 import css from "./dashboard.module.css";
 import nav from "./pipeline-nav.module.css";
+
+// Each tab's code loads apart from the dashboard. The dashboard starts the open tab's load beside its data load (`preload`),
+// and the skeleton names the tab and has its shape, so nothing waits twice or moves when the code arrives.
+const once = <T,>(load: () => Promise<T>) => {
+  let promise: Promise<T> | undefined;
+  // A failed load (a deploy replaced the file) is not kept, so the next try fetches again.
+  return () => (promise ??= load().catch((error) => {
+    promise = undefined;
+    throw error;
+  }));
+};
+/** A tab whose code did not load says so and offers a reload, instead of the whole page failing. */
+class TabError extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <div role="alert" className={css.loading}>
+        <p>Could not load this tab.</p>
+        <button type="button" className={`${css.primary} ${css.retry}`} onClick={() => window.location.reload()}>Reload the page</button>
+      </div>
+    ) : this.props.children;
+  }
+}
+const CHUNKS = {
+  seek: once(() => import("./seek-screen")),
+  calls: once(() => Promise.all([import("./calls-screen"), import("./role-screens")])),
+  roles: once(() => import("./role-screens")),
+  prescreen: once(() => import("./prescreen-screen")),
+  visitday: once(() => import("./run-sheet-screen")),
+  assessment: once(() => import("./assessment-screen")),
+  // One unit, so the email-log jump does not land before the panel has its height.
+  setup: once(() => Promise.all([import("./setup-panel"), import("./operations-rail")])),
+  inspector: once(() => import("./candidate-inspector")),
+};
+const CHUNK_OF: Partial<Record<string, keyof typeof CHUNKS>> = {
+  seek: "seek", calls: "calls", prescreen: "prescreen", visitday: "visitday", assessment: "assessment", setup: "setup",
+  hr: "roles", admin: "roles", heads: "roles", mock: "roles", review: "roles", offer: "roles",
+};
+const skeleton = (name: string) => function Loading() {
+  return <TabSkeleton label={`Loading hiring: ${name}…`} />;
+};
+const SeekScreen = dynamic(() => CHUNKS.seek().then((m) => m.SeekScreen), { loading: skeleton(VIEWS.seek) });
+const CallsScreen = dynamic(() => CHUNKS.calls().then(([m]) => m.CallsScreen), { loading: skeleton(VIEWS.calls) });
+const TodayCalls = dynamic(() => CHUNKS.calls().then(([, m]) => m.TodayCalls), { loading: () => null });
+const AdminScreen = dynamic(() => CHUNKS.roles().then((m) => m.AdminScreen), { loading: skeleton(VIEWS.admin) });
+const HeadsScreen = dynamic(() => CHUNKS.roles().then((m) => m.HeadsScreen), { loading: skeleton(VIEWS.heads) });
+const HrScreen = dynamic(() => CHUNKS.roles().then((m) => m.HrScreen), { loading: skeleton(VIEWS.hr) });
+const HiringReviewScreen = dynamic(() => CHUNKS.roles().then((m) => m.HiringReviewScreen), { loading: skeleton(VIEWS.review) });
+const PreScreenScreen = dynamic(() => CHUNKS.prescreen().then((m) => m.PreScreenScreen), { loading: skeleton(VIEWS.prescreen) });
+const RunSheetScreen = dynamic(() => CHUNKS.visitday().then((m) => m.RunSheetScreen), { loading: skeleton(VIEWS.visitday) });
+const AssessmentScreen = dynamic(() => CHUNKS.assessment().then((m) => m.AssessmentScreen), { loading: skeleton(VIEWS.assessment) });
+// Rules and setup with its rail, as one unit: the email-log jump lands only once the whole tab has its height.
+const SetupTab = dynamic(() => CHUNKS.setup().then(([{ SetupPanel }, { OperationsRail }]) => function SetupTab({ rail, meters, ...panel }:
+  ComponentProps<typeof SetupPanel> & { rail: ComponentProps<typeof OperationsRail> | null; meters: ReactNode }) {
+  return <>
+    <SetupPanel {...panel} />
+    {/* Moved from the Overview (25 Nov 2026): send limits and system state, beside the rules that set them. */}
+    {rail && <div className={css.layout}>
+      <div className={css.main}>{meters}</div>
+      <OperationsRail {...rail} />
+    </div>}
+  </>;
+}), { loading: skeleton(VIEWS.setup) });
+const CandidateInspector = dynamic(() => CHUNKS.inspector().then((m) => m.CandidateInspector), {
+  loading: () => <aside className={css.inspector} aria-label="Candidate record"><p role="status" className={css.loading}>Loading candidate record…</p></aside>,
+});
 
 const serif = Instrument_Serif({
   variable: "--font-instrument-serif",
@@ -53,6 +119,8 @@ export type HiringData = Awaited<ReturnType<typeof dashboard>> & {
   google: { connected: boolean; email: string; lastError: string | null; callCalendar: "readable" | "reconnect" | "unreadable" };
 };
 export type HiringCandidate = HiringData["candidates"][number];
+/** One candidate with everything the open panels show (evidence, reasons, notes), from `?candidateId=…&record=1`. */
+export type HiringRecord = Awaited<ReturnType<typeof hiringCandidateRecord>>;
 export type PreScreenFilter = "all" | "Queued" | "Sent" | "Replied" | "No reply" | "Visit booked";
 export type CandidateFilter = {
   stage: Stage | "all" | "ready";
@@ -76,7 +144,11 @@ const STEPS = ["prescreen", "assessment", "mock", "review", "offer"] as const;
 const WORKSPACE = ["overview", "capacity", "visitday"] as const;
 const MORE_TOOLS = ["setup", "admin", "heads"] as const;
 const TOOL_HINTS = { setup: "Scores, limits and messages", admin: "Prepare rooms and papers", heads: "Mock teaching and decisions" } as const;
-const REPORT_HINTS = { "current-funnel": "Stage waits and follow-up", "paper-results": "Scores and cutoffs", "ats-outcomes": "Invitation scores and outcomes" } as const;
+/** Short labels for the one-row nav (Kevin, 30 Nov 2026). Each link and step keeps its full name as its accessible name. */
+const SHORT: Partial<Record<HiringView, string>> = { visitday: "Visits", prescreen: "Pre-screen", assessment: "Paper", mock: "Mock", review: "Review", offer: "Offer" };
+const REPORT_SHORT = { "current-funnel": "Funnel", "paper-results": "Papers", "ats-outcomes": "ATS" } as const;
+/** The accessible name holds the visible short label (WCAG 2.5.3): the full name alone when it contains it. */
+const nameFor = (short: string, full: string) => full.toLowerCase().includes(short.toLowerCase()) ? full : `${short}: ${full}`;
 
 function closeToolsMenu(menu: HTMLDetailsElement) {
   menu.open = false;
@@ -133,7 +205,8 @@ function ToolsMenu({ label, children, className, panelClass, review }: {
 
 /** One line under the tabs, so a new user can name what each tab is for. */
 const PURPOSE: Record<Exclude<HiringView, "hr" | "heads" | "offer" | "prescreen">, string> = {
-  overview: "Where every candidate stands, and who is ready for the next step.",
+  // The Overview's chart names its own purpose.
+  overview: "",
   capacity: "Which subjects need new tutors first, from busy-hours use and new students.",
   seek: "Check applications from SEEK and their ATS scores.",
   calls: "HR speaks to the candidate and records the call outcome and notes.",
@@ -203,6 +276,13 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   const compactQueue = offer || prescreen;
   const offerLoadFailed = offer && (data ? data.offers == null : !!error);
   const loaded = !!data;
+  // Start the open tab's code beside the data load, not after it.
+  useEffect(() => {
+    const chunk = CHUNK_OF[view] ?? (view === "overview" ? "inspector" : undefined);
+    if (chunk) void CHUNKS[chunk]();
+  }, [view]);
+  // The Calls "oldest" count reads this clock, set once per page load, as when the hidden tab mounted with the data.
+  const [loadedAt] = useState(() => Date.now());
   const [overviewOpened, setOverviewOpened] = useState(false);
   useEffect(() => {
     if (loaded && view === "overview") setOverviewOpened(true);
@@ -231,22 +311,37 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   }, [demo, param, hash, reviewLink, loaded, giftOnly, head, headParam]);
   const [selected, setSelected] = useState<string | null>(search.get("candidate"));
   const [recordAttempt, setRecordAttempt] = useState(0);
-  const [fetchedRecord, setFetchedRecord] = useState<{ id: string; data: HiringData; attempt: number; candidate: HiringCandidate | null } | null>(null);
+  const [recordRead, setRecordRead] = useState<RecordRead | null>(null);
   const [assessmentVisit, setAssessmentVisit] = useState<string | null>(null);
   // The candidate whose résumé viewer is open. It loads the file only on request.
   const [resumeFor, setResumeFor] = useState<string | null>(null);
+  // Stable, so a table row redraws only when its own facts change.
+  const openResume = useCallback((id: string) => {
+    setSelected(id);
+    setResumeFor(id);
+  }, []);
   const [filter, setFilter] = useState<CandidateFilter>(NO_FILTER);
   const [previousResults, setPreviousResults] = useState<{ filter: CandidateFilter; opener: HTMLElement | null } | null>(null);
   // Read once by the Capacity tab; the Overview forecast compares with its hire-now numbers.
   const [capacity, setCapacity] = useState<CapacityReport | null>(null);
   // Head ticks not saved yet. They live here, not in the setup panel, so a tab switch does not drop them.
   const [dayDrafts, setDayDrafts] = useState<Record<string, boolean[]>>({});
+  // Only the open tab is mounted. What each tab shows (its search, filters, open item) waits here for its return.
+  const [kept] = useState(() => new Map<string, unknown>());
+  useEffect(() => {
+    // The panel of another candidate starts fresh, as a new panel did before.
+    for (const key of [...kept.keys()]) if (key.startsWith("inspector.") && !key.startsWith(`inspector.${selected}.`)) kept.delete(key);
+  }, [kept, selected]);
 
   const configLoaded = useRef(false);
   async function load(keepConfig = false): Promise<HiringData> {
     const response = await fetch("/api/hiring", { cache: "no-store" });
     const value = await response.json();
     if (!response.ok) throw new Error(value.error);
+    // The open tab's code, started beside the request, is in before its data shows.
+    const chunk = CHUNK_OF[view];
+    // A slow or failed file never holds the data back for long; the tab then shows its own skeleton or error.
+    if (chunk) await Promise.race([CHUNKS[chunk]().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]);
     setData(value);
     // A candidate decision must not discard setup edits that are not yet saved.
     if (!keepConfig || !configLoaded.current) {
@@ -259,6 +354,20 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     return value;
   }
   const reload = async () => { await load(true); };
+  const [retryFocus, setRetryFocus] = useState(false);
+  const clearRetryFocus = useCallback(() => setRetryFocus(false), []);
+  /**
+   * The list reload after a command, with the open record read beside it so the row and the panel change together.
+   * If they disagree on the revision (a write landed between the two reads), the list loads once more.
+   */
+  async function reloadWithRecord(keepConfig: boolean): Promise<HiringData> {
+    const id = openRecordId.current;
+    const [value, fresh] = await Promise.all([load(keepConfig), id ? readHiringRecord(id) : Promise.resolve(null)]);
+    if (!id) return value;
+    setRecordRead((last) => nextRecordRead(last, id, fresh));
+    const row = value.candidates.find((c) => c.id === id) ?? value.assessmentCandidates?.find((c) => c.id === id);
+    return fresh && row && fresh.revision !== row.revision ? load(keepConfig) : value;
+  }
   // In demo mode a new step is a new payload.
   useEffect(() => {
     // One quiet retry before an error: a short outage then never shows (critic review, round 22).
@@ -308,12 +417,12 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
         saved = headDaysNotice(value.affectedVisits === undefined ? 0 : value.affectedVisits);
       }
       if (onReload) {
-        onReload(await load(true).catch(() => null));
+        onReload(await reloadWithRecord(true).catch(() => null));
         return true;
       }
       setNotice(saved);
       // The save is done. If only the reload fails, say so, and do not call the save a failure.
-      await load(action !== "settings").catch(() => setError("Saved, but the page could not refresh. Reload this page."));
+      await reloadWithRecord(action !== "settings").catch(() => setError("Saved, but the page could not refresh. Reload this page."));
       return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not save.";
@@ -366,6 +475,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     () => data && needsInsights ? buildInsights(data, observedAt, ready.size) : null,
     [data, needsInsights, observedAt, ready],
   );
+  // Built once per load for the Overview table and analytics, which each built it before.
+  const funnel = useMemo(() => data && showOverview ? buildFunnel(data, observedAt) : null, [data, showOverview, observedAt]);
   const extras = useMemo(
     () =>
       data
@@ -396,27 +507,23 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     focusCandidateResults();
   }
 
-  const localCandidate = data?.candidates.find((c) => c.id === selected) ?? data?.assessmentCandidates?.find((c) => c.id === selected);
-  const recordId = view === "overview" && !localCandidate ? selected : null;
+  // The list holds no evidence or notes. The panel draws from the list row at once and fills them from the one-candidate
+  // read, which starts with the page (it needs no list) and again with each list reload after a command.
+  const recordId = view === "overview" ? selected : null;
+  const openRecordId = useRef(recordId);
+  openRecordId.current = recordId;
   useEffect(() => {
-    if (!recordId || !data) return;
+    if (!recordId) return;
     const request = new AbortController();
-    async function readRecord(id: string, snapshot: HiringData) {
-      let candidate: HiringCandidate | null = null;
-      try {
-        const response = await fetch(`/api/hiring?candidateId=${encodeURIComponent(id)}&record=1`, { cache: "no-store", signal: request.signal });
-        if (response.ok) ({ candidate } = await response.json());
-      } catch {
-        // A failed read stays in the panel with a retry.
-      }
-      if (!request.signal.aborted) setFetchedRecord({ id, data: snapshot, attempt: recordAttempt, candidate });
-    }
-    void readRecord(recordId, data);
+    void readHiringRecord(recordId, request.signal).then((fresh) => {
+      if (!request.signal.aborted) setRecordRead((last) => nextRecordRead(last, recordId, fresh));
+    });
     return () => request.abort();
-  }, [data, recordAttempt, recordId]);
-  const sameRecord = fetchedRecord?.id === selected ? fetchedRecord : null;
-  const recordPending = !!recordId && (sameRecord?.data !== data || sameRecord?.attempt !== recordAttempt);
-  const candidate = localCandidate ?? sameRecord?.candidate;
+  }, [recordAttempt, recordId]);
+  const sameRecord = recordRead?.id === selected ? recordRead : null;
+  const recordPending = !!recordId && !sameRecord;
+  const listRow = selected ? data?.candidates.find((c) => c.id === selected) ?? data?.assessmentCandidates?.find((c) => c.id === selected) : undefined;
+  const candidate = listRow ?? sameRecord?.record ?? undefined;
   // Next.js commits pushState in a transition. In one transition, the panel mounts visible, so it can take focus.
   const openRecord = (id: string) =>
     startTransition(() => {
@@ -452,29 +559,29 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     if (menu) closeToolsMenu(menu);
     switchView(name);
   };
-  const workspaceLink = (name: HiringView, label: string, hint?: string, descriptionId?: string) => (
-    <a key={name} href={`/hiring?view=${name}${demo ? "&demo=1" : ""}`} aria-label={label}
+  const workspaceLink = (name: HiringView, label: string, hint?: string, descriptionId?: string, short?: string) => (
+    <a key={name} href={`/hiring?view=${name}${demo ? "&demo=1" : ""}`} aria-label={short ? nameFor(short, label) : label} title={short ? label : undefined}
       aria-current={view === name ? "page" : undefined} aria-describedby={descriptionId} onClick={(event) => chooseWorkspace(event, name)}>
       {view === name && <span className={nav.activeMark} aria-hidden="true">✓</span>}
-      <span>{label}{hint && <small id={descriptionId}>{hint}</small>}</span>
+      <span>{short ?? label}{hint && <small id={descriptionId}>{hint}</small>}</span>
     </a>
   );
   const workspace = <div className={nav.toolGroup} role="group" aria-label="Workspace">
-    <span className={nav.groupLabel} aria-hidden="true">Workspace</span>
-    {WORKSPACE.map((name) => workspaceLink(name, VIEWS[name]))}
+    {WORKSPACE.map((name) => workspaceLink(name, VIEWS[name], undefined, undefined, SHORT[name]))}
   </div>;
-  const reportLinks = (phone: boolean) => (
-    <div className={`${nav.toolGroup} ${nav.reportGroup}`} role="group" aria-label="Reports">
-      <span className={nav.groupLabel}>Hiring reports</span>
-      {(["current-funnel", "paper-results", "ats-outcomes"] as const).map((report) => {
-        const descriptionId = `hiring-${phone ? "phone" : "desktop"}-${report}-task`;
-        return <Link key={report} href={hiringReportHref(report, reportFrom)} prefetch={false} scroll={false}
-          aria-label={HIRING_REPORTS[report]} aria-describedby={descriptionId}
+  const reportLinks = (
+    <div className={`${nav.toolGroup} ${nav.reportGroup}`} role="group" aria-label="Hiring reports">
+      {(["current-funnel", "paper-results", "ats-outcomes"] as const).map((report) =>
+        <Link key={report} href={hiringReportHref(report, reportFrom)} prefetch={false} scroll={false}
+          aria-label={nameFor(REPORT_SHORT[report], HIRING_REPORTS[report])} title={HIRING_REPORTS[report]}
           target={newReportTab ? "_blank" : undefined} rel={newReportTab ? "noopener" : undefined}
           onNavigate={() => saveHiringScroll(scrollKey, surface.current)}>
-          <span>{HIRING_REPORTS[report]}<small id={descriptionId} className={phone ? "sr-only" : undefined}>{REPORT_HINTS[report]}</small></span>
-        </Link>;
-      })}
+          <span>{REPORT_SHORT[report]}</span>
+        </Link>)}
+      {/* Office roles have their own tab. Heads (Hiring for tutor mocks only) cannot open it, so only full access sees the link. */}
+      {fullAccess && !demo && <Link href="/hiring/staff" prefetch={false} aria-label="Staff hiring: office roles" title="Staff hiring: office roles">
+        <span>Staff</span>
+      </Link>}
     </div>
   );
   const staffTools = (phone: boolean) => <>
@@ -489,24 +596,20 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       <span>Practice demo <span aria-hidden="true">↗</span><small id={phone ? "hiring-phone-practice-data" : "hiring-desktop-practice-data"}>Sample data</small></span>
     </a>}
   </>;
-  const tools = (
-    <nav className={nav.tools} aria-label="Hiring tools">
-      {workspace}
-      {!demo && reportLinks(false)}
-      <ToolsMenu className={nav.moreTools} panelClass={nav.moreItems}
-        label={view === "setup" ? <>More tools <span className={nav.activeTool}>· {VIEWS.setup}</span></> : "More tools"}>
-        {staffTools(false)}
-      </ToolsMenu>
-    </nav>
-  );
   const workflow = (
     <nav className={nav.workflow} aria-label="Hiring steps">
       <ol className={nav.steps} role="list">
         {STEPS.map((name, index) => (
           <li key={name}>
-            <button type="button" data-review={name === "review" ? "" : undefined} aria-pressed={view === name} onClick={() => switchView(name)}>
+            <button type="button" data-review={name === "review" ? "" : undefined} aria-pressed={view === name} onClick={(event) => {
+              // From the phone menu, a step closes the menu as a tab link does.
+              const menu = event.currentTarget.closest("details");
+              if (menu) closeToolsMenu(menu);
+              switchView(name);
+            }}
+              aria-label={nameFor(SHORT[name] ?? VIEWS[name], VIEWS[name])} title={VIEWS[name]}>
               <span aria-hidden="true">{index + 1}</span>
-              {VIEWS[name]}
+              {SHORT[name] ?? VIEWS[name]}
             </button>
           </li>
         ))}
@@ -514,6 +617,16 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     </nav>
   );
 
+  const tools = (
+    <nav className={nav.tools} aria-label="Hiring tools">
+      {workspace}
+      {!demo && reportLinks}
+      <ToolsMenu className={nav.moreTools} panelClass={nav.moreItems}
+        label={view === "setup" ? <>More<span className="sr-only"> tools</span> <span className={nav.activeTool}>· {VIEWS.setup}</span></> : <>More<span className="sr-only"> tools</span></>}>
+        {staffTools(false)}
+      </ToolsMenu>
+    </nav>
+  );
   const paused = data && [
     !data.config.enabled && "Automation paused",
     !data.config.deliveryEnabled && "Messages paused",
@@ -522,15 +635,19 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   if ((param === "hr" && hash === null) || (reviewLink && !loaded && !error)) return <TabSkeleton label="Loading hiring…" />;
 
   return (
-    <div ref={surface} data-workspace className={`${css.surface} ${serif.variable}`} data-heads-review={view === "heads" || view === "review" ? "" : undefined} data-offer={offer ? "" : undefined} data-prescreen={prescreen ? "" : undefined}>
+    <KeptState value={kept}>
+    <div ref={surface} data-workspace data-view={view} className={`${css.surface} ${serif.variable}`} data-heads-review={view === "heads" || view === "review" ? "" : undefined} data-offer={offer ? "" : undefined} data-prescreen={prescreen ? "" : undefined}>
       {demo && <DemoBar onStep={(name: DemoView) => setView(name, true)} briefOpen={briefOpen} setBriefOpen={setBriefOpen} />}
       <header className={css.topbar} data-compact={view === "hr" || view === "heads" || giftReview || compactQueue ? "" : undefined} data-heads={view === "heads" ? "" : undefined}>
         <div>
           <h1 className={css.title}>
-            {giftReview ? VIEWS[view] : <>Tutor <em>hiring</em></>}
+            {giftReview ? VIEWS[view] : "Tutor hiring"}
           </h1>
-          {/* Always one line, so the tabs below do not move down when the data arrives. */}
-          {!giftReview && !compactQueue && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
+          {/* Always one line, so the tabs below do not move down when the data arrives. The Overview's line holds only what
+              is paused (or a blank), drawn before and after the data arrives. */}
+          {/* The Overview shows its settings as tags in the pipeline panel. */}
+          {view === "overview" && !role ? null
+          : !giftReview && !compactQueue && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
             {role ? (
               view === "heads" && data?.viewerHead ? nickname(headName(data.viewerHead, data.tutors)) : view === "heads" && head ? "My list" : VIEWS[view]
             ) : data ? (
@@ -543,9 +660,14 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               "\u00a0"
             )}
           </p>}
-          {!role && !giftReview && paused && <p className={compactQueue ? css.subtitle : css.mobileStatus}>{paused}</p>}
+          {!role && !giftReview && paused && view !== "overview" && <p className={compactQueue ? css.subtitle : css.mobileStatus}>{paused}</p>}
           {view !== "heads" && !compactQueue && data?.reviewAccess?.hr && <Link className="mt-2 inline-block text-sm underline underline-offset-4" href="/hiring/onboarding">Tutor onboarding and Experts access</Link>}
         </div>
+        {view === "overview" && data && <button type="button" className={css.findCandidate} aria-label="Find candidate" title="Find candidate" onClick={() => {
+          const input = document.getElementById("hiring-candidate-search");
+          input?.focus({ preventScroll: true });
+          input?.scrollIntoView({ block: "center", inline: "nearest" });
+        }}><Search aria-hidden size={18} /></button>}
         <div role="status" className={css.notice}>
           {/* Rules and setup shows these beside its Save button, where they are in view. */}
           {view === "setup" || prescreen ? "" : notice}
@@ -570,13 +692,14 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
         )}
       </header>
       {!role && <header className={`${nav.toolsBar} ${demo || view === "setup" ? "" : nav.stickyTools}`} data-layout={toolsLayout} data-empty-mobile={giftReview || (view === "review" && !loaded) ? "" : undefined}>
-        <div className={nav.desktop}>{tools}</div>
+        <div className={nav.desktop}>{tools}{workflow}</div>
+        {/* Phone: one sticky control, named after the open tab, holds the tabs, reports and steps (Kevin, 30 Nov 2026). */}
         {!giftReview && (view !== "review" || loaded) && <div className={nav.mobileBar}>
-          {!demo && <nav className={nav.phoneReports} aria-label="Hiring reports">{reportLinks(true)}</nav>}
           <ToolsMenu className={`${nav.mobile} ${css.stepMenu}`} panelClass={nav.phonePanel} review={view === "review"}
-            label={<span className={nav.mobileLabel}>Tools and steps<small><span aria-hidden="true">✓ </span>{step ? `${step} ${VIEWS[view]}` : VIEWS[view]}</small></span>}>
+            label={<span className={nav.mobileLabel}>{step ? `${step} ` : ""}{SHORT[view] ?? VIEWS[view]}<span className="sr-only">, hiring menu</span></span>}>
             <nav className={nav.tools} aria-label="Hiring tools">
               {workspace}
+              {!demo && reportLinks}
               <div className={nav.phoneStaff} role="group" aria-label="More tools">
                 <span className={nav.groupLabel} aria-hidden="true">More tools</span>
                 {staffTools(true)}
@@ -586,16 +709,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           </ToolsMenu>
         </div>}
       </header>}
-      {!role && <div className={`${nav.desktop} ${nav.workflowBar}`} data-layout={toolsLayout}>{workflow}</div>}
       {view !== "hr" && view !== "heads" && view !== "offer" && view !== "prescreen" && !giftReview && PURPOSE[view] && (
-        <p className={view === "overview" ? `${css.purpose} ${css.overviewPurpose}` : css.purpose}>
-          {PURPOSE[view]}
-          {view === "overview" && data && <button type="button" className={css.findCandidate} onClick={() => {
-            const input = document.getElementById("hiring-candidate-search");
-            input?.focus({ preventScroll: true });
-            input?.scrollIntoView({ block: "center", inline: "nearest" });
-          }}>Find candidate</button>}
-        </p>
+        <p className={css.purpose}>{PURPOSE[view]}</p>
       )}
       {/* A head's failed first load has its own message and retry below. */}
       {error && view !== "setup" && !prescreen && !offerLoadFailed && !(view === "heads" && !data) && (
@@ -608,20 +723,23 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           {data.workerError}
         </p>
       )}
-      {!role && data && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} />}
+      <div className={css.alertRow}>
+      {/* The Overview carries the worker and clash warnings as tags in its pipeline panel. */}
+      {!role && data && view !== "overview" && <WorkerBanner enabled={data.config.enabled} workerAt={data.workerAt} />}
       {!role && view !== "setup" && data && data.configProblems.length > 0 && (
         <p role="alert" className={css.alert}>
           The saved rules have a problem, so the worker has stopped. Open Rules and setup. {data.configProblems.join(" ")}
         </p>
       )}
       {/* The assessment calendar explains its own clashes and old data. */}
-      {view !== "hr" && data && (clashes.size > 0 || data.visitClashes.stale) && (
+      {view !== "hr" && view !== "overview" && data && (clashes.size > 0 || data.visitClashes.stale) && (
         <p role="alert" className={css.alert}>
           {clashes.size > 0
             ? `${clashes.size} booked visit${clashes.size === 1 ? "" : "s"} now clash${clashes.size === 1 ? "es" : ""} with a Wise class, leave or sit-in. The app did not move ${clashes.size === 1 ? "it" : "them"}. Staff must act. See the calendar under Paper test.`
             : "Wise data is old or missing, so visit clashes may not show. Check the calendar under Paper test."}
         </p>
       )}
+      </div>
       {/* Outside the main load: this tab reads its own endpoint, so it opens at once and survives a failed load. */}
       <div hidden={view !== "capacity"} className={css.viewPane}>
         <CapacityScreen active={view === "capacity"} onReport={setCapacity} />
@@ -656,11 +774,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
                 setRetrying(true);
                 load(true).then(() => {
                   setError("");
-                  // The list, or the open area when an empty list hides it on a laptop (Sol review, round 21).
-                  window.requestAnimationFrame(() => {
-                    const list = document.getElementById("hiring-list");
-                    (list && list.offsetParent !== null ? list : document.getElementById("open-item"))?.focus();
-                  });
+                  // HeadsScreen moves focus when it is drawn: its code can arrive after the data.
+                  setRetryFocus(true);
                 }).catch((e) => setError(e.message)).finally(() => setRetrying(false));
               }}>Try again</button>
               <p role="status">{retrying ? "Loading your hiring list…" : "If it fails again, ask BeGifted admin."}</p>
@@ -674,9 +789,10 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           <TabSkeleton label={view === "heads" ? "Loading your hiring list…" : `Loading hiring: ${VIEWS[view]}…`} hidden={view === "capacity"} />
         )
       ) : (
-        <>
+        <TabError key={view}>
         {view === "setup" && (
-          <SetupPanel
+          <SetupTab rail={insights && { data, insights, busy, connect, onSelect: openRecord, messageKey }}
+            meters={<LimitMeters usage={data.usage} headMocks={data.headMocks} config={data.config} tutors={data.tutors} />}
             data={data}
             config={config}
             revision={configRevision}
@@ -690,18 +806,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             notice={notice}
           />
         )}
-        {/* Moved from the Overview (25 Nov 2026): send limits and system state, beside the rules that set them. */}
-        {view === "setup" && insights && (
-          <div className={css.layout}>
-            <div className={css.main}>
-              <LimitMeters usage={data.usage} headMocks={data.headMocks} config={data.config} tutors={data.tutors} />
-            </div>
-            <OperationsRail data={data} insights={insights} busy={busy} connect={connect} onSelect={openRecord}
-              messageKey={messageKey} />
-          </div>
-        )}
-        {/* Hidden, not unmounted, for the same reason: a tab switch keeps the filters and the open résumé. */}
-        <div hidden={view !== "seek"} className={css.viewPane}>
+        {/* Only the open tab is mounted; its filters and open item wait in `kept` (see kept-state.tsx). */}
+        {view === "seek" && <div className={css.viewPane}>
           <SeekScreen
             data={data}
             extras={extras}
@@ -710,11 +816,11 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             command={command}
             busy={busy}
           />
-        </div>
-        <div hidden={view !== "calls"} className={css.viewPane}>
-          {view === "calls" && <TodayCalls data={data} command={command} busy={busy} />}
-          <CallsScreen data={data} extras={extras} holds={holds} onOpenRecord={openRecord} command={command} busy={busy} />
-        </div>
+        </div>}
+        {view === "calls" && <div className={css.viewPane}>
+          <TodayCalls data={data} command={command} busy={busy} />
+          <CallsScreen loadedAt={loadedAt} data={data} extras={extras} holds={holds} onOpenRecord={openRecord} command={command} busy={busy} />
+        </div>}
         {prescreen && <PreScreenScreen data={data} extras={extras} command={command} busy={busy}
           reload={() => load(true)} onOpenEmailLog={openEmailLog} onOpenOverview={() => setView("overview")} />}
         {view === "hr" && <HrScreen data={data} command={command} busy={busy} linkedReview={linkedReview} onOpenResults={() => setView("assessment", true)} />}
@@ -722,7 +828,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           setAssessmentVisit(id);
           setView("assessment", true);
         }} />}
-        {(view === "heads" || view === "mock") && <HeadsScreen data={data} head={view === "heads" ? data.viewerHead : undefined} open={linkedReview} reload={reload} />}
+        {(view === "heads" || view === "mock") && <HeadsScreen data={data} head={view === "heads" ? data.viewerHead : undefined} open={linkedReview} reload={reload} focusOnMount={retryFocus} onFocused={clearRetryFocus} />}
         {(view === "review" || view === "offer") && (
           <HiringReviewScreen key={view} data={data} offers={view === "offer"} linkedReview={linkedReview} reload={reload}
             onOpenEmailLog={openEmailLog}
@@ -732,20 +838,22 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               setView("assessment");
             }} />
         )}
-        <div hidden={view !== "visitday"} className={css.viewPane}>
+        {view === "visitday" && <div className={css.viewPane}>
           <RunSheetScreen data={data} />
-        </div>
-        <div hidden={view !== "assessment"} className={css.viewPane}>
-          <AssessmentScreen data={data} selectedVisit={assessmentVisit} onSelectVisit={setAssessmentVisit} onOpenRecord={openRecord} command={command} reload={reload} busy={busy} active={view === "assessment"} />
-        </div>
-        {/* Keep the Overview state after its first visit, including its search, sort and open résumé. */}
-        {showOverview && insights && <div className={css.layout} hidden={view !== "overview"}>
+        </div>}
+        {view === "assessment" && <div className={css.viewPane}>
+          <AssessmentScreen data={data} selectedVisit={assessmentVisit} onSelectVisit={setAssessmentVisit} onOpenRecord={openRecord} command={command} reload={reload} busy={busy} />
+        </div>}
+        {/* The Overview search, sort and open résumé come back after a tab change (`kept`, `selected`, `resumeFor`). */}
+        {view === "overview" && insights && funnel && <div className={css.layout}>
           <div className={css.main}>
             <OverviewAnalytics
               data={data}
               now={observedAt}
+              funnel={funnel}
               capacity={capacity}
               onOpen={setSelected}
+              onPaperTest={() => switchView("assessment")}
               onShow={(ids, label, opener, timingEvidence) => {
                 // An empty list shows nobody, so a zero count never opens the whole table.
                 setPreviousResults({
@@ -754,32 +862,30 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
                 });
                 showTableFilter({ ...NO_FILTER, ids: [...ids], label, timingEvidence });
               }}
-            />
-            {/* The table is the main work surface, so it sits right under the meters. The charts follow and read the same filter. */}
-            <CandidateTable
-              candidates={data.candidates}
-              funnelData={data}
-              insights={insights}
-              ready={ready}
-              extras={extras}
-              holds={holds}
-              clashes={clashes}
-              weights={data.config.profileWeights}
-              threshold={data.config.profileThreshold}
-              filter={filter}
-              setFilter={setFilter}
-              onReturnFromFinding={filter.ids && previousResults ? () => {
-                setFilter(previousResults.filter);
-                setPreviousResults(null);
-                previousResults.opener?.focus();
-              } : undefined}
-              selected={selected}
-              onSelect={setSelected}
-              onOpenResume={(id) => {
-                setSelected(id);
-                setResumeFor(id);
-              }}
-            />
+            >
+              {/* The table is the main work surface, so it sits right under the pipeline chart. The charts follow and read the same filter. */}
+              <CandidateTable
+                candidates={data.candidates}
+                funnel={funnel}
+                insights={insights}
+                ready={ready}
+                extras={extras}
+                holds={holds}
+                clashes={clashes}
+                weights={data.config.profileWeights}
+                threshold={data.config.profileThreshold}
+                filter={filter}
+                setFilter={setFilter}
+                onReturnFromFinding={filter.ids && previousResults ? () => {
+                  setFilter(previousResults.filter);
+                  setPreviousResults(null);
+                  previousResults.opener?.focus();
+                } : undefined}
+                selected={selected}
+                onSelect={setSelected}
+                onOpenResume={openResume}
+              />
+            </OverviewAnalytics>
             <div className={css.charts}>
               <ScoreChart
                 insights={insights}
@@ -795,12 +901,15 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             <CandidateInspector
               key={candidate.id}
               candidate={candidate}
+              record={sameRecord?.record ?? null}
+              recordFailed={!!sameRecord?.failed}
+              onRetryRecord={() => setRecordAttempt((attempt) => attempt + 1)}
               extras={extras.get(candidate.id)}
               hold={holds.get(candidate.id)}
               seekJobId={data.config.seekJobs[0].jobId}
               weights={data.config.profileWeights}
               preWeights={data.config.preScreenWeights}
-              busy={busy || recordPending}
+              busy={busy}
               error={error}
               notice={notice}
               command={command}
@@ -827,8 +936,9 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             </aside>
           ) : null}
         </div>}
-        </>
+        </TabError>
       )}
     </div>
+    </KeptState>
   );
 }

@@ -215,6 +215,38 @@ function ReviewRecommendations({ data, onOpenResults, readOnly, reload, linkedRe
   );
 }
 
+/** The sender's record of Gift's sign-offs from the last 14 days, so Kevin sees she has decided without acting for her (30 Nov 2026). */
+function GiftDecided({ data }: { data: HiringData }) {
+  const [since] = useState(() => Date.now() - 14 * 86400000);
+  if (!data.reviewAccess?.hr || data.reviewAccess.gift) return null;
+  const byId = new Map(data.candidates.map((candidate) => [candidate.id, candidate]));
+  const seen = new Set<string>();
+  // A final decision on a candidate the head recommended is Gift's sign-off. The list is newest first.
+  const rows = data.decisions.filter((d) => {
+    const at = Date.parse(String(d.sentAt ?? d.createdAt));
+    if (d.status !== "sent" || at < since || seen.has(d.candidateId)) return false;
+    // Gift signs only while the newest head recommendation is Yes, and only after it.
+    const head = data.headDecisions.find((h) => h.candidateId === d.candidateId);
+    if (head?.decision !== "hire" || at < Date.parse(String(head.at))) return false;
+    seen.add(d.candidateId);
+    return true;
+  });
+  if (!rows.length) return null;
+  return (
+    <Section title="Gift decided" count={rows.length}>
+      <ul className={r.giftDecided}>
+        {rows.map((d) => (
+          <li key={d.id}>
+            <span className={r.name}>{byId.get(d.candidateId)?.name ?? "Candidate"}</span>
+            <span className={r.tag} data-tone={d.decision}>{d.decision === "hire" ? "Approved" : "Rejected"}</span>
+            <span className={r.meta}>{new Date(String(d.sentAt ?? d.createdAt)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Bangkok" })}{d.decision === "reject" && d.reason ? ` · ${d.reason}` : ""}</span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 export function HiringReviewScreen({ data, offers, onOpenResults, reload, linkedReview, onFinalReview, onOpenEmailLog }: {
   data: HiringData;
   offers: boolean;
@@ -227,6 +259,7 @@ export function HiringReviewScreen({ data, offers, onOpenResults, reload, linked
   if (!offers) return (
     <div className={r.screen} data-heads-review="">
       <ReviewRecommendations data={data} onOpenResults={onOpenResults} reload={reload} linkedReview={linkedReview} />
+      <GiftDecided data={data} />
     </div>
   );
 
@@ -461,11 +494,13 @@ export function HrScreen({ data, command, busy, onOpenResults, readOnly = false,
     if (result === "bad" && !window.confirm(`Stop ${c.name}? Nothing is sent to them, and they leave every queue.`)) return;
     void command(callCommand(c, result));
   };
-  // With HR calls off and no call on record, this screen is only the final review list (Kevin, 24 Nov 2026).
-  if (data.config.callThreshold === null && !data.calls.length && !rows.length)
+  // With HR calls off and no call still to come, this screen is only the final review list (Kevin, 24 Nov 2026).
+  // Calls held before the switch-off stay on record, so only a call that has not ended counts.
+  if (data.config.callThreshold === null && !data.calls.some((call) => new Date(call.end) > now) && !rows.length)
     return (
       <div className={`${r.screen} ${r.hrScreen}`}>
         <ReviewRecommendations data={data} onOpenResults={onOpenResults} readOnly={readOnly} linkedReview={linkedReview} />
+        <GiftDecided data={data} />
       </div>
     );
   return (
@@ -813,8 +848,11 @@ function ItemPane({ item, data, readOnly, reload, onSigned }: { item: HeadItem; 
  * The Heads screen. `head` is the head who is signed in (or the one a preview shows): their list only, with no name to
  * choose. Without it (Kevin, or the Mock teaching tab), a menu picks the head and the browser remembers the choice.
  */
-export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, reload }: {
+export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, reload, focusOnMount, onFocused }: {
   data: HiringData;
+  /** Set after a retried first load: this screen mounts later than the retry settles (its code loads on demand). */
+  focusOnMount?: boolean;
+  onFocused?: () => void;
   readOnly?: boolean;
   head?: string | null;
   /** A candidate id from Gift's review email link: that final review is open on arrival. */
@@ -872,6 +910,13 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
     reloadRef.current = reload;
   }, [reload]);
   const canReload = !!reload;
+  // The list, or the open area when an empty list hides it on a laptop (Sol review, round 21). Runs once this screen is drawn.
+  useEffect(() => {
+    if (!focusOnMount) return;
+    const list = document.getElementById("hiring-list");
+    (list && list.offsetParent !== null ? list : document.getElementById("open-item"))?.focus();
+    onFocused?.();
+  }, [focusOnMount, onFocused]);
   useEffect(() => {
     const reload = reloadRef.current;
     if (!canReload || !reload) return;

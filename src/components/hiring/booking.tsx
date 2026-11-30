@@ -4,12 +4,13 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { BookOpen, Check, CircleCheck, FileSignature, Info, MapPin, Video } from "lucide-react";
 import { PRE_SCREEN_URL, mockCanFollow, phoneSchema, type Subject, type Slot } from "@/lib/hiring/model";
 import type { bookingView, callView, contractView, visitView } from "@/lib/hiring/service";
+import type { staffView } from "@/lib/hiring/staff/booking";
 import { PreScreenQuestions } from "./questions";
 import c from "./booking.module.css";
 import cs from "./candidate.module.css";
 type View = Awaited<ReturnType<typeof bookingView>>;
 type VisitView = Awaited<ReturnType<typeof visitView>>;
-type CallView = Awaited<ReturnType<typeof callView> | ReturnType<typeof contractView>>;
+type CallView = Awaited<ReturnType<typeof callView> | ReturnType<typeof contractView> | ReturnType<typeof staffView>>;
 const LINE_URL = "https://line.me/R/ti/p/@699fovgg";
 /** A refusal the server explained; its words are shown as they are. */
 export class ApiError extends Error {}
@@ -937,12 +938,16 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
     [error, setError] = useState(""),
     [saved, setSaved] = useState("");
   const contract = view.kind === "contract";
-  const appointment = contract ? "contract signing" : "R1 interview";
+  // A staff (office) interview: no phone field, Google Meet or the office.
+  const staff = view.kind === "staff" ? view : null;
+  const noPhone = contract || !!staff;
+  const onsite = contract || staff?.mode === "onsite";
+  const appointment = contract ? "contract signing" : staff ? "interview" : "R1 interview";
   // The list reloads on its own, so a chosen time that has gone is no longer chosen.
   const slot = view.slots.find((s) => s.start === chosen);
   const start = slot?.start ?? "";
   // The server checks the number again; this only keeps the button off until it can pass.
-  const phoneOk = contract || phoneSchema.safeParse(phone).success;
+  const phoneOk = noPhone || phoneSchema.safeParse(phone).success;
   async function book() {
     setBusy(true);
     setError("");
@@ -951,13 +956,15 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
       const r = await fetch(`/api/hiring/book/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(contract ? { start } : { start, phone, ...(view.call ? { move: true } : {}) }),
+        body: JSON.stringify(contract ? { start } : staff ? { start, ...(view.call ? { move: true } : {}) } : { start, phone, ...(view.call ? { move: true } : {}) }),
       });
       const body = await r.json();
       if (!r.ok) throw new ApiError(body.error);
       await reload();
       setSaved(
-        view.call
+        staff
+          ? `Your interview ${view.call ? "has moved" : "is confirmed"}. A confirmation email with the details will follow.`
+          : view.call
           ? "Your R1 interview has moved. The new time is below. A confirmation email and a calendar invitation with the Google Meet link will follow."
           : `Your ${appointment} is confirmed. A confirmation email and a calendar invitation${contract ? "" : " with the Google Meet link"} will follow.`,
       );
@@ -995,10 +1002,11 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
     <>
       {saved && <Saved>{saved}</Saved>}
       <div className={c.facts}>
-        <Fact icon={contract ? <FileSignature aria-hidden /> : <Video aria-hidden />} label={contract ? "Signing" : "Video call"}>
-          {view.minutes} minutes {contract ? "with our team" : "on Google Meet with our HR team"}
+        <Fact icon={contract ? <FileSignature aria-hidden /> : onsite ? <MapPin aria-hidden /> : <Video aria-hidden />} label={contract ? "Signing" : staff ? `${staff.role} interview` : "Video call"}>
+          {view.minutes} minutes {contract ? "with our team" : staff ? (onsite ? "at the BeGifted office" : "on Google Meet with the BeGifted team") : "on Google Meet with our HR team"}
         </Fact>
-        {view.kind === "contract" ? <Fact icon={<MapPin aria-hidden />} label="Where">{view.location}</Fact> : <p className={c.note}>Google Calendar sends you the Google Meet link.</p>}
+        {view.kind === "contract" || (staff && onsite) ? <Fact icon={<MapPin aria-hidden />} label="Where">{"location" in view ? view.location : null}</Fact>
+          : <p className={c.note}>{staff ? "Your confirmation email has the Google Meet link." : "Google Calendar sends you the Google Meet link."}</p>}
       </div>
       {view.call && (
         <section>
@@ -1017,7 +1025,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
             <div className={c.ticketBody}>
               <span>{day(view.call.start)}</span>
               <div className={c.ticketRow}>
-                <span>{contract ? "Onsite" : "Google Meet"}</span>
+                <span>{onsite ? "Onsite" : "Google Meet"}</span>
                 <strong>
                   {time(view.call.start)}–{time(view.call.end)}
                 </strong>
@@ -1068,7 +1076,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
             onSelect={(s) => setStart(s.start)}
             tile={(s) => <b>{time(s.start)}</b>}
           />
-          {!contract && <label className={c.field}>
+          {!noPhone && <label className={c.field}>
             <span className={c.stepTitle}>Your phone number</span>
             <input
               id="call-phone"
@@ -1131,7 +1139,7 @@ export function BookingShell({
   bare = false,
   booked = false,
 }: {
-  kind?: "visit" | "mock" | "paper" | "brief" | "call" | "contract" | "onboarding" | "paper-check" | "print";
+  kind?: "visit" | "mock" | "paper" | "brief" | "call" | "contract" | "staff" | "onboarding" | "paper-check" | "print";
   children: ReactNode;
   bare?: boolean;
   /** Booked: the title says "Your …", not "Book your …". */
@@ -1145,7 +1153,7 @@ export function BookingShell({
           <p className={c.brand}>BeGifted Education</p>
           <h1 className={c.title}>
             {kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "paper-check" ? "Re-mark " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
-            <em>{kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "paper-check" ? "paper" : kind === "contract" ? "contract signing" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
+            <em>{kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "paper-check" ? "paper" : kind === "contract" ? "contract signing" : kind === "staff" ? "interview" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
           </h1>
         </div>
       </header>}
@@ -1183,7 +1191,7 @@ export function HiringBooking({ token }: { token: string }) {
   }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
   // A page left open shows old times, so the list reloads when the candidate comes back to the tab.
   // One list with no subject choice: the visit and the HR call.
-  const visit = view?.kind === "visit" || view?.kind === "call" || view?.kind === "contract";
+  const visit = view?.kind === "visit" || view?.kind === "call" || view?.kind === "contract" || view?.kind === "staff";
   // A retest link names its chosen subject on each load, so a reload keeps the candidate on that subject's times.
   const retestPick = view?.kind === "visit" && view.retestSubjects.length && view.subject ? [view.subject as Subject] : undefined;
   useEffect(() => {
@@ -1233,7 +1241,7 @@ export function HiringBooking({ token }: { token: string }) {
       setBusy(false);
     }
   }
-  const old = view && view.kind !== "visit" && view.kind !== "call" && view.kind !== "contract" ? view : null;
+  const old = view && view.kind !== "visit" && view.kind !== "call" && view.kind !== "contract" && view.kind !== "staff" ? view : null;
   const selectionBooked =
     !!old && subjects.some((subject) => old.bookings.some((booking) => booking.kind === old.kind && booking.subjects.includes(subject)));
   const form = !!old && old.enabled && !selectionBooked;
@@ -1261,7 +1269,7 @@ export function HiringBooking({ token }: { token: string }) {
           reload={() => load(retestPick)}
           pickSubject={(subject) => load(subject ? [subject] : undefined)}
         />
-      ) : (view.kind === "call" || view.kind === "contract") ? (
+      ) : (view.kind === "call" || view.kind === "contract" || view.kind === "staff") ? (
         <CallBooking token={token} view={view} reload={() => load()} />
       ) : (
         <>

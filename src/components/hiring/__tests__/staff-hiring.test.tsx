@@ -1,0 +1,44 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { StaffHiring } from "../staff-hiring";
+import { CallBooking } from "../booking";
+import type { StaffDashboard } from "@/lib/hiring/staff/service";
+
+const role = (title: string, seekJobId: string): StaffDashboard["roles"][number] => ({
+  id: `00000000-0000-4000-8000-${seekJobId.padStart(12, "0")}`, seekJobId, title, active: true, mode: "meet", minutes: 30,
+  dayStartMinute: 600, dayEndMinute: 1020, calendars: ["kem@example.com", "kem.personal@example.com"], guests: ["kem@example.com"],
+  createdAt: new Date(0), updatedAt: new Date(0), candidates: [],
+});
+const data: StaffDashboard = {
+  organizer: "admin@example.com",
+  writes: true,
+  calendars: [{ email: "kem@example.com", readable: true, reason: null }, { email: "kem.personal@example.com", readable: false, reason: "notFound" }],
+  roles: [role("People Development Specialist", "95977289"), role("Talent Acquisition Executive", "96088431")],
+};
+data.roles[0].candidates.push({
+  id: "11111111-1111-4111-8111-111111111111", name: "Ann Example", email: "ann@example.com", phone: null, seekApplicationId: "a1", alsoInvited: null,
+  stage: "new", linkExpiresAt: null, interviewStart: null, moved: false, calendarError: null, resultNote: null, actions: ["invite", "cancel"], messages: [], retry: false,
+});
+
+describe("StaffHiring", () => {
+  it("shows each role, the unreadable calendar warning, and Send for a new person", () => {
+    const html = renderToStaticMarkup(<StaffHiring initial={data} />);
+    expect(html).toContain("People Development Specialist");
+    expect(html).toContain("Talent Acquisition Executive");
+    expect(html).toContain("not readable (notFound)");
+    expect(html).toContain("No times are offered until every calendar is readable");
+    expect(html).toContain("Send invite to all 1");
+    expect(html).toContain("Tutor hiring");
+  });
+});
+
+describe("CallBooking for a staff interview", () => {
+  it("asks for no phone number and names the role", () => {
+    const view = { kind: "staff" as const, role: "People Development Specialist", mode: "meet" as const, location: null, minutes: 30, enabled: true,
+      slots: [{ date: "2026-12-02", start: "2026-12-02T03:00:00.000Z", end: "2026-12-02T03:30:00.000Z" }], call: null, canMove: false, notice: null };
+    const html = renderToStaticMarkup(<CallBooking token="t" view={view} reload={async () => {}} />);
+    expect(html).toContain("People Development Specialist interview");
+    expect(html).not.toContain("Your phone number");
+    expect(html).toContain("Confirm interview");
+  });
+});

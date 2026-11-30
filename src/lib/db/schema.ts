@@ -126,6 +126,62 @@ export const hiringStageEntries = pgTable("hiring_stage_entries", {
   enteredAt: timestamp("entered_at", { withTimezone: true }).defaultNow().notNull(),
 }, t => [index("hiring_stage_entries_candidate").on(t.candidateId, t.enteredAt)]);
 
+// Staff (non-tutor) hiring, migration 0138. Apart from the tutor tables, so the tutor worker and outbox never reach these rows.
+export const hiringStaffRoles = pgTable("hiring_staff_roles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  seekJobId: text("seek_job_id").notNull(),
+  title: text("title").notNull(),
+  active: boolean("active").notNull().default(true),
+  mode: text("mode").$type<"meet" | "onsite">().notNull().default("meet"),
+  minutes: integer("minutes").notNull().default(30),
+  dayStartMinute: integer("day_start_minute").notNull().default(600),
+  dayEndMinute: integer("day_end_minute").notNull().default(1020),
+  /** Must be free for a time to be offered. */
+  calendars: jsonb("calendars").$type<string[]>().notNull(),
+  /** Get the Google invite (the candidate is never one). */
+  guests: jsonb("guests").$type<string[]>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [uniqueIndex("hiring_staff_roles_seek_job").on(t.seekJobId)]);
+
+export const hiringStaffCandidates = pgTable("hiring_staff_candidates", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  roleId: uuid("role_id").notNull().references(() => hiringStaffRoles.id),
+  seekApplicationId: text("seek_application_id"),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  stage: text("stage").$type<"new" | "invited" | "booked" | "passed" | "not_selected" | "no_show" | "cancelled">().notNull().default("new"),
+  invitedAt: timestamp("invited_at", { withTimezone: true }),
+  linkExpiresAt: timestamp("link_expires_at", { withTimezone: true }),
+  interviewStart: timestamp("interview_start", { withTimezone: true }),
+  interviewEnd: timestamp("interview_end", { withTimezone: true }),
+  moved: boolean("moved").notNull().default(false),
+  calendarEventId: text("calendar_event_id"),
+  meetUrl: text("meet_url"),
+  calendarError: text("calendar_error"),
+  resultNote: text("result_note"),
+  revision: integer("revision").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  uniqueIndex("hiring_staff_candidates_application").on(t.seekApplicationId),
+  uniqueIndex("hiring_staff_candidates_role_email").on(t.roleId, t.email),
+]);
+
+export const hiringStaffMessages = pgTable("hiring_staff_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull(),
+  candidateId: uuid("candidate_id").notNull().references(() => hiringStaffCandidates.id),
+  kind: text("kind").$type<"invite" | "confirmed" | "moved" | "cancelled">().notNull(),
+  toEmail: text("to_email").notNull(),
+  subject: text("subject").notNull(),
+  status: text("status").$type<"pending" | "sending" | "sent" | "failed" | "uncertain">().notNull().default("pending"),
+  error: text("error"),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [uniqueIndex("hiring_staff_messages_key").on(t.key), index("hiring_staff_messages_candidate").on(t.candidateId)]);
+
 export const hiringBookings = pgTable(
   "hiring_bookings",
   {

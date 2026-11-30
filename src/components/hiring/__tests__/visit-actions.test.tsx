@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { CandidateExtras } from "@/lib/hiring/status";
 import { VisitBooking, VisitConfirm } from "../booking";
 import { CandidateInspector } from "../candidate-inspector";
-import type { HiringCandidate } from "../dashboard";
+import type { HiringRecord } from "../dashboard";
+
+// The panel draws its list row and its one-candidate read; here both are the same object.
+const both = (c: unknown) => ({ candidate: c as HiringRecord, record: c as HiringRecord });
 
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 
@@ -176,7 +179,7 @@ describe("CandidateInspector visit details", () => {
   const render = (extras: Partial<CandidateExtras>) =>
     renderToStaticMarkup(
       <CandidateInspector
-        candidate={{ id: "a", name: "A", stage: "onsite_booked", subjects: [], sourceIds: [], paperPassedSubjects: [], preScreen: null } as unknown as HiringCandidate}
+        {...both({ id: "a", name: "A", stage: "onsite_booked", subjects: [], sourceIds: [], paperPassedSubjects: [], preScreen: null })}
         extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit: null, visitFacts: [], onsiteQueued: false, ...extras }}
         seekJobId="1"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
@@ -204,7 +207,7 @@ describe("CandidateInspector actions", () => {
   const panel = (extra: Record<string, unknown>, visit: CandidateExtras["visit"] = null) =>
     renderToStaticMarkup(
       <CandidateInspector
-        candidate={
+        {...both(
           {
             id: "a",
             name: "A",
@@ -219,8 +222,7 @@ describe("CandidateInspector actions", () => {
             preScreenAssessment: null,
             universityAssessment: null,
             ...extra,
-          } as unknown as HiringCandidate
-        }
+          })}
         extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit, visitFacts: [], onsiteQueued: false }}
         seekJobId="94844236"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
