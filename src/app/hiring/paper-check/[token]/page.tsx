@@ -8,7 +8,7 @@ import { paperCheckView } from "@/lib/hiring/paper-check";
 // Public: the head opens this from a LINE notice, with no session. Access is the token in the path and nothing else
 // (paperCheckView). Reachability needs the `/hiring/paper-check/` entry in src/proxy.ts.
 export const metadata = {
-  title: "Re-mark paper | BeGifted",
+  title: "Mark paper | BeGifted",
   robots: { index: false, follow: false },
   referrer: "no-referrer" as const,
 };
@@ -22,12 +22,14 @@ async function Body({ params, searchParams }: Props) {
     view = await paperCheckView(token);
   } catch (error) {
     if (!(error instanceof HiringError)) throw error;
-    return <>{embed !== "1" && <ScheduleLink />}<BriefGone /></>;
+    // The page has no banner, so an ended link still gets a page heading for a screen reader.
+    return <>{embed !== "1" && <ScheduleLink />}<h1 className="sr-only">Mark paper</h1><BriefGone /></>;
   }
   return <>{embed !== "1" && <ScheduleLink />}<PaperCheck view={view} token={token} /></>;
 }
 
-// The head's Hiring screen opens this page inside itself with embed=1, under its own header.
+// The head's Hiring screen opens this page inside itself with embed=1, under its own header. For the paper check
+// BookingShell gives the plain shell of the interviewer brief: no banner.
 async function Shell(props: Props) {
   const { embed } = await props.searchParams;
   return (

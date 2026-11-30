@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import {
   BUSY_BLOCKS,
@@ -282,7 +283,7 @@ function Numbers({ row }: { row: CapacityHours }) {
 
 /** Every listed hour, by Wise subject tag and by tutor. For a person who wants to check the numbers. */
 function AllHours({ report: r }: { report: CapacityReport }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useKeptState<string | null>("capacity.allHours.open", null);
   const pool = r.subjects.find((s) => s.subject === open);
   const tutors = pool ? r.tutors.filter((t) => pool.tutorKeys.includes(t.key)) : r.tutors;
   const max = Math.max(0, ...r.subjects.map((s) => s.given));
@@ -387,7 +388,7 @@ export function CapacityView({
   busy: boolean;
   error?: string;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useKeptState<string | null>("capacity.view.open", null);
   const idle = r.tutors.filter((t) => t.idle);
   // The top of the list, without subjects that have room.
   const first = r.needs.filter((n) => n.status !== "enough").slice(0, 3);
@@ -558,6 +559,8 @@ export function CapacityScreen({ active, onReport }: { active: boolean; onReport
       clearTimeout(timer);
     };
   }, []);
+  // Mounted while hidden so the idle read still feeds the Overview forecast; it draws nothing until its tab opens.
+  if (!active) return null;
   if (report) return <CapacityView report={report} reload={load} busy={busy} error={error} />;
   return error ? (
     <p role="alert" className={css.alert}>

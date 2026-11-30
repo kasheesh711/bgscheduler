@@ -225,19 +225,28 @@
 summary.groupTitle { min-height: 44px; cursor: pointer; }
 .group[data-tone="todo"] .groupTitle { color: var(--warn); }
 .items > li + li { border-top: 1px solid var(--line); }
-.item.item { position: relative; display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; width: 100%; min-height: 56px; padding: 10px 22px 10px 12px; border-radius: 12px; color: var(--ink); text-align: left; text-decoration: none; }
+/* One row pattern: when on top; who and what under it; one verb (or the arrow) at the same place on the right. The whole
+   row is the link or the button, so the whole row takes the tap. */
+.item.item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; align-content: center; gap: 2px 10px; width: 100%; min-height: 64px; padding: 10px 12px; border-radius: 12px; color: var(--ink); text-align: left; text-decoration: none; }
 @media (hover: hover) { .item.item:hover { background: var(--tint); } }
 .item.item[data-urgent] { border-left: 3px solid var(--warn); border-radius: 0 12px 12px 0; }
 .item.item[aria-current="true"] { background: var(--role-navy); color: #fff; }
-.item[aria-current="true"] :is(.itemTime span, .itemDetail, .itemNote) { color: rgb(255 255 255 / 0.8); }
+.item[aria-current="true"] :is(.itemWhen, .itemDetail, .itemNote) { color: rgb(255 255 255 / 0.85); }
 .item[aria-current="true"] .tag { background: rgb(255 255 255 / 0.16); color: #fff; }
-.itemTime { display: flex; flex-direction: column; font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1.15; }
-.itemTime span { color: var(--muted); font-size: 13px; font-weight: 500; }
+.itemWhen { grid-column: 1 / -1; color: var(--support); font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1.25; }
+/* A line of parts with dots between them. Every part has its dot in its own left gap; the row starts one gap to the
+   left and the line cuts what is outside it, so a dot never starts or ends a line. A part of the when line stays whole. */
+.dots { overflow: hidden; }
+.dots > span { display: flex; flex-wrap: wrap; margin-left: -1em; }
+.dots > span > span { position: relative; max-width: 100%; padding-left: 1em; }
+.itemWhen > span > span { white-space: nowrap; }
+.dots .dot { position: absolute; left: 0; width: 1em; text-align: center; white-space: pre; }
+.itemAge { color: var(--warn); }
 .itemMain { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.itemName { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-.itemDetail { color: var(--support); font-size: 13px; }
+.itemName { font-size: 17px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.itemDetail { color: var(--support); font-size: 14px; }
 .itemNotes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 2px; }
-.itemNote { color: var(--warn); font-size: 13px; font-weight: 500; }
+.itemNote { color: var(--warn); font-size: 14px; font-weight: 500; }
 .inlinePane { padding: 4px 0 16px; }
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .paneFrame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--paper); }
@@ -247,16 +256,28 @@ summary.groupTitle { min-height: 44px; cursor: pointer; }
 /* Navy cannot be seen on the dark surface. */
 :global(.dark) :is(.groupTitle, .paneName) { color: var(--ink); }
 :global(.dark) .item.item[aria-current="true"] { background: color-mix(in oklch, var(--ink) 18%, var(--paper)); color: var(--ink); }
-:global(.dark) .item[aria-current="true"] :is(.itemTime span, .itemDetail) { color: var(--support); }
+:global(.dark) .item[aria-current="true"] :is(.itemWhen, .itemDetail) { color: var(--support); }
 .item .tag { font-size: 13px; white-space: normal; border-radius: 8px; } /* wraps in its column; never widens the list */
 .skip { position: absolute; left: -9999px; }
 .skip:focus { position: static; align-self: flex-start; padding: 8px 12px; border-radius: 8px; background: var(--role-navy); color: #fff; font-weight: 600; }
 .pane:focus-visible, .rail:focus-visible { outline: 2px solid var(--role-navy); outline-offset: -2px; }
 .workspace .count { font-size: 13px; }
 .reviewMain { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.itemAction { color: var(--warn); font-size: 15px; font-weight: 700; }
-.item[aria-current="true"] .itemAction { color: #ffd9a8; }
-:global(.dark) .item[aria-current="true"] .itemAction { color: var(--warn); }
+.itemVerb { min-width: 76px; padding: 8px 12px; border: 1.5px solid var(--role-navy); border-radius: 999px; color: var(--role-navy); font-size: 15px; font-weight: 700; line-height: 1.2; text-align: center; white-space: nowrap; }
+/* Filled: the job waits for her now. Outlined: Prepare, before a mock. */
+.item[data-urgent] .itemVerb { background: var(--role-navy); color: #fff; }
+.item[aria-current="true"] .itemAge { color: #ffd9a8; }
+.item[aria-current="true"] .itemVerb { border-color: #fff; background: transparent; color: #fff; }
+.item[aria-current="true"][data-urgent] .itemVerb { background: #fff; color: var(--role-navy); }
+:global(.dark) .itemVerb { border-color: var(--ink); color: var(--ink); }
+:global(.dark) .item[data-urgent] .itemVerb { background: var(--ink); color: var(--paper); }
+:global(.dark) .item[aria-current="true"] .itemAge { color: var(--warn); }
+/* A phone: larger words, and a row that fills the width. */
+@media (max-width: 1023px) {
+  .itemWhen, .itemDetail, .itemNote { font-size: 15px; }
+  .itemName { font-size: 19px; }
+  .itemVerb { min-width: 84px; padding: 10px 14px; font-size: 16px; }
+}
 .paneFacts a { display: inline-flex; align-items: center; min-height: 44px; color: var(--role-navy); }
 :global(.dark) .paneFacts a { color: var(--ink); }
 /* A closed group shows it can open. */
@@ -272,7 +293,9 @@ details[open] > summary.groupTitle::after { content: "▾"; }
 .pane .reviewWho { display: none; }
 /* The phone packet reader fills its full-screen dialog. */
 .paneFacts dialog iframe { height: 100%; }
-.itemGo { position: absolute; top: 50%; right: 10px; color: var(--muted); font-size: 20px; line-height: 1; transform: translateY(-50%); }
+.itemGo { padding-inline: 8px; color: var(--support); font-size: 28px; line-height: 1; }
 .item[aria-current="true"] .itemGo { color: rgb(255 255 255 / 0.85); }
-.itemTime .itemOpen { align-self: flex-start; margin-top: 6px; padding: 1px 8px; border-radius: 999px; background: rgb(255 255 255 / 0.18); color: #fff; font-size: 12px; font-weight: 600; }
-.item.item:has(.itemOpen) { padding-right: 12px; } /* the open row has no chevron, so no gutter */
+/* The sender's record of Gift's sign-offs. */
+.giftDecided { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.giftDecided li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.giftDecided .name { font-size: 16px; }

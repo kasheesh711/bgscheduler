@@ -4,14 +4,19 @@ import { getProviders, signIn } from "next-auth/react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { loginDestination } from "@/lib/auth/login-destination";
 
 function LoginForm() {
   const searchParams = useSearchParams();
-  const callbackUrl = loginDestination(searchParams.get("callbackUrl"));
+  const destination = loginDestination(searchParams.get("callbackUrl"));
+  // A link to one record (for example /hiring?view=hr#review-<id>) keeps its #part when the browser is sent here, but
+  // the part is not in callbackUrl. Add it back, so sign-in returns to the record and not to the list. Letters, digits,
+  // "-" and "_" only: it can name a place on our own page and nothing else.
+  const hash = useSyncExternalStore(() => () => {}, () => window.location.hash, () => "");
+  const callbackUrl = destination + (/^#[\w-]{1,80}$/.test(hash) ? hash : "");
   const error = searchParams.get("error");
-  const attendanceLogin = callbackUrl.split("?")[0] === "/tutor-attendance";
+  const attendanceLogin = destination.split("?")[0] === "/tutor-attendance";
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");

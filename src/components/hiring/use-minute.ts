@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
-export function useMinute() {
-  const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60000));
+/** `initial` (epoch ms from the server) makes the first render the same on the server and in the browser. */
+export function useMinute(initial?: number) {
+  const [minute, setMinute] = useState(() => Math.floor((initial || Date.now()) / 60000));
   useEffect(() => {
     let timer: number;
     function schedule() {

@@ -2,6 +2,8 @@
 
 **New feature:** [Tutor hiring](features/hiring.md) — application screening, editable scoring and limits, pre-screen scoring, one-visit onsite appointments checked against Wise, and original résumé files.
 
+**New page:** [Staff hiring screening criteria](features/staff-hiring-ats-criteria.md) — the first version of the screening criteria for the four office roles: four scored dimensions per role, the pass line, the knock-outs and how well each rule agrees with the human prescreen. Read-only on the Staff hiring tab.
+
 **New feature:** [Tutor Sit-ins](features/tutor-sit-ins.md) — quarterly observations, adaptive scheduling, Google Calendar consent, native rubrics and family communication. See the [rollout record](operations/tutor-sit-ins-rollout.md); delivery is opt-in.
 
 The entry point to the BGScheduler handbook. Start with the [reading order](#reading-order); use the

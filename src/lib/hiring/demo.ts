@@ -9,6 +9,7 @@
 import { baseConfigSchema, type Subject } from "./model";
 import { OFFER_LETTERS, type OfferType } from "./offer-letters";
 import type { OfferRow } from "./offer-rows";
+import { listCandidate } from "./list-candidate";
 import { ITEM_MAX, RUBRIC_ITEMS, type MockRubric } from "./marking-sheet";
 
 export const DEMO_ID = "00000000-0000-4000-8000-00000000d001";
@@ -369,10 +370,14 @@ export function demoFetch(input: string, init?: { method?: string; body?: unknow
   const mine = body.id === DEMO_ID || body.candidateId === DEMO_ID;
 
   if (path === "/api/hiring" && !post) {
+    // As the server: the one-candidate read has the evidence and notes, the list does not.
+    if (url.searchParams.get("record") === "1")
+      return json({ candidate: demoPayload().candidates.find((c) => c.id === url.searchParams.get("candidateId")) ?? null });
     if (url.searchParams.has("candidateId"))
       return json({ id: url.searchParams.get("candidateId"), profileText: "Demo profile text. The real tool shows the text that the system read from SEEK and the résumé." });
     if (url.searchParams.has("head")) return json({ error: NOT_IN_DEMO }, 503);
-    return json(demoPayload());
+    const payload = demoPayload();
+    return json({ ...payload, candidates: payload.candidates.map((c) => listCandidate(c as unknown as Parameters<typeof listCandidate>[0])) });
   }
   if (path === "/api/hiring") {
     const action = body.action;

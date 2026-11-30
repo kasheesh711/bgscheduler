@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RESUME_TYPES } from "@/lib/hiring/model";
 import { CandidateInspector, checkResume, ResumeBody } from "../candidate-inspector";
 import { CandidateTable } from "../candidate-table";
-import type { HiringCandidate } from "../dashboard";
+import type { HiringCandidate, HiringRecord } from "../dashboard";
 import { NO_FILTER } from "../dashboard";
+
+// The panel draws its list row and its one-candidate read; here both are the same object.
+const both = (c: unknown) => ({ candidate: c as HiringRecord, record: c as HiringRecord });
 
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 
@@ -61,7 +64,7 @@ describe("the candidate panel", () => {
   const panel = (extra: Record<string, unknown>, open = false) =>
     renderToStaticMarkup(
       <CandidateInspector
-        candidate={
+        {...both(
           {
             id: ID,
             name: "Invented",
@@ -77,8 +80,7 @@ describe("the candidate panel", () => {
             preScreenAssessment: null,
             universityAssessment: null,
             ...extra,
-          } as unknown as HiringCandidate
-        }
+          })}
         seekJobId="94844236"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
         busy={false}

@@ -64,7 +64,7 @@ export const printPackUrl = (date: string, candidateId: string | null = null) =>
  * The paper tests of the day that have not started yet, in time order. Cancelled and no-show tests are left out,
  * as on the Hiring page's Coming up list.
  */
-export async function printItems(db: Database, date: string, candidateId: string | null = null, now = new Date()): Promise<PrintItem[]> {
+export async function printItems(db: Database, date: string, candidateId: string | null = null, now = new Date()): Promise<(PrintItem & { bookingId: string })[]> {
   const start = dayStart(date);
   const end = dayStart(shiftDate(date, 1));
   const rows = await db.select({ booking: bookings, name: candidates.name }).from(bookings)
@@ -88,7 +88,7 @@ export async function printItems(db: Database, date: string, candidateId: string
     const key = b.interviewerKey ?? mock?.interviewerKey ?? null;
     const head = key ? contacts.find((c) => c.key === key)?.name ?? key : null;
     const subject = b.subjects[0] ?? "";
-    return { candidateId: b.candidateId, name, subject, start: b.startTime, end: b.endTime, head: head && nick(head),
+    return { bookingId: b.id, candidateId: b.candidateId, name, subject, start: b.startTime, end: b.endTime, head: head && nick(head),
       mockAt: mock?.startTime ?? null, fileId: papers.find((p) => p.subject === subject)?.id ?? null };
   });
 }
