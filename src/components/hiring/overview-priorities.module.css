@@ -184,3 +184,23 @@
   .hero .alertPill, .hero .alertButton > span { padding: 1px 7px; gap: 4px; font-size: .72rem; }
   .heroHead .tag { padding: 1px 6px; }
 }
+/* Round 6: one line per stage name, the river centred on one middle line, the inset opaque over the lit column and
+   its names in columns of their own width (as many as fit, measured in overview-priorities.tsx). */
+.stageName { font-size: clamp(.7rem, .95vw, .84rem); }
+.lit[data-inside] { grid-template-rows: minmax(0, 1fr); align-content: stretch; background: #141414; margin-left: calc(30% / var(--span, 1)); }
+.lit[data-inside] .waitList { position: relative; height: 100%; grid-auto-flow: column; grid-template-columns: none; grid-template-rows: repeat(auto-fill, 44px); grid-auto-rows: 44px; grid-auto-columns: max-content; gap: 0 28px; overflow: hidden; }
+.lit[data-inside] .waitList span { white-space: nowrap; }
+/* Phone: name, numeral, then the chart column, which takes the rest of the row; the overdue figures sit at its right. */
+@media (max-width: 760px) {
+  .stages, .stages[role] { grid-template-columns: max-content 2.4em minmax(0, 1fr); }
+  .stages > .flowItem { grid-column: 3; }
+  .num { grid-column: 2; justify-self: end; }
+  .sub { grid-column: 3; justify-self: end; align-items: flex-end; text-align: right; }
+  .stageName { font-size: .8rem; }
+}
+@media (max-width: 400px) { .stages, .stages[role] { grid-template-columns: max-content 2.2em minmax(0, 1fr); column-gap: 8px; } .stageName { font-size: .76rem; } }
+.lit[data-inside] .waitList { grid-template-rows: repeat(auto-fill, minmax(44px, 1fr)); gap: 0 22px; }
+.lit[data-inside] .waitList button { height: 100%; font-size: .84rem; gap: 10px; }
+.lit[data-inside] .litHead { max-width: 300px; }
+/* The lit column's light fades out under its band, so no stripe runs to the panel foot. */
+.stages > li[data-focus] { background: linear-gradient(#ffffff10, #ffffff0a 50%, #ffffff00 80%); }

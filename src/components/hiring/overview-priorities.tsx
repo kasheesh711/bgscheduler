@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
@@ -15,6 +15,8 @@ import type { HiringData } from "./dashboard";
 import css from "./overview-priorities.module.css";
 
 const DAY = 86_400_000;
+/** The most names the desktop inset draws before it measures what fits. */
+const WAIT_MAX = 24;
 // Recharts loads only when the Overview draws these charts (below the fold); the space is held so nothing jumps.
 const StaffingChart = dynamic(() => import("./overview-charts").then(m => m.StaffingChart), { ssr: false, loading: () => <div className={css.chartSlot} /> });
 const InviteChart = dynamic(() => import("./overview-charts").then(m => m.InviteChart), { ssr: false, loading: () => <div className={css.chartSlot} /> });
@@ -80,37 +82,45 @@ const FLOW = ["#f3efe8", "#e0d6c6", "#cdbea6", "#b9a787"]; // chart-palette: pap
  *  line (the chart says "√ + floor"). A stage of 3 stays about a third of a stage of 25, as the square roots are. */
 export const bandSize = (n: number, max: number) => Math.max(3, 78 * Math.sqrt(n / max));
 
+/** Desktop: the river's middle line, in % of the plot, so the largest band touches the top and every band is centred on it. */
+export const riverAxis = (sizes: number[]) => 2 + Math.max(0, ...sizes) / 2;
+/** Phone: a band's length in % of its row's chart column (left-aligned); the right 30% stays free for the overdue figures.
+ *  Desktop: the largest band takes 64% of the plot height, so the lower right holds the lit stage's waits. */
+const PHONE_SCALE = 70 / 78, DESK_SCALE = 64 / 78;
+
 /**
- * The pipeline as a river in the style of the Hiring journey sankey (funnel-chart.tsx): one band per stage that fills
- * its whole slot, so the bands' area is the data, joined to the next band by a short ribbon. Overdue fills the band's
- * base in orange and undated sits above it in grey; an old-flow stage is a faded band with a dashed edge. Desktop runs left to right with the
- * river hung from its top edge, so the small late stages leave the lower right free for the lit stage's waits; the
- * phone runs top to bottom, centred.
+ * The pipeline as a river in the style of the Hiring journey sankey (funnel-chart.tsx): one short band per stage, joined
+ * to the next band by a long ribbon, so the stages read as one flow. Overdue fills the band's base in orange and undated
+ * sits above it in grey; an old-flow stage is a faded band with a dashed edge. Desktop runs left to right, every band
+ * centred on one middle line, so the small late stages leave the lower right free for the lit stage's waits; the phone
+ * runs top to bottom, each band left-aligned in its row's chart column (full width) and joined to the next row.
  */
-function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof currentStageRows>; max: number; lit?: string; phone: boolean }) {
-  const size = (n: number) => bandSize(n, max);
+function PipelineFlow({ stages, max, phone }: { stages: ReturnType<typeof currentStageRows>; max: number; phone: boolean }) {
+  const size = (n: number) => bandSize(n, max) * (phone ? PHONE_SCALE : DESK_SCALE);
   const n = stages.length;
+  const axis = riverAxis(stages.map(s => bandSize(s.ids.length, max) * DESK_SCALE));
   // Desktop: x runs along the pipeline, y across the river. The phone swaps the two.
   const at = (along: number, across: number) => phone ? `${across} ${along}` : `${along} ${across}`;
-  // The band's two edges across the river: centred on the phone, hung from the top on desktop.
-  const edges = (t: number) => phone ? [50 - t / 2, 50 + t / 2] : [2, 2 + t];
+  // The band's two edges across the river: left-aligned on the phone, centred on the middle line on desktop.
+  const edges = (t: number) => phone ? [0, t] : [axis - t / 2, axis + t / 2];
+  // Where a band starts and ends along its slot (of 100): the rest of the slot is ribbon.
+  const [from, to] = phone ? [14, 86] : [30, 70];
   const band = (s: typeof stages[number], i: number) => {
     const t = size(s.ids.length), late = (t * s.overdue.length) / s.ids.length, unknown = (t * s.unknown) / s.ids.length;
-    const a = i * 100 + 5, b = i * 100 + 91, base = edges(t)[1];
-    // The part of the band between two depths, measured from its base.
-    const part = (from: number, to: number) => `M${at(a, base - to)}L${at(b, base - to)}L${at(b, base - from)}L${at(a, base - from)}Z`;
+    const a = i * 100 + from, b = i * 100 + to, [lo, hi] = edges(t);
+    // The part of the band between two depths, measured from its base (desktop: the lower edge; phone: the left edge).
+    const part = (p: number, q: number) => phone
+      ? `M${at(a, lo + p)}L${at(b, lo + p)}L${at(b, lo + q)}L${at(a, lo + q)}Z`
+      : `M${at(a, hi - q)}L${at(b, hi - q)}L${at(b, hi - p)}L${at(a, hi - p)}Z`;
     return <g key={s.name}>
       <path d={part(0, t)} fill={`url(#ov-band-${phone ? "v" : "h"})`} className={shortName(s.name).old ? css.oldBand : undefined} />
       {unknown > 0 && <path d={part(late, late + unknown)} fill="var(--undated)" />}
       {late > 0 && <path d={part(0, late)} fill="var(--late)" />}
     </g>;
   };
-  const ribbon = (i: number, ta: number, tb: number, k = 1) => {
-    const a = i * 100 + 91, b = (i + 1) * 100 + 5, m = (a + b) / 2;
-    const [a0, a1] = edges(ta), [b0, b1] = edges(tb);
-    // k < 1: a thinner core inside the ribbon, on the same middle line.
-    const shrink = (lo: number, hi: number) => [(lo + hi) / 2 - (k * (hi - lo)) / 2, (lo + hi) / 2 + (k * (hi - lo)) / 2];
-    const [p0, p1] = shrink(a0, a1), [q0, q1] = shrink(b0, b1);
+  const ribbon = (i: number, ta: number, tb: number) => {
+    const a = i * 100 + to, b = (i + 1) * 100 + from, m = (a + b) / 2;
+    const [p0, p1] = edges(ta), [q0, q1] = edges(tb);
     return `M${at(a, p0)}C${at(m, p0)} ${at(m, q0)} ${at(b, q0)}L${at(b, q1)}C${at(m, q1)} ${at(m, p1)} ${at(a, p1)}Z`;
   };
   const id = phone ? "v" : "h";
@@ -123,11 +133,8 @@ function PipelineFlow({ stages, max, lit, phone }: { stages: ReturnType<typeof c
       <linearGradient id={`ov-band-${id}`} x1="0" x2={phone ? "1" : "0"} y1="0" y2={phone ? "0" : "1"}>
         <stop offset="0" stopColor={FLOW[0]} /><stop offset="1" stopColor={FLOW[2]} />
       </linearGradient>
-
     </defs>
-    {stages.slice(1).map((s, i) => <g key={s.name}>
-      <path d={ribbon(i, size(stages[i].ids.length), size(s.ids.length))} fill={`url(#ov-river-${id})`} />
-    </g>)}
+    {stages.slice(1).map((s, i) => <path key={s.name} d={ribbon(i, size(stages[i].ids.length), size(s.ids.length))} fill={`url(#ov-river-${id})`} />)}
     {stages.map(band)}
   </svg>;
 }
@@ -223,19 +230,48 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   // The lit stage's candidates, longest wait first: the same ids the stage filter puts in the table.
   const waiting = lit ? [...lit.ids].sort((a, b) => (report.byCandidate[b].importDateOnly ? -1 : report.byCandidate[b].daysInStage)
     - (report.byCandidate[a].importDateOnly ? -1 : report.byCandidate[a].daysInStage)) : [];
-  // Desktop shows the six longest waits beside the figures (two columns of three, full names), the phone five.
-  const shown = waiting.slice(0, phone ? 5 : 9);
+  // The phone shows the five longest waits; desktop as many full names as fit the inset (measured below).
+  const [fitted, setFitted] = useState<{ name?: string; k: number }>({ k: WAIT_MAX });
+  const fit = fitted.name === lit?.name ? fitted.k : WAIT_MAX;
+  const setFit = (k: number) => setFitted({ name: lit?.name, k });
+  const list = useRef<HTMLUListElement>(null);
   const days = (id: string) => report.byCandidate[id].importDateOnly ? "–" : `${roundTo(report.byCandidate[id].daysInStage, 1)}d`;
   const old = ordered.some(s => shortName(s.name).old);
   const warning = workerWarning(data.config.enabled, data.workerAt, now);
   const clashCount = new Set(data.visitClashes.candidateIds).size;
-  // Desktop: the lit stage's waits sit in the river's lower right, from the first column after which every band (and
-  // its overdue figure) stays in the top half. With no such run of four columns, they sit under the river.
-  const sizes = ordered.map(s => bandSize(s.ids.length, max));
-  const tail = ordered.findIndex((_, i) => i >= 1 && i <= ordered.length - 4 && sizes.slice(i).every(t => t <= 52));
-  // It reaches up to just under the tallest band (and its figures) it sits beneath, so no empty band remains above it.
-  const litTop = tail > 0 ? Math.max(...sizes.slice(tail)) + 12 : 0;
+  // Desktop: the lit stage's waits sit in the river's lower right, over the run of last columns (at least four) that
+  // leaves the largest free area under its bands and their figures. With no run that leaves 38% free, they sit under
+  // the river. The inset reaches up to just under the lowest band (and figure) above it, so no empty strip remains.
+  const sizes = ordered.map(s => bandSize(s.ids.length, max) * DESK_SCALE);
+  const axis = riverAxis(sizes);
+  const hasSub = (s: typeof stages[number]) => s.overdue.length > 0 || (s.unknown > 0 && s.unknown < s.ids.length);
+  const foot = (i: number) => axis + sizes[i] / 2 + (hasSub(ordered[i]) ? 9 : 3);
+  let tail = -1, litTop = 0;
+  for (let i = 1, best = 0; i <= ordered.length - 4; i++) {
+    const top = Math.max(...ordered.slice(i).map((_, k) => foot(i + k)));
+    if (top <= 62 && (ordered.length - i) * (100 - top) > best) [tail, litTop, best] = [i, top, (ordered.length - i) * (100 - top)];
+  }
   const litStyle = !phone && tail > 0 ? { gridColumn: `${tail + 1} / -1`, "--span": ordered.length - tail, "--top": `${litTop}%` } as CSSProperties : undefined;
+  const shown = waiting.slice(0, phone ? 5 : litStyle ? fit : 9);
+  // Fit the inset: names stay on one line in columns of their own width; drop the first name that would be cut.
+  useLayoutEffect(() => {
+    const ul = list.current;
+    if (!ul || !litStyle) return;
+    const k = ([...ul.children] as HTMLElement[]).findIndex(li => li.offsetLeft + li.offsetWidth > ul.clientWidth + 1 || li.offsetTop + li.offsetHeight > ul.clientHeight + 1);
+    if (k >= 0 && k < fit) setFit(k);
+  });
+  useEffect(() => {
+    const ul = list.current;
+    if (!ul || typeof ResizeObserver === "undefined") return;
+    let width = ul.clientWidth, height = ul.clientHeight;
+    const watch = new ResizeObserver(() => {
+      if (ul.clientWidth === width && ul.clientHeight === height) return;
+      [width, height] = [ul.clientWidth, ul.clientHeight];
+      setFit(WAIT_MAX);
+    });
+    watch.observe(ul);
+    return () => watch.disconnect();
+  }, [litStyle !== undefined]); // eslint-disable-line react-hooks/exhaustive-deps -- re-attach only when the inset mounts or leaves
   // Inside the stage list it is a list item, so the list holds only items.
   const LitTag = litStyle ? "li" : "div";
   const litBlock = lit && <LitTag className={css.lit} data-inside={litStyle ? "" : undefined} style={litStyle} aria-live="polite">
@@ -249,7 +285,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
       <button type="button" className={css.heroButton} aria-label={`Inspect waiting candidates: ${lit.overdue.length || lit.ids.length} in ${lit.name}${lit.overdue.length ? ` over ${lit.limit} days` : ""}`}
         onClick={event => inspectLit(event.currentTarget)}>Inspect <span aria-hidden>→</span></button>
     </div>
-    <ul className={css.waitList} aria-label={`${lit.name}: longest waits`}>
+    <ul ref={list} className={css.waitList} aria-label={`${lit.name}: longest waits`}>
       {shown.map(id => <li key={id}><button type="button" aria-label={`${candidates.get(id)?.name}, ${days(id)} in ${lit.name}`} onClick={() => onOpen(id)}>
         <span>{candidates.get(id)?.name}</span><b>{days(id)}</b>
       </button></li>)}
@@ -259,7 +295,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   // Grey is undated; a faded dashed band is the old flow; ∞ marks a stage with no overdue limit.
   const legend = <p className={css.legend}><span><i className={css.late} aria-hidden />Overdue</span>
     {undated > 0 && <span><i className={css.undated} aria-hidden />Undated</span>}
-    {old && <span><i className={css.oldMark} aria-hidden />old flow</span>}<span><span aria-hidden>∞</span> no limit</span>{!phone && scaleTag}</p>;
+    {old && <span><i className={css.oldMark} aria-hidden />old flow</span>}{!phone && <><span><span aria-hidden>∞</span> no limit</span>{scaleTag}</>}</p>;
   return <>
   <section className={`${frame} ${css.priorities}`} aria-label="Hiring priorities">
     <div className={css.hero}>
@@ -277,27 +313,24 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
       {/* One column (desktop) or row (phone) per stage; the drawn river sits under the buttons and lets clicks through. */}
       <ol className={css.stages} role="list" style={{ "--n": ordered.length } as CSSProperties}>
         {ordered.map((s, i) => {
-          const { main, old } = shortName(s.name);
+          const { main } = shortName(s.name);
           // Neighbouring stages of one step share its word once: "Visit" over invited, ahead, undated; "Mock" over
           // invited, booked. The full name stays the button's accessible name.
-          const [step, ...rest] = main.split(" ");
-          const prevStep = i > 0 ? shortName(ordered[i - 1].name).main.split(" ")[0] : null;
-          const grouped = !phone && rest.length > 0 && (step === "Visit" || step === "Mock");
           const quiet = s.unknown > 0 && s.unknown < s.ids.length;
           return <li key={s.name} data-focus={s === lit ? "" : undefined} style={{ "--i": i + 1 } as CSSProperties}>
             <button type="button" className={css.stage} aria-label={label(s)} aria-pressed={s === lit} onClick={() => setLit(s.name)}>
-              <span className={css.stageName} data-group={grouped ? (prevStep === step ? "cont" : "start") : undefined}>
-                {grouped ? <><small aria-hidden>{prevStep === step ? "\u00a0" : step}</small>{rest.join(" ")}</> : main}
+              <span className={css.stageName}>
+                {main}
                 {s.limit === null && (s.key === "new" || s.key.startsWith("new ") || s.key === "review") && <span className={css.noLimit} aria-hidden> ∞</span>}</span>
               <b className={css.num}>{s.ids.length}</b>
-              {(s.overdue.length > 0 || quiet) && <span className={css.sub} style={phone ? undefined : { "--t": `${2 + sizes[i]}%` } as CSSProperties}>
+              {(s.overdue.length > 0 || quiet) && <span className={css.sub} style={phone ? undefined : { "--t": `${axis + sizes[i] / 2}%` } as CSSProperties}>
                 {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
                 {quiet && <small><i className={css.undatedMark} />{s.unknown} undated</small>}
               </span>}
             </button>
           </li>;
         })}
-        <li className={css.flowItem} aria-hidden><PipelineFlow stages={ordered} max={max} lit={lit?.name} phone={phone} /></li>
+        <li className={css.flowItem} aria-hidden><PipelineFlow stages={ordered} max={max} phone={phone} /></li>
         {litStyle && litBlock}
       </ol>
       {!litStyle && litBlock}

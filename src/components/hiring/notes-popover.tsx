@@ -38,11 +38,18 @@ export function NotesPopover({ children, tone = "ink", up = false }: { children:
     const away = (event: PointerEvent) => {
       if (event.target instanceof Node && !panel.current?.contains(event.target) && !button.current?.contains(event.target)) close(false);
     };
-    const scroll = () => close(false);
+    // A tap during momentum scroll must not shut the popover at once, and scrolling its own text must not shut it:
+    // close only when the page has carried the button more than 24 px, measured from where it rests 400 ms after open.
+    let rest: number | null = null;
+    const settle = window.setTimeout(() => { rest = button.current?.getBoundingClientRect().top ?? null; }, 400);
+    const scroll = (event: Event) => {
+      if (rest === null || (event.target instanceof Node && panel.current?.contains(event.target))) return;
+      if (Math.abs((button.current?.getBoundingClientRect().top ?? rest) - rest) > 24) close(false);
+    };
     document.addEventListener("keydown", key);
     document.addEventListener("pointerdown", away);
     document.addEventListener("scroll", scroll, true);
-    return () => { document.removeEventListener("keydown", key); document.removeEventListener("pointerdown", away); document.removeEventListener("scroll", scroll, true); };
+    return () => { window.clearTimeout(settle); document.removeEventListener("keydown", key); document.removeEventListener("pointerdown", away); document.removeEventListener("scroll", scroll, true); };
   }, [open]);
   return <span className={css.wrap} data-tone={tone}>
     <button ref={button} type="button" className={css.button} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>Notes <span aria-hidden="true">ⓘ</span></button>
