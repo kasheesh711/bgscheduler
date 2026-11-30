@@ -42,8 +42,15 @@ describe("writeStaffEvent", () => {
     expect(JSON.parse(String(init?.body)).attendees).toEqual([{ email: "a@example.com" }, { email: "b@example.com" }]);
   });
   it("a retry returns the existing event and makes no second one", async () => {
-    vi.mocked(calendarRequest).mockResolvedValueOnce({ status: "confirmed", hangoutLink: "https://meet.google.com/y" });
+    vi.mocked(calendarRequest).mockResolvedValueOnce({ status: "confirmed", hangoutLink: "https://meet.google.com/y",
+      start: { dateTime: from.toISOString() }, end: { dateTime: to.toISOString() } });
     expect(await writeStaffEvent("admin@example.com", "abc", input, db)).toEqual({ meetUrl: "https://meet.google.com/y" });
     expect(calendarRequest).toHaveBeenCalledTimes(1);
+  });
+  it("a moved booking patches the event's time", async () => {
+    vi.mocked(calendarRequest).mockResolvedValueOnce({ status: "confirmed", hangoutLink: "https://meet.google.com/y",
+      start: { dateTime: "2026-11-01T00:00:00Z" }, end: { dateTime: "2026-11-01T00:30:00Z" } }).mockResolvedValueOnce(null);
+    await writeStaffEvent("admin@example.com", "abc", input, db);
+    expect(vi.mocked(calendarRequest).mock.calls[1][2]?.method).toBe("PATCH");
   });
 });

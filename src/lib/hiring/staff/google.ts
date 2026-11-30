@@ -21,12 +21,13 @@ async function freeBusy(owner: string, calendars: string[], from: Date, to: Date
 /** Google's answer for one calendar, or why it cannot be used. Google says "notFound" for a calendar not shared with us. */
 function calendarAnswer(result: FreeBusy, email: string) {
   const calendar = result?.calendars?.[email];
-  if (!calendar || !Array.isArray(calendar.busy)) return { reason: "no answer" } as const;
+  const busy = calendar?.busy;
+  if (!calendar || !Array.isArray(busy)) return { ok: false, reason: "no answer" } as const;
   if (calendar.errors?.length) {
     const reason = (calendar.errors[0] as { reason?: unknown })?.reason;
-    return { reason: typeof reason === "string" ? reason : "error" } as const;
+    return { ok: false, reason: typeof reason === "string" ? reason : "error" } as const;
   }
-  return { busy: calendar.busy } as const;
+  return { ok: true, busy } as const;
 }
 
 /**
@@ -37,7 +38,7 @@ export async function readStaffBusy(owner: string, calendars: string[], from: Da
   const result = await freeBusy(owner, calendars, from, to, db);
   return calendars.flatMap((email) => {
     const answer = calendarAnswer(result, email);
-    if (!("busy" in answer)) throw new HiringError(502, `Google did not return the calendar ${email} (${answer.reason}).`);
+    if (!answer.ok) throw new HiringError(502, `Google did not return the calendar ${email} (${answer.reason}).`);
     return answer.busy.map((entry) => {
       const range = { start: new Date(entry.start ?? ""), end: new Date(entry.end ?? "") };
       if (!(range.end > range.start)) throw new HiringError(502, "Google returned a busy time that cannot be read.");
@@ -52,7 +53,7 @@ export async function staffCalendarStatus(owner: string, calendars: string[], db
     const result = await freeBusy(owner, calendars, now, new Date(now.getTime() + 86400_000), db);
     return calendars.map((email) => {
       const answer = calendarAnswer(result, email);
-      return { email, readable: "busy" in answer, reason: "busy" in answer ? null : answer.reason };
+      return { email, readable: answer.ok, reason: answer.ok ? null : answer.reason };
     });
   } catch (error) {
     const reason = error instanceof HiringError ? error.message : "Google could not be reached.";
@@ -75,7 +76,14 @@ export async function writeStaffEvent(
   db: Database,
 ) {
   const existing = await calendarRequest(owner, eventPath(id), {}, db);
-  if (existing && existing.status !== "cancelled") return { meetUrl: meetLink(existing) };
+  if (existing && existing.status !== "cancelled") {
+    // A move keeps the event and changes its time; Google tells the guests.
+    const start = (existing.start as { dateTime?: string } | undefined)?.dateTime;
+    const end = (existing.end as { dateTime?: string } | undefined)?.dateTime;
+    if (Date.parse(start ?? "") !== input.start.getTime() || Date.parse(end ?? "") !== input.end.getTime())
+      await moveStaffEvent(owner, id, input.start, input.end, db);
+    return { meetUrl: meetLink(existing) };
+  }
   if (existing) throw new HiringError(409, "The calendar event was deleted in Google. Send a new link.");
   const created = await calendarRequest(owner, `calendars/primary/events?sendUpdates=all${input.meet ? "&conferenceDataVersion=1" : ""}`, {
     method: "POST",
@@ -98,7 +106,7 @@ export async function writeStaffEvent(
   return { meetUrl };
 }
 
-export async function moveStaffEvent(owner: string, id: string, start: Date, end: Date, db: Database) {
+async function moveStaffEvent(owner: string, id: string, start: Date, end: Date, db: Database) {
   await calendarRequest(owner, `${eventPath(id)}?sendUpdates=all`, {
     method: "PATCH",
     body: JSON.stringify({ start: { dateTime: start.toISOString(), timeZone: ZONE }, end: { dateTime: end.toISOString(), timeZone: ZONE } }),
