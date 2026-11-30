@@ -450,10 +450,10 @@ const VisitPlan = ({ place }: { place?: string }) => (
 );
 
 /** Questions → Times → Booked, so a candidate always sees where they are. */
-function Steps({ at, booked = false }: { at: 0 | 1 | 2 | 3; booked?: boolean }) {
+function Steps({ at, booked = false, first = "Questions" }: { at: 0 | 1 | 2 | 3; booked?: boolean; first?: string }) {
   return (
     <ol className={cs.steps} aria-label="Steps">
-      {["Questions", "Times", "Booked"].map((name, i) => (
+      {[first, "Times", "Booked"].map((name, i) => (
         <li key={name} data-state={i < at || (booked && i === 2) ? "done" : i === at ? "now" : undefined} aria-current={i === at ? "step" : undefined}>
           {(i < at || (booked && i === 2)) && <Check aria-hidden size={14} />}
           {name}
@@ -502,15 +502,72 @@ function Checks({
   );
 }
 
+/** A retest link's first step (Kevin, 30 Nov 2026): one new subject, then the test and mock teaching times for it. */
+function RetestSubject({ view, pick }: { view: VisitView; pick: (subject: Subject) => Promise<void> }) {
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  return (
+    <Layout
+      top={
+        <>
+          <Steps at={0} first="Subject" />
+          <VisitPlan place={view.location} />
+        </>
+      }
+      main={
+        <fieldset className={c.step}>
+          <legend className={c.stepHead}>
+            <span className={c.stepTitle}>Choose one subject for your retest</span>
+          </legend>
+          <p className={c.note}>You can take one retest. Choose a subject, then choose your test time and your mock teaching time.</p>
+          <div className={c.pills}>
+            {view.retestSubjects.map((subject) => (
+              <label key={subject} className={c.pill}>
+                <input
+                  className={c.hidden}
+                  type="radio"
+                  name="retest-subject"
+                  disabled={busy}
+                  // onClick, not onChange: after a failed load the same subject can be tried again.
+                  onClick={async () => {
+                    setBusy(true);
+                    setError("");
+                    try {
+                      await pick(subject);
+                    } catch (e) {
+                      setError(failure(e, "Could not load times."));
+                      setBusy(false);
+                    }
+                  }}
+                />
+                {subject}
+              </label>
+            ))}
+          </div>
+          {error && (
+            <p role="alert" className={c.alert}>
+              <Linked text={error} />
+            </p>
+          )}
+        </fieldset>
+      }
+      side={null}
+    />
+  );
+}
+
 /** One subject and one visit. The server assigns the head, so a time appears once and names no one. */
 export function VisitBooking({
   token,
   view,
   reload,
+  pickSubject,
 }: {
   token: string;
   view: VisitView;
   reload: () => Promise<void>;
+  /** A retest link: load the times of a subject, or (null) go back to the subject list. */
+  pickSubject?: (subject: Subject | null) => Promise<void>;
 }) {
   const [moving, setMoving] = useState(false),
     [chosen, setStart] = useState(""),
@@ -586,6 +643,7 @@ export function VisitBooking({
     </button>
   );
   // A "Next steps" link before booking opens: the answers come first.
+  if (view.waiting === "subject" && pickSubject) return <RetestSubject view={view} pick={pickSubject} />;
   if (view.waiting)
     return (
       <>
@@ -620,11 +678,17 @@ export function VisitBooking({
           <>
             {/* While moving, the candidate is choosing times again (Opus r10). */}
             {/* While moving, Times is the step in hand and the visit stays booked (Opus r16). */}
-            {view.twoDay && <Steps at={view.visit && !moving ? 3 : 1} booked={!!view.visit} />}
+            {view.twoDay && <Steps at={view.visit && !moving ? 3 : 1} booked={!!view.visit} first={view.retestSubjects.length ? "Subject" : undefined} />}
             {saved && <Saved>{saved}</Saved>}
             <div className={c.facts}>
               <Fact icon={<BookOpen aria-hidden />} label="Subject">
                 <span className={c.subject}>{view.subject}</span>
+                {/* A retest link before it books: the candidate can still choose another subject. */}
+                {!view.visit && view.retestSubjects.length > 1 && pickSubject && (
+                  <button type="button" className={c.ghost} disabled={busy} onClick={() => pickSubject(null).catch((e) => setError(failure(e, "Could not load the subjects.")))}>
+                    Change subject
+                  </button>
+                )}
               </Fact>
               {/* While choosing times the address sits in the attendance box instead (Sol r22). */}
               {!showForm && (
@@ -1120,10 +1184,12 @@ export function HiringBooking({ token }: { token: string }) {
   // A page left open shows old times, so the list reloads when the candidate comes back to the tab.
   // One list with no subject choice: the visit and the HR call.
   const visit = view?.kind === "visit" || view?.kind === "call" || view?.kind === "contract";
+  // A retest link names its chosen subject on each load, so a reload keeps the candidate on that subject's times.
+  const retestPick = view?.kind === "visit" && view.retestSubjects.length && view.subject ? [view.subject as Subject] : undefined;
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState !== "visible" || !view || (!visit && !subjects.length)) return;
-      load(visit ? undefined : subjects).catch(() => {});
+      load(visit ? retestPick : subjects).catch(() => {});
     };
     document.addEventListener("visibilitychange", refresh);
     return () => document.removeEventListener("visibilitychange", refresh);
@@ -1188,7 +1254,13 @@ export function HiringBooking({ token }: { token: string }) {
         )
       ) : view.kind === "visit" ? (
         // A new key when the questions give way to the times, so the times start from the fresh view (code review r4).
-        <VisitBooking key={view.waiting ?? "times"} token={token} view={view} reload={() => load()} />
+        <VisitBooking
+          key={view.waiting ?? "times"}
+          token={token}
+          view={view}
+          reload={() => load(retestPick)}
+          pickSubject={(subject) => load(subject ? [subject] : undefined)}
+        />
       ) : (view.kind === "call" || view.kind === "contract") ? (
         <CallBooking token={token} view={view} reload={() => load()} />
       ) : (

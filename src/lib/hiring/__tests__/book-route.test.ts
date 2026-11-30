@@ -81,8 +81,13 @@ describe("/api/hiring/book/[token]", () => {
   it("sends a visit link to the visit functions", async () => {
     const token = bookingToken(id, "visit", later);
     expect(await (await GET(new Request(url), context(token))).json()).toEqual({ kind: "visit" });
-    expect(visitView).toHaveBeenCalledWith(token);
+    expect(visitView).toHaveBeenCalledWith(token, undefined, undefined, undefined);
     expect(bookingView).not.toHaveBeenCalled();
+    // A retest link passes its chosen subject, and a subject that does not exist is refused.
+    const retest = bookingToken(id, "retest", later);
+    await GET(new Request(`${url}?subject=Physics`), context(retest));
+    expect(visitView).toHaveBeenLastCalledWith(retest, undefined, undefined, "Physics");
+    expect((await GET(new Request(`${url}?subject=Astrology`), context(retest))).status).toBe(400);
     const response = await POST(post(), context(token));
     expect(response.status).toBe(200);
     expect(bookVisit).toHaveBeenCalledWith(token, { start: "x" });
