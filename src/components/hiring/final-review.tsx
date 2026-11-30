@@ -75,7 +75,9 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
   const [offerType, setOfferType] = useState<OfferType | "">("");
   const [draftHtml, setDraftHtml] = useState<string>();
   const [reason, setReason] = useState("");
-  const [rejecting, setRejecting] = useState(false);
+  // Reject mode belongs to one packet: a new packet opens with Approve again.
+  const [rejectFor, setRejectFor] = useState<string>();
+  const rejectResult = useRef<HTMLParagraphElement>(null);
   const [packetPage, setPacketPage] = useState<{ id: string; html: string; name: string }>();
   const [viewedId, setViewedId] = useState<string>();
   const [busy, setBusy] = useState<"review" | "packet" | "sign" | null>(null);
@@ -85,6 +87,9 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
   const packet = review?.packet;
   const openPage = packetPage?.id === packet?.id ? packetPage : undefined;
   // A standard letter's third paragraph is its terms ("Dear …", "We are pleased …", terms, …); offer-letters.ts builds it so.
+  const rejecting = !!packet && rejectFor === packet.id;
+  // Keep the confirm step in view once Reject opens it (once, not on every keystroke).
+  useEffect(() => { if (rejecting) rejectResult.current?.scrollIntoView({ block: "nearest" }); }, [rejecting]);
   const letter = packet?.offerType && packet.offerType in OFFER_LETTERS ? OFFER_LETTERS[packet.offerType] : null;
   const offerTerms = packet?.offerType && packet.offerType in OFFER_LETTERS ? packet.offer.split(/\n\s*\n/)[2]?.trim() || null : null;
   // A signed or closed review never shows the stale alert; the contract-signing card neither.
@@ -350,7 +355,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       ) : <p><span className={css.offerTag}>{letter.label} offer</span></p>)}
       <div className={css.signOffActions}>
         {(!rejecting || preview) && <div>
-          <button type="button" ref={preview ? undefined : approveButton} className={css.primary} disabled={preview || signOffDisabled || !!approveBlock} aria-describedby={[pauseReason, instruction, approveReason, `${controlId}-approve-result`].filter(Boolean).join(" ")} onClick={() => {
+          <button type="button" ref={preview ? undefined : approveButton} className={css.primary} disabled={preview || signOffDisabled || !!approveBlock} aria-describedby={preview ? undefined : [pauseReason, instruction, approveReason, `${controlId}-approve-result`].filter(Boolean).join(" ")} onClick={() => {
             if (window.confirm("Approve this offer letter and send it to the candidate?"))
               void act({ action: "sign", packetId: packet.id, decision: "hire", reason });
           }}>Approve and send offer</button>
@@ -360,21 +365,21 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
         {/* The note belongs to Reject, so it shows only after Reject is chosen. */}
         <div className={css.rejectGroup}>
           {!rejecting || preview ? (
-            <button type="button" className={css.secondary} disabled={preview || signOffDisabled || !!rejectBlock} aria-describedby={[pauseReason, instruction, rejectReason].filter(Boolean).join(" ")}
-              onClick={() => setRejecting(true)}>Reject</button>
+            <button type="button" className={css.secondary} disabled={preview || signOffDisabled || !!rejectBlock} aria-describedby={preview ? undefined : [pauseReason, instruction, rejectReason].filter(Boolean).join(" ")}
+              onClick={() => { setReason(""); setRejectFor(packet.id); }}>Reject</button>
           ) : <>
             <label className={css.fieldLabel}>
               <span id={rejectHint}>Rejection note (5+ characters)</span>
               <textarea className={css.textarea} rows={2} maxLength={2000} value={reason} readOnly={busy === "sign"} disabled={!viewed} autoFocus
                 onChange={(event) => setReason(event.target.value)} />
             </label>
-            {reason.trim().length < 5 && <p className={css.consequence} aria-live="polite">{5 - reason.trim().length} more characters</p>}
+            <p className={css.consequence} aria-live="polite">{reason.trim().length < 5 ? `${5 - reason.trim().length} more characters` : ""}</p>
             <button type="button" className={css.secondary} disabled={signOffDisabled || reason.trim().length < 5 || !!rejectBlock} aria-describedby={[pauseReason, instruction, rejectReason, rejectHint, `${controlId}-reject-result`].filter(Boolean).join(" ")} onClick={() => {
               if (window.confirm("Reject this application and inform the candidate?"))
                 void act({ action: "sign", packetId: packet.id, decision: "reject", reason });
             }}>Reject and inform candidate</button>
-            <p id={`${controlId}-reject-result`} className={css.consequence} ref={(el) => el?.scrollIntoView({ block: "nearest" })}>Emails a rejection and closes the application.</p>
-            <button type="button" className={css.textButton} disabled={busy === "sign"} onClick={() => { setRejecting(false); setReason(""); }}>Cancel</button>
+            <p id={`${controlId}-reject-result`} className={css.consequence} ref={rejectResult}>Emails a rejection and closes the application.</p>
+            <button type="button" className={css.textButton} disabled={busy === "sign"} onClick={() => { setRejectFor(undefined); setReason(""); }}>Cancel</button>
           </>}
           {rejectReason && <p id={rejectReason} className={css.inspectorMeta}>{rejectBlock}</p>}
         </div>

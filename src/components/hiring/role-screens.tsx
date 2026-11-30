@@ -225,7 +225,9 @@ function GiftDecided({ data }: { data: HiringData }) {
   const rows = data.decisions.filter((d) => {
     const at = Date.parse(String(d.sentAt ?? d.createdAt));
     if (d.status !== "sent" || at < since || seen.has(d.candidateId)) return false;
-    if (!data.headDecisions.some((h) => h.candidateId === d.candidateId && h.decision === "hire")) return false;
+    // Gift signs only while the newest head recommendation is Yes, and only after it.
+    const head = data.headDecisions.find((h) => h.candidateId === d.candidateId);
+    if (head?.decision !== "hire" || at < Date.parse(String(head.at))) return false;
     seen.add(d.candidateId);
     return true;
   });

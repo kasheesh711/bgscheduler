@@ -24,7 +24,7 @@ describe("HrScreen with HR calls off (Gift's review link)", () => {
     const base = {
       ...data("2026-11-24T02:30:00.000Z"),
       candidates: [{ id: "c1", name: "Sample Rattan" }, { id: "c2", name: "Sample Old" }],
-      headDecisions: [{ candidateId: "c1", decision: "hire" }, { candidateId: "c2", decision: "hire" }],
+      headDecisions: [{ candidateId: "c1", decision: "hire", at: "2025-12-01T00:00:00.000Z" }, { candidateId: "c2", decision: "hire", at: "2025-12-01T00:00:00.000Z" }],
       decisions: [
         { id: "d1", candidateId: "c1", decision: "hire", status: "sent", reason: "", sentAt: sent, createdAt: sent },
         { id: "d2", candidateId: "c2", decision: "hire", status: "sent", reason: "", sentAt: "2026-01-01T00:00:00.000Z", createdAt: "2026-01-01T00:00:00.000Z" },
