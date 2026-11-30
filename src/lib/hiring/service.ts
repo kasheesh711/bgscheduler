@@ -96,6 +96,7 @@ import { checkRubric, computeSheet, passRulesFor, RUBRIC_ITEMS, rubricNeedsCheck
 import { formatInTimeZone } from "date-fns-tz";
 import { HIRING_LINE_URL, hiringEmail, mockPrep, TWO_DAY_STEPS, VISIT_BRING, VISIT_LENGTH, VISIT_STEPS } from "./email";
 import { profileDegree, type KnownDegree } from "./profile-degree";
+import { listCandidate } from "./list-candidate";
 import { parseWeekHours } from "./week-hours";
 import { OFFER_TYPES, type OfferType } from "./offer-letters";
 import { retestEmail, retestKey, retestScore, retestSubjects } from "./retest";
@@ -760,6 +761,8 @@ function dashboardCandidate(c: Omit<Candidate, "profileText"> & { hasSourceText:
   };
 }
 
+type ListCandidate = ReturnType<typeof listCandidate<ReturnType<typeof dashboardCandidate>>>;
+
 export function searchHiringCandidates(db: Database, query: string) {
   const { id, name, email, visitSubject } = s.hiringCandidates;
   const value = query.replace(/[\\%_]/g, "\\$&");
@@ -1072,10 +1075,10 @@ export async function dashboard(db: Database = getDb()) {
   }
   const invitedCalls = new Set(inviteOutbox.filter((o) => o.status === "sent" && o.key === `${o.candidateId}:call-invite`).map((o) => o.candidateId));
   const bookedCalls = new Set(calls.map((call) => call.candidateId));
-  const candidates: ReturnType<typeof dashboardCandidate>[] = [];
-  const assessmentCandidates: ReturnType<typeof dashboardCandidate>[] = [];
+  const candidates: ListCandidate[] = [];
+  const assessmentCandidates: ListCandidate[] = [];
   for (const { recent, ...candidate } of candidateRows) {
-    const present = dashboardCandidate(candidate, config, invitedCalls.has(candidate.id), bookedCalls.has(candidate.id));
+    const present = listCandidate(dashboardCandidate(candidate, config, invitedCalls.has(candidate.id), bookedCalls.has(candidate.id)));
     (recent ? candidates : assessmentCandidates).push(present);
   }
   const withRoom = (booking: typeof bookings[number]) => testRooms.has(booking.id) ? { ...booking, room: testRooms.get(booking.id) } : booking;

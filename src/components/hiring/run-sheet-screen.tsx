@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+import { useKeptState } from "./kept-state";
 import { localDate, shiftDate } from "@/lib/hiring/model";
 import {
   adminPrintListMessage,
@@ -84,9 +85,9 @@ function Table({ head: columns, rows, empty }: { head: string[]; rows: ReactNode
 
 /** Visit day: the run sheet and the role views built from it. Read only. Nothing is sent from here. */
 export function RunSheetScreen({ data, now, initialTab = "sheet" }: { data: Omit<RunSheetInput, "now">; now?: Date; initialTab?: RunSheetTab }) {
-  const [tab, setTab] = useState<RunSheetTab>(initialTab);
-  const [showPast, setShowPast] = useState(false);
-  // Re-read the clock on each data reload: the pane stays mounted, so a mount-time "today" goes stale after midnight.
+  const [tab, setTab] = useKeptState<RunSheetTab>(`visitday.${initialTab}.tab`, initialTab);
+  const [showPast, setShowPast] = useKeptState(`visitday.${initialTab}.past`, false);
+  // Re-read the clock on each data reload, so a "today" read once goes stale after midnight while the tab is open.
   const { at, rows, unrecorded } = useMemo(() => {
     const at = now ?? new Date();
     return { at, rows: buildRunSheet({ ...data, now: at }), unrecorded: unrecordedVisits({ ...data, now: at }) };

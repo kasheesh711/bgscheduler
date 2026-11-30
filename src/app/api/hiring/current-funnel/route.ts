@@ -7,6 +7,7 @@ import { withDatabaseTransaction } from "@/lib/db/transaction";
 import { auth } from "@/lib/auth";
 import { requireHiringAdmin } from "@/lib/hiring/access";
 import { currentFunnel } from "@/lib/hiring/current-funnel";
+import { funnelView } from "@/lib/hiring/funnel-view";
 import { hiringError, requireSameOrigin } from "@/lib/hiring/http";
 import { HiringError, runtimeWritesAllowed, subjectSchema } from "@/lib/hiring/model";
 import { audit, HiringEmailPreview, reviewCandidate, settings } from "@/lib/hiring/service";
@@ -32,7 +33,8 @@ const command = z.discriminatedUnion("action", [
 export async function GET(request: Request) {
   try {
     await requireHiringAdmin();
-    const receipt = new URL(request.url).searchParams.get("receipt");
+    const params = new URL(request.url).searchParams;
+    const receipt = params.get("receipt");
     if (receipt) {
       const [message] = await getDb()
         .select({ status: hiringOutbox.status })
@@ -41,7 +43,9 @@ export async function GET(request: Request) {
       if (!message) throw new HiringError(404, "Email record unavailable.");
       return NextResponse.json({ status: message.status }, { headers: { "Cache-Control": "no-store" } });
     }
-    return NextResponse.json(await currentFunnel(getDb()), { headers: { "Cache-Control": "no-store" } });
+    // The full report stays the default for pages loaded before `?shape=2` existed.
+    const report = await currentFunnel(getDb());
+    return NextResponse.json(params.get("shape") === "2" ? funnelView(report) : report, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return hiringError(error);
   }

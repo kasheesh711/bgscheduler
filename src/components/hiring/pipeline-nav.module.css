@@ -35,7 +35,7 @@
   font-weight: 700;
 }
 
-:is(.tools, .phoneReports) :is(a, summary) {
+.tools :is(a, summary) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -54,11 +54,13 @@
 }
 
 .reportGroup a { font-weight: 650; }
-:is(.tools, .phoneReports) :is(a, summary):hover { background: var(--tint); }
+.tools :is(a, summary):hover { background: var(--tint); }
+/* The active tab is marked as on the report pages: ✓ and a thick underline, no box. */
 .tools a[aria-current="page"] {
-  box-shadow: inset 0 0 0 1px var(--stone);
-  background: var(--tint);
   font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
 }
 
 .activeMark { flex-shrink: 0; font-weight: 750; }
@@ -131,15 +133,8 @@
 
 .mobileBar { display: none; }
 
-.workflowBar {
-  display: block;
-  flex-shrink: 0;
-  padding: 0 24px 8px;
-  border-bottom: 1px solid var(--line);
-}
-
-:is(.toolsBar, .workflowBar)[data-layout="compact"] { padding-inline: 16px; font-size: 14px; }
-:is(.toolsBar, .workflowBar)[data-layout="review"] {
+.toolsBar[data-layout="compact"] { padding-inline: 16px; font-size: 14px; }
+.toolsBar[data-layout="review"] {
   padding-inline: max(16px, calc((100% - 948px) / 2));
   font-size: 14px;
 }
@@ -235,22 +230,6 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  .phoneReports { min-width: 0; flex: 1 1 min(100%, 13rem); }
-  .phoneReports .reportGroup {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.4rem), 1fr));
-    align-content: start;
-    column-gap: 3px;
-  }
-  .phoneReports .groupLabel { grid-column: 1 / -1; line-height: 1.2; }
-  .phoneReports a {
-    min-height: 48px;
-    min-width: 48px;
-    padding-inline: 5px;
-    font-size: 0.875rem;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
   .phonePanel {
     position: absolute;
     inset: 100% 12px auto;
@@ -322,10 +301,6 @@
 
 }
 
-@media (width < 350px) {
-  .phoneReports a { font-size: 0.8125rem; }
-  .phoneReports { flex-basis: min(100%, 11.5rem); }
-}
 
 @media (min-width: 720px) {
   .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -339,3 +314,16 @@
   .tools .moreTools { position: static; }
   .moreItems { inset-inline-end: 24px; }
 }
+
+/* One row on a wide screen (Kevin, 30 Nov 2026): tabs, reports and More tools (the tools nav), then the steps nav. */
+@media (min-width: 720px) {
+  .tools { flex-wrap: nowrap; gap: 4px 12px; }
+  .toolsBar > .desktop > .workflow { flex: 0 1 auto; border-top: 0; border-inline-start: 1px solid var(--line); padding-inline-start: 8px; }
+  .toolsBar > .desktop .steps { display: flex; gap: 0 2px; padding: 0; }
+  .toolsBar > .desktop .steps > li > button { align-items: center; gap: 5px; width: auto; padding: 4px 8px; white-space: nowrap; }
+  .tools :is(a, summary) { white-space: nowrap; }
+  .toolsBar { border-bottom: 1px solid var(--line); }
+  .toolsBar:not([data-layout]) { display: flex; align-items: center; gap: 4px 12px; }
+  .toolsBar:not([data-layout]) > .desktop > .workflow { margin-inline-start: auto; }
+}
+@media (720px <= width < 1180px) { .toolsBar:not([data-layout]), .tools { flex-wrap: wrap; } }
