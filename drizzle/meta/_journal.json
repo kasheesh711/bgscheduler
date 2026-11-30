@@ -967,6 +967,13 @@
       "when": 1795824000000,
       "tag": "0138_hiring_staff",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1795996800000,
+      "tag": "0137_hiring_profile_cards",
+      "breakpoints": true
     }
   ]
 }

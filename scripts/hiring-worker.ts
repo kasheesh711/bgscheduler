@@ -19,6 +19,7 @@ import { importApplication, observeSeekState, saveSeekPhone, seekPhonesWanted } 
 import { keepResume } from "../src/lib/hiring/resume-files";
 import { runHiringCycle, sendOneRefusal } from "../src/lib/hiring/worker";
 import { requestDelivery } from "../src/lib/hiring/dispatch";
+import { runCardJob } from "../src/lib/hiring/profile-card-run";
 import { mergeSourceSummaries } from "../src/lib/hiring/seek-view";
 import { assessmentOutputSchema, preScreenOutputSchema, assessWithBriefs, ASSESSMENT_SYSTEM, PRE_SCREEN_SYSTEM } from "../src/lib/hiring/scoring";
 import {
@@ -129,6 +130,13 @@ async function main() {
             }),
           ),
         );
+        // One card per cycle, before SEEK and assessments, so a later failure in the cycle never starves it.
+        // A card failure never fails the hiring cycle. runCardJob sends the LINE alerts itself.
+        await runCardJob(db, { children, cwd })
+          .then((card) => {
+            if (card.result !== "none" || card.alerts.length) console.log(JSON.stringify({ profileCard: card }));
+          })
+          .catch((error) => console.error(`Profile card job failed: ${(error instanceof Error ? error.message : "unknown").split("\n", 1)[0].slice(0, 200)}`));
         const rows = await db
           .select({ ids: hiringCandidates.sourceIds })
           .from(hiringCandidates);
