@@ -54,7 +54,7 @@ async function run() {
   process.umask(0o077);
   const now = new Date();
   const date = now.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
-  if (now < new Date(`${date}T08:29:00+07:00`)) return;
+  if (!dryRun && now < new Date(`${date}T08:29:00+07:00`)) return;
   const env = parseEnv(readFileSync(process.argv[2], "utf8"));
   const secret = env.HIRING_PRINT_DEVICE_SECRET;
   if (!secret) throw new Error("Hiring print configuration is missing.");
