@@ -16,9 +16,10 @@ const changeFmt = new Intl.NumberFormat("en", { maximumFractionDigits: 2, signDi
 
 const clock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", year: "numeric", month: "short", day: "numeric",
   hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+/** "29 Nov, 12:00", as on the funnel page; the time zone follows as "BKK". */
 function bangkokReadTime(iso: string) {
   const parts = Object.fromEntries(clock.formatToParts(new Date(iso)).map(p => [p.type, p.value]));
-  return parts.day+" "+parts.month+" "+parts.year+", "+parts.hour+":"+parts.minute+":"+parts.second;
+  return parts.day+" "+parts.month+", "+parts.hour+":"+parts.minute;
 }
 
 export function AtsOutcomes({ initialReport }: { initialReport: Report }) {
