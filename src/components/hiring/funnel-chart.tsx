@@ -1,5 +1,5 @@
 "use client";
-import { useState, type CSSProperties, type DragEvent } from "react";
+import { useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import type { CurrentFunnel, FunnelPerson, FunnelStage } from "@/lib/hiring/current-funnel";
 import {
   milestones,
@@ -37,59 +37,70 @@ type ChartProps = {
   /** The stage that filters the candidate list. */
   selected?: FunnelStage | null;
 };
-function ribbon(x0: number, x1: number, radius0: number, radius1: number) {
-  const mid = (x0 + x1) / 2;
-  return `M ${x0} ${50 - radius0} C ${mid} ${50 - radius0} ${mid} ${50 - radius1} ${x1} ${50 - radius1}
-    L ${x1} ${50 + radius1} C ${mid} ${50 + radius1} ${mid} ${50 + radius0} ${x0} ${50 + radius0} Z`;
-}
+/** One stage vocabulary on the Hiring screens: the step words of the Hiring header (Pre-screen, Paper, Mock, Review, Offer). */
+export const STAGE_WORDS: Record<FunnelStage, string> = {
+  "Application screening": "Screening",
+  "HR call": "HR call",
+  "Pre-screen": "Pre-screen",
+  "Paper assessment": "Paper",
+  "Human review": "Head recheck",
+  "Mock teaching": "Mock",
+  "Final review": "Review",
+  "Offer and contract": "Offer",
+};
+export const MILESTONE_WORDS: Record<Milestone, string> = {
+  SEEK: "SEEK",
+  Subjects: "Subjects",
+  Prescreen: "Pre-screen",
+  Test: "Paper",
+  "Human review": "Head recheck",
+  Interview: "Mock",
+  "Final review": "Review",
+  "Offer letter": "Offer",
+};
 /** A stage's share of all active candidates, as shown on the funnel. */
 export const stageShare = (n: number, total: number) => (total ? Number(((100 * n) / total).toFixed(1)) : 0) + "%";
 const share = stageShare;
 const days = (value: number | null) => value === null ? "—" : value.toFixed(1) + "d";
 const spoken = (value: number | null) => value === null ? "none" : Number(value.toFixed(1)) + " days";
-// The first stage's name is long for a column; the full name is in its accessible name and the text table.
-const columnLabel = (stage: FunnelStage) => stage === "Application screening" ? "Screening" : stage;
 
+/**
+ * Funnel mode: one column per stage, each holding its part of the shape, so no line joins a figure to its part. The
+ * shape's height at a stage is the square root of its count with a floor (the panel says "√ scale"), so a stage of 2
+ * still reads; a stage of 0 keeps its place as a thin dashed neck. Each part tapers to the mid-height with its
+ * neighbours, so the columns draw one continuous funnel; the phone turns it top to bottom.
+ */
 export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, eligible, selected }: ChartProps) {
   const total = stages.reduce((sum, s) => sum + s.count, 0);
   if (!total) return <div className={styles.emptyChart}>No active candidates</div>;
-  // These boundaries give each person equal area under the point-symmetric taper.
-  const boundary = (fraction: number) => (1 - Math.sqrt(1 - (1 - 0.18 ** 2) * fraction)) / 0.82;
-  // Every stage keeps a place, a zero-count stage as a zero-width point on the shape.
-  const bands = stages.map((s, index) => {
-    const before = stages.slice(0, index).reduce((sum, step) => sum + step.count, 0);
-    const start = boundary(before / total) * 100;
-    const end = boundary((before + s.count) / total) * 100;
-    return { ...s, start, end, index, radius: (x: number) => 47 * (1 - (0.82 * x) / 100) };
-  });
-  const columnX = (i: number) => ((i + 0.5) * 100) / stages.length;
-  const shapeX = (x: number) => 3 + 0.94 * x;
-  const shapeY = (y: number) => 2 + 0.96 * y;
-  // Leader ends: the top edge of each stage's part. A part too close to the one before ends at the
-  // shape's centre line instead, so the thin late stages do not meet in one point.
-  let lastEnd = -Infinity;
-  let lastLow = true;
-  const leaderEnds = bands.map((b) => {
-    const mid = (b.start + b.end) / 2;
-    const close = shapeX(mid) - lastEnd < 2.5 && lastLow;
-    lastEnd = shapeX(mid);
-    lastLow = !close;
-    return { x: shapeX(mid), y: close ? shapeY(50) : shapeY(50 - b.radius(mid) * 0.84) };
-  });
+  const max = Math.max(...stages.map((s) => s.count));
+  const height = stages.map((s) => (s.count ? 16 + 78 * Math.sqrt(s.count / max) : 4));
   return (
     <div className={styles.funnelMode}>
-      <div className={styles.funnelColumns}>
-        {bands.map((b) => (
+      <div className={styles.funnelColumns} data-highlight={highlight ? "" : undefined}>
+        {/* Row names for the figures under each stage. */}
+        <div className={styles.funnelKey} aria-hidden="true">
+          <span />
+          <span />
+          <small>avg wait · n</small>
+          <small>avg stay · n</small>
+        </div>
+        {stages.map((b, index) => (
           <button
             type="button"
             key={b.stage}
             data-drop-stage={b.stage}
             data-eligible={eligible?.has(b.stage) ?? false}
             data-selected={highlight === b.stage}
+            data-empty={b.count ? undefined : ""}
             aria-pressed={selected === b.stage}
             aria-label={`${b.stage}: ${b.count} ${b.count === 1 ? "person" : "people"}, ${share(b.count, total)}, wait ${spoken(b.current)}, stay ${spoken(b.history)}, n ${b.dated} and ${b.completed}`}
-            style={{ "--share": b.count / total, "--color": stageColors[b.index] } as CSSProperties}
-            title={`${b.stage} · Average wait from ${b.dated} dated waits · Average stay from ${b.completed} dated exits in the past 12 weeks`}
+            style={{
+              "--color": stageColors[index],
+              "--a": (height[index - 1] ?? height[index]) / 2 + height[index] / 2,
+              "--b": height[index],
+              "--c": (height[index + 1] ?? height[index]) / 2 + height[index] / 2,
+            } as CSSProperties}
             onMouseEnter={() => onHighlight(b.stage)}
             onMouseLeave={() => onHighlight(null)}
             onFocus={() => onHighlight(b.stage)}
@@ -101,78 +112,16 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
             }}
             onDrop={(e) => onDrop(e, b.stage)}
           >
-            <span className={styles.columnName}>{columnLabel(b.stage)}</span>
+            <span className={styles.columnName}>{STAGE_WORDS[b.stage]}</span>
             <span className={styles.columnFigures}>
               <b>{b.count}</b>
               <small className={styles.columnShare}>{share(b.count, total)}</small>
             </span>
-            <small className={styles.nodeTimes}>
-              <strong><em>wait </em>{days(b.current)}</strong>
-              <i> / </i>
-              <strong><em>stay </em>{days(b.history)}</strong>
-            </small>
-            <small className={styles.sample}>n {b.dated} · {b.completed}</small>
+            <small className={styles.sample}>{days(b.current)} · {b.dated}</small>
+            <small className={styles.sample}>{days(b.history)} · {b.completed}</small>
             <i className={styles.columnBar} aria-hidden="true" />
           </button>
         ))}
-      </div>
-      <div className={styles.chart} title="Area shows each stage’s share of active candidates">
-        <svg
-          className={styles.figure}
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label="Funnel area by current stage"
-          onMouseLeave={() => onHighlight(null)}
-        >
-          {bands.filter((b) => b.count).map((b) => {
-            const r0 = b.radius(b.start),
-              r1 = b.radius(b.end);
-            return (
-              <g
-                key={b.stage}
-                data-drop-stage={b.stage}
-                data-value={b.count}
-                fill={stageColors[b.index]}
-                opacity={highlight && highlight !== b.stage ? 0.42 : 1}
-                onMouseEnter={() => onHighlight(b.stage)}
-                onClick={() => onSelect(b.stage)}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => onDrop(e, b.stage)}
-              >
-                <title>{`${b.stage} · ${b.count} ${b.count === 1 ? "candidate" : "candidates"} · ${share(b.count, total)}`}</title>
-                <path data-footprint="" d={ribbon(b.start, b.end, r0, r1)} opacity=".34" />
-                <path d={ribbon(b.start, b.end, r0 * 0.93, r1 * 0.93)} opacity=".6" />
-                <path d={ribbon(b.start, b.end, r0 * 0.84, r1 * 0.84)} />
-                <line
-                  x1={b.start}
-                  x2={b.start}
-                  y1="0"
-                  y2="100"
-                  stroke="var(--panel-ground, #221e30)"
-                  strokeWidth={1.4}
-                  vectorEffect="non-scaling-stroke"
-                />
-              </g>
-            );
-          })}
-        </svg>
-        {/* Leader lines: each stage column to the middle of its part of the shape. */}
-        <svg className={styles.leaders} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          {bands.map((b) => (
-            <line
-              key={b.stage}
-              x1={columnX(b.index)}
-              y1="0"
-              x2={leaderEnds[b.index].x}
-              y2={leaderEnds[b.index].y}
-              stroke={stageColors[b.index]}
-              strokeOpacity={highlight && highlight !== b.stage ? 0.25 : 0.75}
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </svg>
       </div>
       {/* The text form of the columns. The columns carry the same figures in their names, so this is hidden from
           assistive tech to avoid reading every number twice; it stays for copy, print and text tools. */}
@@ -190,7 +139,7 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
           </tr>
         </thead>
         <tbody>
-          {bands.map((b) => (
+          {stages.map((b) => (
             <tr key={b.stage}>
               <th scope="row">{b.stage}</th>
               <td>{b.count}</td>
@@ -261,7 +210,8 @@ export function SubjectSankey({
       const members = journeys.filter((j) => j.subjects.includes(name));
       return { name, members, weight: members.reduce((sum, j) => sum + 1 / j.subjects.length, 0) };
     })
-    .sort((a, b) => b.weight - a.weight || a.name.localeCompare(b.name));
+    // Legend and lanes by head count, largest first.
+    .sort((a, b) => b.members.length - a.members.length || b.weight - a.weight || a.name.localeCompare(b.name));
   const focusedSubject = selection?.subject;
   const subjects = focusedSubject ? allSubjects.filter((s) => s.name === focusedSubject) : allSubjects;
   const stageTimes = timings.find((group) => group.subject === (focusedSubject ?? null))?.stages;
@@ -272,11 +222,16 @@ export function SubjectSankey({
     gap = 3;
   const mainHeight = 75 + Math.max(0, subjects.length - 1) * gap + 12;
   const scale = 75 / Math.max(total, 1);
+  // √ scale (tagged on the panel): a column of m people is 75 × (0.1 + 0.9 √(m / total)) tall, so the late stages keep
+  // readable ribbons; a ribbon tapers between its two columns' scales. Counts stay exact in the headers.
+  const scaleOf = (m: number) => (m ? (75 * (0.1 + 0.9 * Math.sqrt(m / Math.max(total, 1)))) / m : scale);
+  const countAt = (label: Milestone) => cohort.filter((j) => matchesJourney(j, { subject: focusedSubject, to: label })).length;
+  const reviewScale = scaleOf(countAt("Human review"));
   const reviewGroups = subjects
     .map((s) => s.members.filter((j) => matchesJourney(j, { subject: s.name, to: "Human review" })))
     .filter((group) => group.length);
   const reviewHeight =
-    reviewGroups.reduce((sum, group) => sum + group.reduce((n, j) => n + scale * share(j), 0), 0) +
+    reviewGroups.reduce((sum, group) => sum + group.reduce((n, j) => n + reviewScale * share(j), 0), 0) +
     Math.max(0, reviewGroups.length - 1) * gap;
   const initialExits = cohort.filter((j) => j.scoreExit);
   const held = initialExits.filter((j) => j.scoreExit!.held).length;
@@ -293,22 +248,23 @@ export function SubjectSankey({
         subject: s.name,
         people,
         weight: people.reduce((sum, j) => sum + share(j), 0),
-        color: subjectColors[s.name] ?? "#aaa4b6",
+        color: subjectColors[s.name] ?? "#8a8a8a",
         y: 0,
         incoming: 0,
         outgoing: 0,
       };
     });
     const visible = lanes.filter((l) => l.people.length);
-    const size = members.length * scale + Math.max(0, visible.length - 1) * gap;
+    const k = label === "SEEK" ? scale : scaleOf(members.length);
+    const size = visible.reduce((sum, l) => sum + l.weight * k, 0) + Math.max(0, visible.length - 1) * gap;
     let y = label === "Human review" ? mainHeight : (mainHeight - size) / 2;
     for (const lane of visible) {
       lane.y = y;
-      y += lane.weight * scale + gap;
+      y += lane.weight * k + gap;
     }
     const stage = label === "SEEK" ? "Application screening" : label === "Human review" ? label : dropStages[label];
     const timing = stageTimes?.find((s) => s.stage === stage);
-    return { label, x: x[i], members, lanes, timing };
+    return { label, x: x[i], members, lanes, timing, k };
   });
   const originY = (mainHeight - total * scale) / 2;
   const outgoingSeek = originY + (total - held) * scale;
@@ -327,28 +283,30 @@ export function SubjectSankey({
         const people = a.people.filter((j) => matchesJourney(j, filter));
         if (!people.length) return [];
         const b = to.lanes[index],
-          size = people.reduce((sum, j) => sum + share(j), 0) * scale;
+          weight = people.reduce((sum, j) => sum + share(j), 0),
+          size = weight * from.k,
+          sizeTo = weight * to.k;
         const start =
             from.label === "SEEK"
               ? originY + to.lanes.slice(0, index).reduce((sum, lane) => sum + lane.weight * scale, 0)
               : a.y + a.outgoing,
           end = b.y + b.incoming;
         a.outgoing += size;
-        b.incoming += size;
+        b.incoming += sizeTo;
         const left = from.x + 0.65,
           right = to.x - 0.65,
           middle = (left + right) / 2;
         // A paper waiver bypasses the test node.
         const waiver = from.label === "Prescreen" && to.label === "Interview";
         const lift = waiver ? Math.max(start, end) + gap : 0;
-        const path = `M${left} ${start} C${middle} ${start - lift} ${middle} ${end - lift} ${right} ${end} v${size} C${middle} ${end + size - lift} ${middle} ${start + size - lift} ${left} ${start + size} Z`;
-        const description = `${a.subject} · ${from.label} → ${to.label} · ${people.length} ${people.length === 1 ? "candidate" : "candidates"}${waiver ? " · Test waived" : ""}`;
+        const path = `M${left} ${start} C${middle} ${start - lift} ${middle} ${end - lift} ${right} ${end} v${sizeTo} C${middle} ${end + sizeTo - lift} ${middle} ${start + size - lift} ${left} ${start + size} Z`;
+        const description = `${a.subject} · ${MILESTONE_WORDS[from.label]} → ${MILESTONE_WORDS[to.label]} · ${people.length} ${people.length === 1 ? "candidate" : "candidates"}${waiver ? " · Paper waived" : ""}`;
         return [
           {
             description,
             filter,
             people,
-            size,
+            size: Math.max(size, sizeTo),
             path,
             waiver,
             markerX: middle,
@@ -382,18 +340,39 @@ export function SubjectSankey({
         }
       : {};
   };
-  const draw = (orientation: string) => (
+  const draw = (orientation: string) => {
+    const phone = orientation === "phone";
+    // On the phone each mark is drawing only.
+    const control = (label: string, filter: JourneyFilter, drop: Milestone, subject: string | null | undefined) => phone ? {} : {
+      role: "button",
+      tabIndex: 0,
+      "aria-label": label,
+      onMouseEnter: () => trace(subject ?? null, label),
+      onFocus: () => trace(subject ?? null, label),
+      onBlur: () => trace(null),
+      onClick: () => choose(filter),
+      onKeyDown: (k: KeyboardEvent) => {
+        if (k.key === "Enter" || k.key === " ") {
+          k.preventDefault();
+          choose(filter);
+        }
+      },
+      ...dropProps(drop),
+    };
+    return (
     <>
       <defs>
         {subjects.map((s, i) => (
           <linearGradient key={s.name} id={orientation + "-strand-" + i} x1="0" x2="1" y1="0" y2="0">
-            <stop offset="0" stopColor={subjectColors[s.name] ?? "#aaa4b6"} stopOpacity=".96" />
-            <stop offset=".48" stopColor={subjectColors[s.name] ?? "#aaa4b6"} stopOpacity=".68" />
-            <stop offset="1" stopColor={subjectColors[s.name] ?? "#aaa4b6"} stopOpacity=".94" />
+            <stop offset="0" stopColor={subjectColors[s.name] ?? "#8a8a8a"} stopOpacity=".96" />
+            <stop offset=".48" stopColor={subjectColors[s.name] ?? "#8a8a8a"} stopOpacity=".68" />
+            <stop offset="1" stopColor={subjectColors[s.name] ?? "#8a8a8a"} stopOpacity=".94" />
           </linearGradient>
         ))}
       </defs>
-      {edges
+      {/* The phone draws the same shape without controls: its stage rows, subject list and tool buttons filter instead,
+          as 44 px targets. */}
+      {!phone && edges
         .filter((e) => e.size / plotHeight < 0.015)
         .map((e) => (
           <path
@@ -427,22 +406,9 @@ export function SubjectSankey({
             strokeWidth={1.3}
             vectorEffect="non-scaling-stroke"
             data-weight={e.size / scale}
-            role="button"
-            tabIndex={0}
-            aria-label={label}
-            onMouseEnter={() => trace(e.filter.subject, label)}
-            onFocus={() => trace(e.filter.subject, label)}
-            onBlur={() => trace(null)}
-            onClick={() => choose(e.filter)}
-            onKeyDown={(e2) => {
-              if (e2.key === "Enter" || e2.key === " ") {
-                e2.preventDefault();
-                choose(e.filter);
-              }
-            }}
-            {...dropProps(e.filter.to)}
+            {...control(label, e.filter, e.filter.to, e.filter.subject)}
           >
-            <title>{label}</title>
+            {!phone && <title>{label}</title>}
           </path>
         );
       })}
@@ -452,42 +418,24 @@ export function SubjectSankey({
           width="1.3"
           y={originY}
           height={total * scale}
-          fill="#d5caff"
-          role="button"
-          aria-label={`SEEK intake · ${total} candidates`}
-          tabIndex={0}
-          onClick={() => choose({ subject: focusedSubject, to: "SEEK" })}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              choose({ subject: focusedSubject, to: "SEEK" });
-            }
-          }}
+          fill="#faf8f4"
+          {...control(`SEEK intake · ${total} candidates`, { subject: focusedSubject, to: "SEEK" }, "SEEK", null)}
         />
       )}
       {held > 0 && (
         <g
-          role="button"
-          tabIndex={0}
-          aria-label={`Still filtered at intake · ${held} candidates`}
-          onClick={() => choose({ subject: focusedSubject, scoreExit: "held" })}
-          onFocus={() => trace(null, `${held} still below the intake cutoff`)}
-          onMouseEnter={() => trace(null, `${held} still below the intake cutoff`)}
-          onBlur={() => trace(null)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              choose({ subject: focusedSubject, scoreExit: "held" });
-            }
-          }}
+          {...control(`Still filtered at intake · ${held} candidates`, { subject: focusedSubject, scoreExit: "held" }, "SEEK", null)}
         >
           <path
             d={`M${x[0] + 0.65} ${outgoingSeek} C9 ${outgoingSeek} 9 ${mainHeight} ${x[1] - 0.65} ${mainHeight} v${exitHeight} C9 ${mainHeight + exitHeight} 9 ${outgoingSeek + exitHeight} ${x[0] + 0.65} ${outgoingSeek + exitHeight} Z`}
-            fill="#dc8590"
-            fillOpacity=".68"
+            fill="#77726b"
+            stroke="#d6d0c5"
+            strokeDasharray="3 3"
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
           />
-          <rect x={x[1] - 0.65} y={mainHeight} width="1.3" height={exitHeight} fill="#ffa3a9" />
-          <title>{`${held} still filtered at intake`}</title>
+          <rect x={x[1] - 0.65} y={mainHeight} width="1.3" height={exitHeight} fill="#a39d94" />
+          {!phone && <title>{`${held} still filtered at intake`}</title>}
         </g>
       )}
       {columns.map((col) => (
@@ -497,7 +445,7 @@ export function SubjectSankey({
             x2={col.x}
             y1="0"
             y2={plotHeight}
-            stroke="#443f55"
+            stroke="#3a3a3a"
             vectorEffect="non-scaling-stroke"
             strokeDasharray="2 5"
           />
@@ -505,40 +453,28 @@ export function SubjectSankey({
             col.lanes
               .filter((l) => l.weight > 0)
               .map((l) => {
-                const label = `${l.subject} · ${col.label} · ${l.people.length}`;
+                const label = `${l.subject} · ${MILESTONE_WORDS[col.label]} · ${l.people.length}`;
                 return (
                   <rect
                     key={l.subject}
                     x={col.x - 0.65}
                     y={l.y}
                     width={1.3}
-                    height={l.weight * scale}
+                    height={l.weight * col.k}
                     rx=".3"
                     fill={l.color}
                     opacity={!activeSubject || activeSubject === l.subject ? 1 : 0.24}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={label}
-                    onMouseEnter={() => trace(l.subject, label)}
-                    onFocus={() => trace(l.subject, label)}
-                    onBlur={() => trace(null)}
-                    onClick={() => choose({ subject: l.subject, to: col.label })}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        choose({ subject: l.subject, to: col.label });
-                      }
-                    }}
-                    {...dropProps(col.label)}
+                    {...control(label, { subject: l.subject, to: col.label }, col.label, l.subject)}
                   >
-                    <title>{label}</title>
+                    {!phone && <title>{label}</title>}
                   </rect>
                 );
               })}
         </g>
       ))}
     </>
-  );
+    );
+  };
   return (
     <div className={styles.journey} onMouseLeave={() => trace(null)}>
       <div className={styles.journeyHeaders}>
@@ -547,9 +483,10 @@ export function SubjectSankey({
           <span>SEEK</span>
           <b>0</b>
           <small className={styles.nodeTimes}>
-            <strong title="Average wait of the people now in the stage">wait</strong>
+            <strong>avg wait</strong>
             <i> / </i>
-            <strong title="Average stay of exits in the past 12 weeks">stay</strong>
+            <strong>avg stay</strong>
+            <span>n wait · stay</span>
           </small>
         </div>
         {columns.map((col) => (
@@ -563,13 +500,8 @@ export function SubjectSankey({
               } as CSSProperties
             }
             data-review={col.label === "Human review"}
-            title={col.timing
-              ? `${col.timing.stage} · Average wait from ${col.timing.dated} dated waits · Average stay from ${col.timing.completed} exits in the past 12 weeks`
-              : col.label === "SEEK"
-                ? "SEEK candidates in the app hiring flow, counted once. Spreadsheet-flow candidates are excluded."
-                : "Candidates grouped by subject"}
             aria-label={
-              col.label +
+              MILESTONE_WORDS[col.label] +
               " · " +
               col.members.length +
               (col.members.length === 1 ? " candidate" : " candidates")
@@ -578,14 +510,14 @@ export function SubjectSankey({
             onClick={() => choose({ subject: selection?.subject, to: col.label })}
             {...dropProps(col.label)}
           >
-            <span>{col.label}</span>
+            <span>{MILESTONE_WORDS[col.label]}</span>
             <b>{col.members.length}</b>
             {col.timing && (
               <small className={styles.nodeTimes} id={`stage-timing-${col.x}`}>
-                <strong><em>wait </em>{days(col.timing.current)}</strong>
+                <strong><em>avg wait </em>{days(col.timing.current)}</strong>
                 <i> / </i>
-                <strong><em>stay </em>{days(col.timing.history)}</strong>
-                <span className="sr-only">Average wait from {col.timing.dated} dated waits. Average stay from {col.timing.completed} dated exits in the past 12 weeks.</span>
+                <strong><em>avg stay </em>{days(col.timing.history)}</strong>
+                <span aria-label={`n ${col.timing.dated} dated waits and ${col.timing.completed} dated exits in the past 12 weeks`}><em>n </em>{col.timing.dated} · {col.timing.completed}</span>
               </small>
             )}
           </button>
@@ -609,8 +541,7 @@ export function SubjectSankey({
           className={styles.verticalJourney}
           viewBox={`0 0 ${plotHeight} 100`}
           preserveAspectRatio="none"
-          role="group"
-          aria-label="Hiring journey by subject"
+          aria-hidden="true"
         >
           <g transform="matrix(0 .97826 1 0 0 1.06522)">{draw("phone")}</g>
         </svg>
@@ -624,7 +555,7 @@ export function SubjectSankey({
             }}
             onClick={() => choose({ from: "Prescreen", to: "Interview" })}
           >
-            Test waived
+            Paper waived
           </button>
         )}
         {reviewHeight > 0 && (
@@ -656,15 +587,13 @@ export function SubjectSankey({
           className={styles.subjectKey}
           role="group"
           aria-label="SEEK candidates by subject"
-          title="Subject colors use assigned subjects or recorded ATS matches. Each person’s width is shared across their subjects."
         >
           {subjects.map((s) => (
             <button
               type="button"
               className={styles.journeySubject}
               key={s.name}
-              title={s.name}
-              style={{ "--subject-color": subjectColors[s.name] ?? "#aaa4b6" } as CSSProperties}
+              style={{ "--subject-color": subjectColors[s.name] ?? "#8a8a8a" } as CSSProperties}
               aria-pressed={selection?.subject === s.name && !selection.from && !selection.to}
               onClick={() => choose({ subject: s.name })}
               onMouseEnter={() => trace(s.name)}
@@ -717,8 +646,8 @@ export function SubjectSankey({
         </button>
         {cutoffs.length === 1 && <span>Cutoff <b>{cutoffs[0]}</b>/100</span>}
         {hrCall && (hrCall.dated > 0 || hrCall.completed > 0) && (
-          <span title={`HR call before pre-screen · Average wait from ${hrCall.dated} dated waits · Average stay from ${hrCall.completed} dated exits`}>
-            HR call <b>{days(hrCall.current)}</b> / <b>{days(hrCall.history)}</b>
+          <span aria-label={`HR call before pre-screen: average wait ${days(hrCall.current)} from ${hrCall.dated} dated waits, average stay ${days(hrCall.history)} from ${hrCall.completed} dated exits`}>
+            HR call <b>{days(hrCall.current)}</b> / <b>{days(hrCall.history)}</b> <small>n {hrCall.dated} · {hrCall.completed}</small>
           </span>
         )}
       </div>
@@ -726,7 +655,7 @@ export function SubjectSankey({
         <div className={styles.mobileChartTools}>
           <select
             style={{
-              borderInlineStart: "4px solid " + (subjectColors[selection?.subject ?? ""] ?? "#9a96a8"),
+              borderInlineStart: "4px solid " + (subjectColors[selection?.subject ?? ""] ?? "#8a8a8a"),
             }}
             className={styles.mobileSubject}
             aria-label="Filter hiring journey by subject"
@@ -745,7 +674,17 @@ export function SubjectSankey({
               aria-pressed={selection?.from === "Prescreen" && selection?.to === "Interview"}
               onClick={() => choose({ subject: selection?.subject, from: "Prescreen", to: "Interview" })}
             >
-              Test waived
+              Paper waived
+            </button>
+          )}
+          {held > 0 && (
+            <button
+              type="button"
+              className={styles.mobileReview}
+              aria-pressed={selection?.scoreExit === "held"}
+              onClick={() => choose({ subject: focusedSubject, scoreExit: "held" })}
+            >
+              Below cutoff · {held}
             </button>
           )}
           {reviewHeight > 0 && (

@@ -14,9 +14,9 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FunnelChart, SubjectSankey, chartSubjects, type ChartMode } from "./funnel-chart";
+import { FunnelChart, MILESTONE_WORDS, STAGE_WORDS, SubjectSankey, chartSubjects, type ChartMode } from "./funnel-chart";
 import layout from "./current-funnel.module.css";
-import { matchesJourney, type HiringJourney, type JourneyFilter } from "@/lib/hiring/funnel-journey";
+import { matchesJourney, type HiringJourney, type JourneyFilter, type Milestone } from "@/lib/hiring/funnel-journey";
 import { expandFunnel, type FunnelView } from "@/lib/hiring/funnel-view";
 import { phoneView } from "@/lib/hiring/phone";
 
@@ -228,7 +228,7 @@ export function CurrentFunnelWorkspace({
           ? "Returned after scoring"
           : undefined,
     journeyFilter?.subject,
-    [journeyFilter?.from, journeyFilter?.to].filter(Boolean).join(" → "),
+    [journeyFilter?.from, journeyFilter?.to].filter((m): m is Milestone => !!m).map((m) => MILESTONE_WORDS[m]).join(" → "),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -463,15 +463,25 @@ export function CurrentFunnelWorkspace({
               onDrop={dropCandidate}
             />
           )}
-          <p className={layout.caveats}>
-            <span title="Spreadsheet-flow candidates are excluded">excl. sheet flow</span>
-            {chartMode === "Sankey" && (
-              <span title="Each person’s width is shared across their subjects, so subject counts add to more than the total">
-                shared across subjects
-              </span>
-            )}
-            <span title="Average stay includes exits in the past 12 weeks">stay: 12 wk</span>
-          </p>
+          <div className={layout.caveats}>
+            <span>√ scale</span>
+            <span>excl. sheet flow</span>
+            {chartMode === "Sankey" && <span>shared across subjects</span>}
+            <span>stay: 12 wk</span>
+            {chartMode === "Sankey" && <span aria-hidden="true">↖ ribbons filter</span>}
+            {/* The counting notes, one tap away on touch and keyboard. */}
+            <details className={layout.notes}>
+              <summary>Notes</summary>
+              <ul>
+                <li>SEEK candidates in the app hiring flow, each counted once. Spreadsheet-flow candidates are excluded.</li>
+                {chartMode === "Sankey" && <li>Subject colours use assigned subjects or recorded ATS matches. A person’s width is shared across their subjects, so subject counts add to more than the total.</li>}
+                <li>Wait and stay are averages: wait over the people now in the stage with a dated wait, stay over dated exits in the past 12 weeks. n counts each.</li>
+                <li>Near-pass papers branch to Head recheck (human review) before Mock.</li>
+                <li>√ scale: the shape grows with the square root of each count, so small stages stay visible; the numerals are exact.</li>
+                {chartMode === "Sankey" && <li>Select a ribbon, a stage or a subject to filter the candidate list.</li>}
+              </ul>
+            </details>
+          </div>
         </section>
         {drag && (
           <aside className={layout.dock} aria-label="Move candidate">
@@ -503,8 +513,8 @@ export function CurrentFunnelWorkspace({
         <section className={layout.queue} aria-label="Candidate queue">
           <div className={layout.queueTop}>
             <h2 className="text-xl font-semibold">
-              {flowLabel || stage || "Candidates"}
-              {waivedPath && " · Test waived"}
+              {flowLabel || (stage && STAGE_WORDS[stage]) || "Candidates"}
+              {waivedPath && " · Paper waived"}
               {journeyFilter?.pending && " · Waiting"}{" "}
               <span className={layout.count}>{rows.length + finished.length}</span>
               <span className={layout.sortMark} title="Longest wait first">
