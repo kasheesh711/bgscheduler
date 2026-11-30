@@ -302,6 +302,19 @@ export const hiringOnboarding = pgTable("hiring_onboarding", {
   tutorKey: text("tutor_key").unique().references(() => tutorContacts.canonicalKey),
   tutorGroupReadyAt: timestamp("tutor_group_ready_at", { withTimezone: true }),
 });
+export const hiringProfileCards = pgTable("hiring_profile_cards", {
+  candidateId: uuid("candidate_id").primaryKey().references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("pending").$type<"pending" | "running" | "made" | "failed">(),
+  attempts: integer("attempts").notNull().default(0),
+  canvaDesignId: text("canva_design_id"),
+  canvaEditUrl: text("canva_edit_url"),
+  facts: jsonb("facts"),
+  error: text("error"),
+  alertedAt: timestamp("alerted_at", { withTimezone: true }),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 export const expertsBaselines = pgTable("experts_baselines", {
   groupId: text("group_id").primaryKey(),
   tutorBot: boolean("tutor_bot").notNull(),

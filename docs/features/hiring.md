@@ -877,3 +877,23 @@ The approved offer can include a private, 14-day tutor onboarding link and a sep
 - Staff create `Kru <preferred name> x BeGifted` in LINE and add the tutor, every admin on the approved list, and Thea. Save the tutor key after both Wise accounts match the tutor's active contact. An authorized LINE bot admin sends `/progress setup <tutor key>` in the new group. Check Thea's reply and any subject group invites. The final HR check enables Progress Check. Other tutor groups keep their current credential routing.
 - Experts opens a case for a signed join event or a message from an unknown account. An event without an account ID opens a roster check. An Official Account departure opens a case to restore it. Alerts go to the configured HR inbox. HR can compare the current roster, look up available profiles, remove unapproved accounts in LINE and close cases. An alert with an uncertain delivery result stays in review. LINE does not let the bot remove people, create groups or invite people through its Messaging API.
 - For the live pilot, verify the actual offer receipt, LINE sign-in, signing approval, manual invitations, confirmed Experts membership, private unknown-member alert and visible Progress Check setup reply. Check that other groups receive no new alerts. Keep records if you turn either switch off.
+
+## Profile cards
+
+When HR records the signed contract in **Tutor onboarding and Experts access**, Hiring adds one `pending` row to `hiring_profile_cards`. The card job then makes the tutor's BeGifted profile card in Canva: it copies the right page of the starter design, fills in the name, education, experience, achievements, passed subjects and curricula, and saves the copy in the Tutor Profiles folder. Natcha (marketing) adds the photo, checks the facts and posts the card. The tutor onboarding screen shows the card status and the Canva edit link.
+
+The job runs on the Mac hiring worker, not on Vercel. Each worker cycle makes at most one card, right after the Claude login check and before the SEEK import and assessments. A card failure never fails the cycle. Subjects and curricula come only from passed papers (and a paper waiver). A tutor with no passed paper gets no card. A card is tried 3 times. After the last failed try, or at once for "No passed paper on record", the job sends one LINE alert through the tutor bot. If the push fails, the next cycle sends it again.
+
+Worker environment (in the worker's `.env.local`):
+
+- `HIRING_CARD_ENABLED`: `true` turns the job on. Any other value turns it off.
+- `HIRING_CARD_STARTER_DESIGN_ID`: the Canva design with the four starter pages.
+- `HIRING_CARD_FOLDER_ID`: the Canva Tutor Profiles folder.
+- `HIRING_CARD_ALERT_LINE_ID`: the LINE user ID that gets failure alerts. It must be a user that the tutor bot can push to.
+- `HIRING_CARD_TOOL_PREFIX`: the Canva tool name prefix of the Claude CLI. The default is `mcp__claude_ai_Canva__`.
+
+The worker sets `MCP_CONNECTION_NONBLOCKING=false` for the Canva run itself, so that the Canva tools are ready. Do not set it by hand.
+
+To try a failed card again, run `npm run hiring:card -- retry <candidate id>` on the Mac. This puts the card back in the queue with 3 new tries. The command refuses a card that is not failed.
+
+Release: apply migration `0137_hiring_profile_cards` before you deploy the code, then update the Mac worker and set the variables above. If a Canva run times out after Canva saved the copy, the next try can make a second card for the same tutor. Natcha deletes the extra card.
