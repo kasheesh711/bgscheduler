@@ -26,3 +26,29 @@ export function staffSlots(
     }
   return slots;
 }
+
+/**
+ * The interview starts still open in the booking window, for the tab: the booking page's rule for every active role, each
+ * start counted once. `null` when a role's calendar gave no answer (fail closed: no number is better than a wrong one).
+ */
+export function staffFreeTimes(
+  roles: { minutes: number; dayStartMinute: number; dayEndMinute: number; calendars: string[] }[],
+  calendars: { email: string; readable: boolean; busy: Range[] }[],
+  held: Range[],
+  dates: string[],
+  now: Date,
+) {
+  if (!roles.length || !dates.length) return null;
+  const open = new Map<string, string>();
+  for (const role of roles) {
+    const own = role.calendars.map((email) => calendars.find((c) => c.email === email));
+    if (!own.every((c) => c?.readable)) return null;
+    // shortcut: roles with different calendars are counted as one pool; split per interviewer when a second interviewer starts.
+    for (const slot of staffSlots(dates, [...own.flatMap((c) => c!.busy), ...held], now, role)) open.set(slot.start, slot.date);
+  }
+  return {
+    until: dates.at(-1)!,
+    total: open.size,
+    days: dates.map((date) => ({ date, count: [...open.values()].filter((d) => d === date).length })),
+  };
+}

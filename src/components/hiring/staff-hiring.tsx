@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { StaffDashboard } from "@/lib/hiring/staff/service";
 import type { StaffActionInput } from "@/lib/hiring/staff/model";
+import { bangkokDay, FOLLOW_UP_DAYS, followUps, interviews, personProblems, problems, results, roleFunnel } from "@/lib/hiring/staff/tracking";
+import { useMinute } from "./use-minute";
 
 type Role = StaffDashboard["roles"][number];
 type Person = Role["candidates"][number];
@@ -16,6 +18,8 @@ const STAGE: Record<Person["stage"], string> = {
 const when = (iso: string | null) => (iso
   ? new Date(iso).toLocaleString("en-GB", { timeZone: "Asia/Bangkok", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
   : "—");
+const dayLabel = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { timeZone: "Asia/Bangkok", weekday: "short", day: "numeric", month: "short" });
+const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" });
 const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 const minutes = (value: string) => {
   const [h, m] = value.split(":").map(Number);
@@ -34,7 +38,6 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
   const [data, setData] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
 
   async function run(input: StaffActionInput, ask = ASK[input.action]) {
     if (ask && !window.confirm(ask)) return false;
@@ -59,82 +62,283 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
     }
   }
 
+  const minute = useMinute(Date.parse(data.now));
+  const now = new Date(minute * 60000);
+  const [roleId, setRoleId] = useState("all");
   const unreadable = data.calendars.filter((c) => !c.readable);
+  const active = data.roles.filter((r) => r.active), paused = data.roles.filter((r) => !r.active);
+  // Paused roles (the test role) stay out of every count and list.
+  const roles = active.filter((r) => roleId === "all" || r.id === roleId);
+  const issues = problems(roles);
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-6">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">Staff hiring</h1>
-          <p className="text-sm text-muted-foreground">Office roles. The candidates Kem passed book an interview with her.</p>
+        <h1 className="text-2xl font-semibold">Staff hiring</h1>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
+          <select aria-label="Role" className="h-11 w-full min-w-0 sm:w-auto rounded-md border px-2 text-sm sm:h-9" value={roleId} onChange={(e) => setRoleId(e.target.value)}>
+            <option value="all">All roles</option>
+            {active.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+          </select>
+          <Link href="/hiring" className="text-sm font-medium underline underline-offset-4">Tutor hiring →</Link>
         </div>
-        <Link href="/hiring" className="text-sm font-medium underline underline-offset-4">Tutor hiring →</Link>
       </header>
+
+      <nav aria-label="Sections" className="flex gap-4 text-sm font-medium underline underline-offset-4 lg:hidden">
+        <a href="#interviews">Interviews</a><a href="#follow-up">To follow up</a><a href="#campaigns">Campaigns</a>
+      </nav>
 
       {!data.writes && (
         <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           Sending is switched off here. You can look, but invites, bookings and calendar changes are refused.
         </p>
       )}
-
-      <section aria-label="Interview calendars" className="rounded-md border p-3 text-sm">
-        <p className="font-medium">Calendars that must be free (read by {data.organizer})</p>
-        <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-1">
-          {data.calendars.map((c) => (
-            <li key={c.email}>
-              {c.readable ? "✓" : "✗"} {c.email}{" "}
-              <span className={c.readable ? "text-muted-foreground" : "text-destructive"}>
-                {c.readable ? "readable" : `not readable${c.reason ? ` (${c.reason})` : ""}`}
-              </span>
-            </li>
-          ))}
-        </ul>
-        {unreadable.length > 0 && (
-          <p className="mt-1 text-destructive">No times are offered until every calendar is readable. Ask the owner to share it with {data.organizer}.</p>
-        )}
-      </section>
-
+      {unreadable.length > 0 && (
+        <section aria-label="Interview calendars" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
+          <ul>{unreadable.map((c) => <li key={c.email}>✗ {c.email} {c.reason === "notFound" ? "is not shared" : `not readable${c.reason ? ` (${c.reason})` : ""}`}</li>)}</ul>
+          <p>No times are offered until every calendar is readable. Ask the owner to share it with {data.organizer}.</p>
+        </section>
+      )}
       {message && (
         <p role={message.kind === "error" ? "alert" : "status"} className={message.kind === "error" ? "text-sm text-destructive" : "text-sm text-emerald-700"}>
           {message.text}
         </p>
       )}
 
-      {data.roles.map((role) => (
-        <RoleSection key={role.id} role={role} busy={busy} run={run} editing={editing === role.id}
-          setEditing={(open) => setEditing(open ? role.id : null)} />
-      ))}
+      {issues.length > 0 && (
+        <section aria-label="Problems" className="rounded-md border border-destructive/40 p-3 text-sm">
+          <h2 className="font-semibold text-destructive">{issues.length} to fix</h2>
+          <ul className="mt-1 divide-y">
+            {issues.map(({ person, role, list }) => (
+              <li key={person.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5">
+                <span><b className="font-medium">{person.name}</b> <span className="text-muted-foreground max-sm:hidden">· {role.title}</span>
+                  <span className="block text-destructive">{list.join(" · ")}</span></span>
+                {person.retry && <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ action: "retry", candidateId: person.id })}>Retry</Button>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <Campaigns roles={roles} paused={paused} free={data.free} now={now} />
+      {/* On a phone the interviewer and the follow-up lists come first; the owner reads the campaigns on a desk. */}
+
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Interviews roles={roles} now={now} busy={busy} run={run} one={roleId !== "all"} />
+        <FollowUp roles={roles} now={now} busy={busy} run={run} one={roleId !== "all"} />
+      </div>
+
+      <div className="flex flex-col gap-4 max-lg:order-2">
+      {roles.map((role) => <RoleSection key={role.id} role={role} busy={busy} run={run} only={roleId !== "all"} />)}
+
+      {paused.length > 0 && (
+        <details className="rounded-md border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Paused roles ({paused.length})
+          </summary>
+          <div className="mt-3 flex flex-col gap-4">
+            {paused.map((role) => <RoleSection key={role.id} role={role} busy={busy} run={run} only={false} />)}
+          </div>
+        </details>
+      )}
+      <details className="rounded-md border p-3 text-sm">
+        <summary className="cursor-pointer font-medium">Add a candidate by hand</summary>
         <AddCandidate roles={data.roles} busy={busy} run={run} />
+      </details>
       </div>
     </div>
   );
 }
 
 type Run = (input: StaffActionInput, ask?: string) => Promise<boolean>;
+const CARD = "rounded-md border";
+const HEAD = "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b p-3";
 
-function RoleSection({ role, busy, run, editing, setEditing }: { role: Role; busy: boolean; run: Run; editing: boolean; setEditing: (open: boolean) => void }) {
-  const toInvite = role.candidates.filter((c) => c.stage === "new" && c.actions.includes("invite"));
-  const count = (stage: Person["stage"]) => role.candidates.filter((c) => c.stage === stage).length;
+/** Kevin's view: is each campaign moving, and are there enough free times for the people still to book? */
+function Campaigns({ roles, paused, free, now }: { roles: Role[]; paused: Role[]; free: StaffDashboard["free"]; now: Date }) {
+  const rows = roles.map((role) => ({ role, f: roleFunnel(role.candidates, now) }));
+  const sum = (key: keyof ReturnType<typeof roleFunnel>) => rows.reduce((n, r) => n + r.f[key], 0);
+  const waiting = sum("notBooked") + sum("toInvite");
   return (
-    <section aria-labelledby={`role-${role.id}`} className="rounded-md border">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b p-3">
+    <section id="campaigns" aria-label="Campaigns" className={`${CARD} max-lg:order-1`}>
+      <div className={HEAD}>
+        <h2 className="text-lg font-semibold">Campaigns</h2>
+        <p className={`text-sm ${free && free.total < waiting ? "font-medium text-amber-700" : "text-muted-foreground"}`}>
+          {free ? <><b className="text-foreground">{free.total} free times</b> to {dayLabel(`${free.until}T05:00:00Z`)}</> : roles.length ? "Free times cannot be read now" : "No active role"}
+          {" · "}{sum("notBooked")} still to book{sum("toInvite") > 0 && ` · ${sum("toInvite")} to invite`}
+        </p>
+      </div>
+      <ul className="divide-y">
+        {rows.map(({ role, f }) => <FunnelRow key={role.id} title={role.title} f={f} />)}
+        {rows.length > 1 && <FunnelRow title="All roles" f={Object.fromEntries(Object.keys(rows[0].f).map((k) => [k, sum(k as keyof typeof rows[0]["f"])])) as typeof rows[0]["f"]} />}
+      </ul>
+      {free && (
+        <ol aria-label="Free times by day" className="grid grid-cols-5 gap-1 border-t p-3 text-center text-xs sm:grid-cols-10">
+          {free.days.map((d) => (
+            <li key={d.date} className={`rounded border px-1 py-1 ${d.count ? "" : "text-muted-foreground"}`}>
+              <span className="block text-muted-foreground">{dayLabel(`${d.date}T05:00:00Z`)}</span>
+              <b className="text-sm">{d.count}</b>
+            </li>
+          ))}
+        </ol>
+      )}
+      {paused.length > 0 && (
+        <p className="border-t p-3 text-xs text-muted-foreground">Not counted (paused): {paused.map((r) => `${r.title}, SEEK ${r.seekJobId}`).join(" · ")}</p>
+      )}
+    </section>
+  );
+}
+
+function FunnelRow({ title, f }: { title: string; f: ReturnType<typeof roleFunnel> }) {
+  const steps = [["Invited", f.invited], ["Booked", f.booked], ["Interviewed", f.interviewed], ["Passed", f.passed]] as const;
+  return (
+    <li className="grid gap-x-4 gap-y-2 p-3 text-sm md:grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)_minmax(0,1fr)] md:items-center">
+      <p><b className="font-medium">{title}</b> <span className="whitespace-nowrap text-muted-foreground">· {f.people} people</span></p>
+      <dl className="grid grid-cols-2 gap-2 min-[360px]:grid-cols-4">
+        {steps.map(([label, n]) => (
+          <div key={label}>
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="text-base font-semibold tabular-nums">{n}</dd>
+            <div aria-hidden className="h-1 rounded bg-muted"><div className="h-1 rounded bg-primary" style={{ width: `${f.people ? (n / f.people) * 100 : 0}%` }} /></div>
+          </div>
+        ))}
+      </dl>
+      <p className="flex flex-wrap gap-x-3 text-xs md:justify-end">
+        {f.notBooked > 0 && <span>{f.notBooked} not booked{f.late > 0 && <b className="font-medium text-amber-700"> · {f.late} late</b>}</span>}
+        {f.toInvite > 0 && <span>{f.toInvite} to invite</span>}
+        {f.resultNeeded > 0 && <b className="font-medium text-amber-700">{f.resultNeeded} need a result</b>}
+      </p>
+    </li>
+  );
+}
+
+/** The interviewer's view: results still to record, then the coming interviews by day, then the results given. */
+function Interviews({ roles, now, busy, run, one }: { roles: Role[]; now: Date; busy: boolean; run: Run; one: boolean }) {
+  // With one role chosen its name is not said again on every row.
+  const of = (role: Role) => (one ? "" : ` · ${role.title}`);
+  const { resultNeeded, days } = interviews(roles, now);
+  const done = results(roles);
+  const today = bangkokDay(now), tomorrow = bangkokDay(new Date(now.getTime() + 86400_000));
+  const n = (stage: Person["stage"]) => done.filter((r) => r.person.stage === stage).length;
+  return (
+    <section id="interviews" aria-label="Interviews" className={CARD}>
+      <div className={HEAD}>
+        <h2 className="text-lg font-semibold">Interviews</h2>
+        <p className="text-sm text-muted-foreground">{days.reduce((sum, d) => sum + d.items.length, 0)} booked</p>
+      </div>
+      {resultNeeded.length > 0 && (
+        <section className="border-b bg-amber-50 p-3 text-sm">
+          <h3 className="font-semibold text-amber-900">Result needed</h3>
+          <ul className="mt-1 flex flex-col gap-2">
+            {resultNeeded.map(({ person, role }) => (
+              <li key={person.id}>
+                <b className="font-medium">{person.name}</b> <span className="text-muted-foreground">{of(role)} · {when(person.interviewStart)}</span>
+                <ResultForm person={person} busy={busy} run={run} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {!days.some((d) => d.date === today) && <p className="border-b p-3 text-sm text-muted-foreground">{days.length ? "No more interviews today." : "No interviews booked."}</p>}
+      {days.map((d) => (
+        <section key={d.date} className="border-b p-3 text-sm last:border-b-0">
+          <h3 className="font-semibold">
+            {d.date === today ? "Today · " : d.date === tomorrow ? "Tomorrow · " : ""}{dayLabel(d.items[0].person.interviewStart!)}
+            <span className="font-normal text-muted-foreground"> · {d.items.length}</span>
+          </h3>
+          <ul className="mt-1">
+            {d.items.map(({ person, role }) => (
+              <li key={person.id} className="flex items-baseline gap-3 py-1">
+                <time dateTime={person.interviewStart!} className="w-11 shrink-0 font-semibold tabular-nums">{timeLabel(person.interviewStart!)}</time>
+                <span className="min-w-0 flex-1">{person.name} <span className="text-muted-foreground">{of(role)}</span>
+                  {person.calendarError && <span className="block text-destructive">No calendar event yet</span>}</span>
+                {person.meetUrl && <a className="shrink-0 underline underline-offset-4" href={person.meetUrl} target="_blank" rel="noopener noreferrer">Meet</a>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {done.length > 0 && (
+        <details open className="p-3 text-sm">
+          <summary className="cursor-pointer font-medium">Results · {n("passed")} passed · {n("not_selected")} not selected · {n("no_show")} no-show</summary>
+          <ul className="mt-1 divide-y">
+            {done.map(({ person, role }) => (
+              <li key={person.id} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
+                <span>{person.name} <span className="text-muted-foreground">{of(role)}{person.resultNote && ` · ${person.resultNote}`}</span></span>
+                <span className="whitespace-nowrap"><b className={person.stage === "passed" ? "font-medium text-emerald-700" : "font-medium"}>{STAGE[person.stage]}</b>
+                  <span className="text-muted-foreground"> · {dayLabel(person.interviewStart!)}</span></span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+/** The follow-up view: invited people with no booking, the longest wait first. */
+function FollowUp({ roles, now, busy, run, one }: { roles: Role[]; now: Date; busy: boolean; run: Run; one: boolean }) {
+  const [filter, setFilter] = useState<"all" | "late" | "link">("all");
+  const all = followUps(roles, now);
+  const lists = { all, late: all.filter((r) => r.late), link: all.filter((r) => r.soon || r.ended) };
+  const chip = (key: keyof typeof lists, label: string) => (
+    <button type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
+      className="min-h-11 rounded-full border px-3 text-sm aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground sm:min-h-8">
+      {label} <b>{lists[key].length}</b>
+    </button>
+  );
+  return (
+    <section id="follow-up" aria-label="To follow up" className={CARD}>
+      <div className={HEAD}>
+        <h2 className="text-lg font-semibold">To follow up</h2>
+        <div className="flex flex-wrap gap-1">{chip("all", "Not booked")}{chip("late", `Late (${FOLLOW_UP_DAYS}+ days)`)}{chip("link", "Link ending or ended")}</div>
+      </div>
+      {lists[filter].length === 0 ? <p className="p-3 text-sm text-muted-foreground">Nobody.</p> : (
+        <ul className="divide-y text-sm">
+          {lists[filter].map(({ person, role, days, late, soon, ended }) => (
+            <li key={person.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 p-3 max-sm:grid-cols-1">
+              <div className="min-w-0">
+                <p><b className="font-medium">{person.name}</b>{!one && <span className="text-muted-foreground"> · {role.title}</span>}</p>
+                <p className="wrap-anywhere text-muted-foreground">
+                  {person.phone && <><a className="underline underline-offset-4" href={`tel:${person.phone}`}>{person.phone}</a> · </>}{person.email}
+                </p>
+                <p>
+                  <span className={late ? "font-medium text-amber-700" : ""}>Invited {days === 0 ? "today" : `${days} d ago`}</span>
+                  {" · "}
+                  <span className={soon || ended ? "font-medium text-destructive" : "text-muted-foreground"}>
+                    {ended ? "link ended" : "link ends"} {person.linkExpiresAt ? dayLabel(person.linkExpiresAt) : "—"}
+                  </span>
+                </p>
+              </div>
+              {person.actions.includes("newLink") && <Button size="sm" variant="outline" className="justify-self-start" disabled={busy} onClick={() => run({ action: "newLink", candidateId: person.id })}>Send new link</Button>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function RoleSection({ role, busy, run, only }: { role: Role; busy: boolean; run: Run; only: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const open = opened || only;
+  const toInvite = role.candidates.filter((c) => c.stage === "new" && c.actions.includes("invite"));
+  return (
+    <section aria-labelledby={`role-${role.id}`} className={CARD}>
+      <div className="flex flex-wrap items-start justify-between gap-3 p-3">
         <div>
-          <h2 id={`role-${role.id}`} className="text-lg font-semibold">
-            {role.title} {!role.active && <span className="text-sm font-normal text-muted-foreground">(paused)</span>}
-          </h2>
+          <h2 id={`role-${role.id}`} className="text-lg font-semibold">{role.title}</h2>
           <p className="text-sm text-muted-foreground">
             <a className="underline underline-offset-4" href={`https://th.employer.seek.com/candidates/?jobid=${role.seekJobId}`} target="_blank" rel="noopener noreferrer">
               SEEK {role.seekJobId}
             </a>{" "}
-            · {toInvite.length} to invite · {count("invited")} invited · {count("booked")} booked
-          </p>
-          <p className="text-sm text-muted-foreground">
-            {role.mode === "meet" ? "Google Meet" : "At the office"} · {role.minutes} min · Mon–Fri {hhmm(role.dayStartMinute)}–{hhmm(role.dayEndMinute)} ·{" "}
-            free on {role.calendars.join(", ")} · invite to {role.guests.join(", ")}
+            {!role.active && "· paused"}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {role.candidates.length > 0 && !only && (
+            <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpened(!opened)}>{open ? "Hide people" : `Show ${role.candidates.length} people`}</Button>
+          )}
           <Button variant="outline" size="sm" disabled={busy} onClick={() => setEditing(!editing)}>{editing ? "Close" : "Edit"}</Button>
           <Button size="sm" disabled={busy || !toInvite.length}
             onClick={() => run({ action: "inviteAll", roleId: role.id }, `Send the interview invite to all ${toInvite.length} people for ${role.title}?`)}>
@@ -142,11 +346,11 @@ function RoleSection({ role, busy, run, editing, setEditing }: { role: Role; bus
           </Button>
         </div>
       </div>
-      {editing && <div className="border-b p-3"><RoleForm role={role} busy={busy} run={run} done={() => setEditing(false)} /></div>}
+      {editing && <div className="border-t p-3"><RoleForm role={role} busy={busy} run={run} done={() => setEditing(false)} /></div>}
       {role.candidates.length === 0 ? (
-        <p className="p-3 text-sm text-muted-foreground">No candidates yet.</p>
-      ) : (
-        <div className="overflow-x-auto">
+        <p className="border-t p-3 text-sm text-muted-foreground">No candidates yet.</p>
+      ) : open && (
+        <div className="overflow-x-auto border-t">
           <table className="w-full text-sm">
             <thead className="text-left text-muted-foreground">
               <tr><th className="p-2">Name</th><th className="p-2">Email</th><th className="p-2">Stage</th><th className="p-2">Interview</th><th className="p-2">Action</th></tr>
@@ -161,14 +365,27 @@ function RoleSection({ role, busy, run, editing, setEditing }: { role: Role; bus
   );
 }
 
-function PersonRow({ person, busy, run }: { person: Person; busy: boolean; run: Run }) {
+function ResultForm({ person, busy, run }: { person: Person; busy: boolean; run: Run }) {
   const [result, setResult] = useState<"passed" | "not_selected" | "no_show">("passed");
   const [note, setNote] = useState("");
-  const problems = [
-    ...(person.calendarError ? [`Calendar: ${person.calendarError}`] : []),
-    ...person.messages.filter((m) => m.status === "failed" || m.status === "uncertain" || m.status === "sending")
-      .map((m) => `${m.kind} email ${m.status === "failed" ? "failed" : "not confirmed (check admin@'s Sent folder)"}`),
-  ];
+  return (
+    <form className="mt-2 flex flex-wrap items-center gap-1" onSubmit={(e) => {
+      e.preventDefault();
+      void run({ action: "result", candidateId: person.id, result, note }, "Record this result? No email is sent.");
+    }}>
+      <label className="sr-only" htmlFor={`result-${person.id}`}>Result</label>
+      <select id={`result-${person.id}`} className="h-8 rounded-md border bg-background px-2" value={result} onChange={(e) => setResult(e.target.value as typeof result)}>
+        <option value="passed">Passed</option>
+        <option value="not_selected">Not selected</option>
+        <option value="no_show">No-show</option>
+      </select>
+      <Input aria-label="Note" className="h-8 w-40 bg-background" placeholder="Note" maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
+      <Button size="sm" type="submit" disabled={busy}>Save result</Button>
+    </form>
+  );
+}
+
+function PersonRow({ person, busy, run }: { person: Person; busy: boolean; run: Run }) {
   return (
     <tr className="border-t align-top">
       <td className="p-2">
@@ -180,7 +397,7 @@ function PersonRow({ person, busy, run }: { person: Person; busy: boolean; run: 
       <td className="p-2">
         {STAGE[person.stage]}{person.moved && " (moved once)"}
         {person.resultNote && <span className="block text-xs text-muted-foreground">{person.resultNote}</span>}
-        {problems.map((p) => <span key={p} className="block text-xs text-destructive">{p}</span>)}
+        {personProblems(person).map((p) => <span key={p} className="block text-xs text-destructive">{p}</span>)}
       </td>
       <td className="p-2">{when(person.interviewStart)}</td>
       <td className="p-2">
@@ -191,21 +408,7 @@ function PersonRow({ person, busy, run }: { person: Person; busy: boolean; run: 
           {person.actions.includes("cancel") && <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ action: "cancel", candidateId: person.id })}>Cancel</Button>}
           {person.retry && <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ action: "retry", candidateId: person.id })}>Retry</Button>}
         </div>
-        {person.actions.includes("result") && (
-          <form className="mt-2 flex flex-wrap items-center gap-1" onSubmit={(e) => {
-            e.preventDefault();
-            void run({ action: "result", candidateId: person.id, result, note }, "Record this result? No email is sent.");
-          }}>
-            <label className="sr-only" htmlFor={`result-${person.id}`}>Result</label>
-            <select id={`result-${person.id}`} className="h-8 rounded-md border px-2" value={result} onChange={(e) => setResult(e.target.value as typeof result)}>
-              <option value="passed">Passed</option>
-              <option value="not_selected">Not selected</option>
-              <option value="no_show">No-show</option>
-            </select>
-            <Input aria-label="Note" className="h-8 w-40" placeholder="Note" maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
-            <Button size="sm" type="submit" disabled={busy}>Save result</Button>
-          </form>
-        )}
+        {person.actions.includes("result") && <ResultForm person={person} busy={busy} run={run} />}
       </td>
     </tr>
   );
@@ -223,9 +426,8 @@ function AddCandidate({ roles, busy, run }: { roles: Role[]; busy: boolean; run:
     }
   }
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2 rounded-md border p-3 text-sm">
-      <h2 className="font-semibold">Add a candidate by hand</h2>
-      <p className="text-muted-foreground">For a test, or a person found outside SEEK. Nothing is sent until you press Send invite.</p>
+    <form onSubmit={submit} className="mt-3 flex max-w-md flex-col gap-2">
+      <p className="text-muted-foreground">Nothing is sent until you press Send invite.</p>
       <label className="flex flex-col gap-1">Role
         <select className="h-9 rounded-md border px-2" value={roleId} onChange={(e) => setRoleId(e.target.value)}>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
