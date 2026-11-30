@@ -41,7 +41,8 @@ describe("current funnel work list", () => {
     const html = renderToStaticMarkup(<CurrentFunnelWorkspace initial={view} fullAccess />);
     expect(html).toContain("<b>25</b> active");
     expect(html).toMatch(/Candidates.*<span[^>]*>25<\/span>/);
-    expect(html.match(/>Log call<\/button>/g)).toHaveLength(10);
+    // Ten cards, plus the phone's "Top wait" row for the first of them.
+    expect(html.match(/>Log call<\/button>/g)).toHaveLength(11);
     expect(html).toContain("Sample Person 9<");
     expect(html).not.toContain("Sample Person 10<");
     expect(html).toContain("Show more (15 left)");
@@ -107,6 +108,6 @@ describe("visible caveats", () => {
     const html = renderToStaticMarkup(<CurrentFunnelWorkspace initial={view} fullAccess />);
     expect(html).toContain("BKK</abbr>");
     expect(html).toContain("signed · SEEK");
-    for (const tag of ["√ + floor", "excl. sheet flow", "shared across subjects", "stay: 12 wk"]) expect(html).toContain(`>${tag}</span>`);
+    for (const tag of ["per-stage scale", "excl. sheet flow", "shared across subjects", "stay: 12 wk"]) expect(html).toContain(`>${tag}</span>`);
   });
 });

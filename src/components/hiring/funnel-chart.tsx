@@ -82,7 +82,7 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
         {/* Row names for the figures under each stage. */}
         <div className={styles.funnelKey} aria-hidden="true">
           <span />
-          <span />
+          <small className={styles.keyShare}>share</small>
           <small className={styles.keyWait}>avg wait · n</small>
           <small className={styles.keyStay}>avg stay · n</small>
         </div>
@@ -220,18 +220,18 @@ export function SubjectSankey({
   const cohort = focusedSubject ? (subjects[0]?.members ?? []) : journeys;
   const share = (j: HiringJourney) => (focusedSubject ? 1 : 1 / j.subjects.length);
   const total = cohort.length,
-    gap = 3;
+    gap = 1.2;
   const mainHeight = 75 + Math.max(0, subjects.length - 1) * gap + 12;
   const scale = 75 / Math.max(total, 1);
-  // √ + floor (tagged on the panel): a column of m people is 75 × (0.22 + 0.78 √(m / total)) tall, so the late stages keep
-  // readable ribbons; a ribbon tapers between its two columns' scales. Counts stay exact in the headers.
-  const scaleOf = (m: number) => (m ? (75 * (0.22 + 0.78 * Math.sqrt(m / Math.max(total, 1)))) / m : scale);
+  // Per-stage scale (tagged on the panel): each stage's column fills the plot height, so it shows the subject mix of the
+  // people who reached it; a ribbon tapers between its two columns' scales. The exact counts are the header numerals.
+  const scaleOf = (m: number) => (m ? 75 / m : scale);
   const countAt = (label: Milestone) => cohort.filter((j) => matchesJourney(j, { subject: focusedSubject, to: label })).length;
   // Head recheck is a side branch, drawn on the Paper column's scale, so its 2 people stay a thin line beside the
   // ribbons they left.
   const reviewScale = scaleOf(countAt("Test"));
   // Lane gaps shrink with a column's height, so a short column reads as one dense band, not threads.
-  const gapOf = (height: number) => gap * Math.min(1, Math.max(0.2, (1.5 * height) / 75));
+  const gapOf = (height: number) => (height ? gap : 0);
   const reviewGroups = subjects
     .map((s) => s.members.filter((j) => matchesJourney(j, { subject: s.name, to: "Human review" })))
     .filter((group) => group.length);
@@ -243,7 +243,8 @@ export function SubjectSankey({
   const returned = initialExits.filter((j) => j.scoreExit!.returned).length;
   const cutoffs = [...new Set(initialExits.map((j) => j.scoreExit!.cutoff).filter((n) => n !== null))];
   const exitHeight = held * scale;
-  const plotHeight = mainHeight + Math.max(reviewHeight, exitHeight) + (reviewHeight || exitHeight ? 8 : 0);
+  // Room under the recheck branch for its label, so the branch never crosses it.
+  const plotHeight = mainHeight + Math.max(reviewHeight + (reviewHeight ? 16 : 0), exitHeight) + (reviewHeight || exitHeight ? 8 : 0);
   const x = milestones.map((_, i) => 3 + (i * 92) / (milestones.length - 1));
   const columns = milestones.map((label, i) => {
     const members = cohort.filter((j) => matchesJourney(j, { subject: focusedSubject, to: label }));
@@ -552,14 +553,7 @@ export function SubjectSankey({
         >
           {draw("desktop")}
         </svg>
-        <svg
-          className={styles.verticalJourney}
-          viewBox={`0 0 ${plotHeight} 100`}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <g transform="matrix(0 .97826 1 0 0 1.06522)">{draw("phone")}</g>
-        </svg>
+
         {waiver && (
           <button
             type="button"
@@ -579,7 +573,7 @@ export function SubjectSankey({
             type="button"
             style={{
               left: columns[milestones.indexOf("Human review")].x + "%",
-              top: ((mainHeight + reviewHeight + 3) / plotHeight) * 100 + "%",
+              top: ((mainHeight + 4 + reviewHeight + 3) / plotHeight) * 100 + "%",
             }}
             onClick={() =>
               choose({ subject: focusedSubject, to: "Human review", pending: waiting > 0 || undefined })
@@ -635,6 +629,24 @@ export function SubjectSankey({
               : "")}
         </div>
       </div>
+      {/* Phone: one full-width row per stage: its name and wait · stay · n, the "reached" count, and a bar of the subject
+          mix of the people who reached it (per-stage scale). A row filters the list as a stage header does. */}
+      <ol className={styles.phoneRows} role="list" aria-label="Hiring journey by stage">
+        <li className={styles.phoneRowsKey} aria-hidden="true"><span /><small><span>wait</span><span>stay</span><span>n</span></small><small>reached</small></li>
+        {columns.map((col) => (
+          <li key={col.label}>
+            <button type="button" data-review={col.label === "Human review"} data-source={col.label === "SEEK" || col.label === "Subjects" ? "" : undefined}
+              aria-label={`${MILESTONE_WORDS[col.label]} · ${col.members.length} reached${col.timing ? `, average wait ${days(col.timing.current)}, average stay ${days(col.timing.history)}, n ${col.timing.dated} and ${col.timing.completed}` : ""}`}
+              onClick={() => choose({ subject: selection?.subject, to: col.label })}>
+              <span>{MILESTONE_WORDS[col.label]}</span>
+              <small>{col.timing ? <><span>{days(col.timing.current)}</span><span>{days(col.timing.history)}</span><span>{col.timing.dated}&thinsp;·&thinsp;{col.timing.completed}</span></> : null}</small>
+              <b>{col.members.length}</b>
+              <i className={styles.phoneBar}>{col.lanes.filter((l) => l.weight > 0).map((l) =>
+                <i key={l.subject} style={{ flexGrow: l.weight, background: l.color }} />)}</i>
+            </button>
+          </li>
+        ))}
+      </ol>
       <div className={styles.panelFoot}>
       <div className={styles.intakeStats} role="group" aria-label="SEEK intake scoring">
         <button

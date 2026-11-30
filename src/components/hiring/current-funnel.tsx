@@ -1,5 +1,5 @@
 "use client";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FunnelPerson, FunnelStage } from "@/lib/hiring/current-funnel";
 import {
   FileText,
@@ -9,6 +9,7 @@ import {
   Filter,
   Search,
   ArrowDownWideNarrow,
+  MousePointerClick,
   Mail,
   GripVertical,
   ChevronDown,
@@ -44,6 +45,28 @@ const labels: Record<Action, string> = {
 const atsLabel = (score: number | null) =>
   score === null ? "ATS · Not scored" : `ATS ${Math.round(score * 10) / 10}/100`;
 const day = 86_400_000;
+/**
+ * The card's status in two words or fewer, defined once here; the full status (from the server) stays the accessible
+ * name and is the text on the candidate's record.
+ */
+const STATUS_WORDS: Record<string, string> = {
+  "Await ATS score": "Await ATS",
+  "ATS score unavailable": "No ATS",
+  "ATS scored · progression on hold": "On hold",
+  "ATS scored · awaiting next step": "Await step",
+  "Follow up on HR call": "HR follow-up",
+  "Check response": "Check reply",
+  "Pre-screen response on hold": "On hold",
+  "Answers received · awaiting assessment invitation": "Invite paper",
+  "Call complete · awaiting pre-screen": "Await form",
+  "Check paper or booking": "Check paper",
+  "Await the subject head’s paper check": "Head check",
+  "Check mock or booking": "Check mock",
+  "Review recommendation": "Review",
+  "Check contract": "Check contract",
+};
+const cardStatus = (next: string) => STATUS_WORDS[next]
+  ?? (next.startsWith("Contract pending") ? "Contract pending" : next.includes(" paper check") ? "Head check" : next.split(/\s+/).slice(0, 2).join(" "));
 const date = (s: string) => {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Bangkok",
@@ -259,6 +282,25 @@ export function CurrentFunnelWorkspace({
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0;
   }, [shape]);
+  // The list box ends at a card's foot, so no card is cut at the fold (it keeps its scroll for the rest).
+  useLayoutEffect(() => {
+    const box = list.current;
+    if (!box) return;
+    const fit = () => {
+      box.style.maxHeight = "";
+      const top = box.getBoundingClientRect().top, room = box.clientHeight;
+      let end = 0;
+      for (const card of box.children) {
+        const bottom = card.getBoundingClientRect().bottom - top;
+        if (bottom > room + 1) break;
+        end = bottom;
+      }
+      if (end > 0 && end < room) box.style.maxHeight = end + 1 + "px";
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [shape, drawn, chartMode]);
   const drawnList = drawnParts(rows, finished, drawn);
   const left = drawnList.left;
   const drawMore = useCallback(() => {
@@ -401,8 +443,7 @@ export function CurrentFunnelWorkspace({
         <p className={layout.figures}>
           <span><b>{report.rows.length}</b> active</span>
           <span title="Signed from SEEK"><b>{report.journeys.filter((j) => j.signedAt).length}</b> signed · SEEK</span>
-          <span title={"Updated " + date(report.now) + " Bangkok"}>
-            <span className={layout.updatedWord}>Updated </span>
+          <span>
             <b>{date(report.now)}</b> <abbr title="Bangkok time">BKK</abbr>
           </span>
         </p>
@@ -446,6 +487,12 @@ export function CurrentFunnelWorkspace({
               ))}
             </div>
           </div>
+          {/* Phone: the longest wait and its first action, on the first screen. */}
+          {rows[0] && <p className={layout.topWait}>
+            <span>Top wait</span><b>{rows[0].name}</b>
+            <span>{rows[0].since ? ((now - Date.parse(rows[0].since)) / day).toFixed(1) + "d" : "–"}</span>
+            <button type="button" className={button} onClick={() => open(rows[0], "follow_up")} aria-label={"Log call · " + rows[0].name}>Log call</button>
+          </p>}
           {chartMode === "Funnel" ? (
             <MemoFunnelChart
               stages={report.stages}
@@ -466,11 +513,13 @@ export function CurrentFunnelWorkspace({
             />
           )}
           <div className={layout.caveats}>
-            <span>√ + floor</span>
+            <span>{chartMode === "Sankey" ? "per-stage scale" : "√ + floor"}</span>
             <span>excl. sheet flow</span>
             {chartMode === "Sankey" && <span>shared across subjects</span>}
             <span>stay: 12 wk</span>
-            {chartMode === "Sankey" && <span aria-hidden="true">↖ ribbons filter</span>}
+            {/* Ribbons, stages and subjects filter the list: a pointer mark, not a sentence. */}
+            {chartMode === "Sankey" && <span className={layout.pointerMark} role="img" aria-label="Select a ribbon, stage or subject to filter the list">
+              <MousePointerClick size={13} aria-hidden="true" /></span>}
             {/* The counting notes: one Notes button, a popover over the page. */}
             <NotesPopover up>
               <ul>
@@ -479,7 +528,9 @@ export function CurrentFunnelWorkspace({
                 {chartMode === "Sankey" && <li>Subject colours use assigned subjects or recorded ATS matches. A person’s width is shared across their subjects, so subject counts add to more than the total.</li>}
                 <li>Wait and stay are averages: wait over the people now in the stage with a dated wait, stay over dated exits in the past 12 weeks. n counts each.</li>
                 <li>Near-pass papers branch to Head recheck (human review) before Mock; the branch runs along the bottom edge.</li>
-                <li>√ + floor: the shape grows with the square root of each count, with a floor so small stages stay visible; the numerals are exact.</li>
+                {chartMode === "Sankey"
+                  ? <li>Per-stage scale: each stage’s column fills the plot, so it shows the subject mix of the people who reached it; the numerals above are the exact counts. Head recheck stays on Paper’s scale, so its few people are a thin branch.</li>
+                  : <li>√ + floor: each stage’s height grows with the square root of its count, with a thin floor so a stage of 1 still shows. <b>Share</b> is the stage’s share of all active candidates; the numerals are exact.</li>}
                 {chartMode === "Sankey" && <li>Select a ribbon, a stage or a subject to filter the candidate list.</li>}
               </ul>
             </NotesPopover>
@@ -870,8 +921,7 @@ const FunnelCard = memo(function FunnelCard({
             ))}
         <div className={layout.status}>
           {/* The next step in three words or fewer; the rest of a long status is a tag. */}
-          <strong>{p.next.split(" · ")[0]}</strong>
-          {p.next.split(" · ").slice(1).map((part) => <span key={part} className={layout.tag}>{part}</span>)}
+          <strong><span aria-hidden="true">{cardStatus(p.next)}</span><span className="sr-only">{p.next}</span></strong>
           {p.contact ? (
             <details className={layout.contact}>
               <summary title={"Latest contact · " + date(p.contact.at) + " Bangkok"}>
