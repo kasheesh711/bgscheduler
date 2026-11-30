@@ -28,6 +28,8 @@ export const HIRING_REPORTS = {
   "paper-results": "Paper analytics",
   "ats-outcomes": "ATS outcomes",
 } as const;
+// Short visible labels, as on the dashboard's report links; the full names stay in aria-label and title.
+const REPORT_SHORT = { "current-funnel": "Funnel", "paper-results": "Papers", "ats-outcomes": "ATS" } as const;
 
 type Report = keyof typeof HIRING_REPORTS;
 
@@ -224,13 +226,13 @@ export function HiringReportNav({ active, fragments }: { active: Report; fragmen
         }
       }}>
         <span aria-hidden="true">←</span>
-        <span className={nav.backFull}>Back to {backLabel}</span>
+        <span className={nav.backFull}>{backLabel}</span>
         <span className={nav.backShort}>Hiring</span>
       </Link>
       {(Object.keys(HIRING_REPORTS) as Report[]).map((report) => {
-        if (report === active) return <span key={report} aria-current="page"><span className={nav.activeMark} aria-hidden="true">✓</span>{HIRING_REPORTS[report]}</span>;
+        if (report === active) return <span key={report} aria-current="page" title={HIRING_REPORTS[report]}><span className={nav.activeMark} aria-hidden="true">✓</span><span aria-hidden="true">{REPORT_SHORT[report]}</span><span className="sr-only">{HIRING_REPORTS[report]}</span></span>;
         const href = hiringReportHref(report, from);
-        return <Link key={report} href={href} prefetch={false} scroll={false} onNavigate={() => rememberPlace(href)}>{HIRING_REPORTS[report]}</Link>;
+        return <Link key={report} href={href} prefetch={false} scroll={false} aria-label={HIRING_REPORTS[report]} title={HIRING_REPORTS[report]} onNavigate={() => rememberPlace(href)}>{REPORT_SHORT[report]}</Link>;
       })}
     </nav>
   );
