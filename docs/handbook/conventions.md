@@ -2,10 +2,6 @@
 
 This page captures the handbook-level conventions you need **before** touching code. It is deliberately short.
 
-**The exhaustive, file:line-cited breakdown lives in the GSD source:**
-
-> [`.planning/codebase/CONVENTIONS.md`](../../.planning/codebase/CONVENTIONS.md) — full treatment of naming, imports, error handling, validation, logging, comments, and function/module/component patterns.
-
 This page does **not** fork that document. It records the load-bearing rules, verifies each one against the current commit, and links back for the detail. When the two disagree, **trust the code**.
 
 > **On counts.** The GSD source is a point-in-time snapshot, and this repo grows fast — its inventory numbers drift between passes. Its *rules* are durable; its *counts* are not. Every number on this page was re-measured at `main@0cd1e81`, but for authoritative inventories go to [`reference/`](../reference/) — [endpoints](../reference/api/index.md), [tables](../reference/database/index.md), [crons](../reference/crons.md), [env](../reference/env.md). **This page owns rules, not inventories.**
