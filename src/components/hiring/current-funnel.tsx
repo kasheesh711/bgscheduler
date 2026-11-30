@@ -10,6 +10,7 @@ import {
   Search,
   ArrowDownWideNarrow,
   MousePointerClick,
+  Layers,
   Mail,
   GripVertical,
   ChevronDown,
@@ -288,6 +289,8 @@ export function CurrentFunnelWorkspace({
     if (!box) return;
     const fit = () => {
       box.style.maxHeight = "";
+      // The phone list is a fixed box that scrolls; only the wide layout ends at a card's foot.
+      if (window.matchMedia("(max-width: 780px)").matches) return;
       const top = box.getBoundingClientRect().top, room = box.clientHeight;
       let end = 0;
       for (const card of box.children) {
@@ -460,17 +463,19 @@ export function CurrentFunnelWorkspace({
         <section className={layout.panel} data-expanded={chartMode === "Funnel"} aria-label="Current hiring funnel">
           <div className={layout.panelTitle}>
             {/* The mode title names what its numerals count: everyone who reached a stage, or who is in it now. */}
-            <h2>{chartMode === "Sankey" ? "Reached" : "Now"}</h2>
+            <h2>{chartMode === "Funnel" ? "Now" : "Reached"}</h2>
             <div className={layout.modeBar} aria-label="Chart view">
-              {(["Sankey", "Funnel"] as const).map((mode) => (
+              {(["Sankey", "Mix", "Funnel"] as const).map((mode) => (
                 <Button
                   key={mode}
                   size="sm"
                   variant={chartMode === mode ? "secondary" : "ghost"}
                   aria-pressed={chartMode === mode}
+                  aria-label={mode === "Mix" ? "Mix: per-stage subject mix" : mode}
                   onClick={() => {
                     setChartMode(mode);
-                    if (mode !== chartMode) {
+                    // Sankey and Mix are the same chart on two scales, so a ribbon filter stays.
+                    if (mode !== chartMode && (mode === "Funnel" || chartMode === "Funnel")) {
                       setJourneyFilter(null);
                       setStage(null);
                     }
@@ -479,10 +484,12 @@ export function CurrentFunnelWorkspace({
                 >
                   {mode === "Sankey" ? (
                     <GitBranch size={14} aria-hidden="true" />
+                  ) : mode === "Mix" ? (
+                    <Layers size={14} aria-hidden="true" />
                   ) : (
                     <Filter size={14} aria-hidden="true" />
                   )}{" "}
-                  {mode}
+                  <span className={layout.modeWord}>{mode}</span>
                 </Button>
               ))}
             </div>
@@ -510,28 +517,28 @@ export function CurrentFunnelWorkspace({
               selection={journeyFilter}
               onSelect={selectJourney}
               onDrop={dropCandidate}
+              perStage={chartMode === "Mix"}
             />
           )}
           <div className={layout.caveats}>
-            <span>{chartMode === "Sankey" ? "per-stage scale" : "√ + floor"}</span>
+            <span>{chartMode === "Mix" ? "per-stage scale" : "√ + floor"}</span>
             <span>excl. sheet flow</span>
-            {chartMode === "Sankey" && <span>shared across subjects</span>}
+            {chartMode !== "Funnel" && <span>shared across subjects</span>}
             <span>stay: 12 wk</span>
             {/* Ribbons, stages and subjects filter the list: a pointer mark, not a sentence. */}
-            {chartMode === "Sankey" && <span className={layout.pointerMark} role="img" aria-label="Select a ribbon, stage or subject to filter the list">
+            {chartMode !== "Funnel" && <span className={layout.pointerMark} role="img" aria-label="Select a ribbon, stage or subject to filter the list">
               <MousePointerClick size={13} aria-hidden="true" /></span>}
             {/* The counting notes: one Notes button, a popover over the page. */}
             <NotesPopover up>
               <ul>
                 <li><b>Reached</b> (Sankey) counts everyone who got to a stage; <b>now</b> (Funnel) counts who is in it today.</li>
                 <li>SEEK candidates in the app hiring flow, each counted once. Spreadsheet-flow candidates are excluded. SEEK and Subjects are sources, not stages.</li>
-                {chartMode === "Sankey" && <li>Subject colours use assigned subjects or recorded ATS matches. A person’s width is shared across their subjects, so subject counts add to more than the total.</li>}
+                {chartMode !== "Funnel" && <li>Subject colours use assigned subjects or recorded ATS matches. A person’s width is shared across their subjects, so subject counts add to more than the total.</li>}
                 <li>Wait and stay are averages: wait over the people now in the stage with a dated wait, stay over dated exits in the past 12 weeks. n counts each.</li>
                 <li>Near-pass papers branch to Head recheck (human review) before Mock; the branch runs along the bottom edge.</li>
-                {chartMode === "Sankey"
-                  ? <li>Per-stage scale: each stage’s column fills the plot, so it shows the subject mix of the people who reached it; the numerals above are the exact counts. Head recheck stays on Paper’s scale, so its few people are a thin branch.</li>
-                  : <li>√ + floor: each stage’s height grows with the square root of its count, with a thin floor so a stage of 1 still shows. <b>Share</b> is the stage’s share of all active candidates; the numerals are exact.</li>}
-                {chartMode === "Sankey" && <li>Select a ribbon, a stage or a subject to filter the candidate list.</li>}
+                <li>√ + floor (Sankey, Funnel): one scale for every stage; a stage’s height grows with the square root of its count, with a thin floor so a stage of 1 still shows, so 954 visibly narrows to 15. The numerals are exact. <b>Share</b> (Funnel) is the stage’s share of all active candidates.</li>
+                <li>Per-stage scale (Mix): each stage’s column fills the plot, so it shows the subject mix of the people who reached it; the numerals above are the exact counts. Head recheck stays on Paper’s scale.</li>
+                {chartMode !== "Funnel" && <li>Select a ribbon, a stage or a subject to filter the candidate list.</li>}
               </ul>
             </NotesPopover>
           </div>
