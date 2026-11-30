@@ -41,6 +41,20 @@ describe("handleLineWebhookPost", () => {
     });
   });
 
+  it("logs the group ID when a bot joins a group, and only then", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const groupId = `C${"a".repeat(32)}`;
+    const rawBody = JSON.stringify({ events: [
+      { type: "join", source: { type: "group", groupId } },
+      { type: "join", source: { type: "room", roomId: "R1" } },
+      { type: "message", source: { type: "group", groupId: "Cother" } },
+    ] });
+    await handleLineWebhookPost({ db: {} as never, rawBody, channelSecret: "secret", progressOnly: true,
+      signature: signature("secret", rawBody), scheduleProcessing: vi.fn() });
+    expect(log.mock.calls).toEqual([[`LINE tutor bot joined group ${groupId}`]]);
+    log.mockRestore();
+  });
+
   it("verifies the raw body before parsing and schedules only newly-created messages", async () => {
     const rawBody = JSON.stringify({ events: [{ webhookEventId: "event-1" }] });
     const scheduled: string[] = [];
