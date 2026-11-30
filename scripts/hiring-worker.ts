@@ -6,7 +6,7 @@ import { Pool } from "pg";
 import { z } from "zod";
 import { loadEnvConfig } from "@next/env";
 import { getDb } from "../src/lib/db";
-import { hiringCandidates, hiringOutbox, hiringSettings } from "../src/lib/db/schema";
+import { hiringCandidates, hiringOutbox, hiringSettings, hiringStaffRoles } from "../src/lib/db/schema";
 import { and, eq, inArray, isNull, lte, ne, or } from "drizzle-orm";
 import {
   LEGACY_SEEK_JOB_ID,
@@ -27,7 +27,8 @@ import {
   claudeChildEnv,
   type ClaudeRunnerDeps,
 } from "../src/lib/feedback-autowriter/nightly/claude-runner";
-import { connectSeek, importSeek, readSeekPhones } from "./hiring-seek";
+import { saveStaffPrescreen, staffApplicationIds } from "../src/lib/hiring/staff/service";
+import { connectSeek, importSeek, importStaffPrescreen, readSeekPhones } from "./hiring-seek";
 
 /** SEEK applications already opened for a phone number since this worker started. */
 const phoneTried = new Set<string>();
@@ -111,6 +112,7 @@ async function main() {
               void killChildren(children).finally(() => process.exit(1));
             }, CYCLE_LIMIT_MS)
           : undefined;
+      let failure: string | null = null;
       try {
         const { config } = await settings(db);
         // A stored config that breaks a rule stops the worker with a message Kevin can act on. A save repairs it.
@@ -242,11 +244,15 @@ async function main() {
           .set({ workerError: message })
           .where(eq(hiringSettings.id, "default"))
           .catch(() => {});
-        if (mode === "--once") throw new Error(message);
-        console.error(message);
+        if (mode === "--once") failure = message;
+        else console.error(message);
+      }
+      try {
+        await importStaffRoles(db, profile);
       } finally {
         clearTimeout(hung);
       }
+      if (failure) throw new Error(failure);
       if (mode === "--watch" && !stop)
         for (let i = 0; i < 90 && !stop; i++)
           await new Promise((resolve) => setTimeout(resolve, 10000));
@@ -258,6 +264,32 @@ async function main() {
     await pool.end();
   }
 }
+/**
+ * Staff (office) roles: the Prescreen folder of each active office ad, after the tutor import. Its own guarded block: it
+ * runs while tutor Hiring is paused or the Claude check fails, and an error here is logged and never stops the tutor
+ * cycle. It writes only the staff tables.
+ */
+async function importStaffRoles(db: ReturnType<typeof getDb>, profile: string) {
+  let roles: { seekJobId: string }[];
+  try {
+    roles = await db.select({ seekJobId: hiringStaffRoles.seekJobId }).from(hiringStaffRoles).where(eq(hiringStaffRoles.active, true));
+  } catch (error) {
+    // Before migration 0138 the table does not exist; the tutor cycle goes on.
+    console.error(`Staff roles could not be read: ${error instanceof Error ? error.name : "UnknownError"}`);
+    return;
+  }
+  for (const { seekJobId } of roles) {
+    try {
+      const { seen, reads } = await importStaffPrescreen(profile, seekJobId, await staffApplicationIds(db, seekJobId));
+      const { added } = await saveStaffPrescreen(db, seekJobId, reads, seen);
+      console.log(JSON.stringify({ staffRole: seekJobId, prescreen: seen.length, added }));
+    } catch (error) {
+      // The error's own text can quote a candidate's name, so only its kind is printed.
+      console.error(`Staff Prescreen import failed for SEEK ${seekJobId}: ${error instanceof Error ? error.name : "UnknownError"}`);
+    }
+  }
+}
+
 main().catch((error) => {
   console.error(
     (error instanceof Error ? error.message : "Hiring worker failed.")
