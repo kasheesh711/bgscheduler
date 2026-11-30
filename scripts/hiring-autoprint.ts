@@ -103,11 +103,11 @@ async function run() {
         }
         // The vendor driver needs the authorised user code from the Mac's saved black-and-white preset.
         const preset = join(homedir(), "Library/Preferences", `com.apple.print.custompresets.forprinter.${printer}.plist`);
-        const userCode = execFileSync("/usr/bin/python3", ["-c", [
-          "import plistlib, sys",
-          "with open(sys.argv[1], 'rb') as f: settings = plistlib.load(f)['Ricoh Default']['com.apple.print.preset.settings']",
-          "if settings.get('com.ricoh.printsettings.11AEnableUserCode'): print(settings['com.ricoh.printsettings.11AUserCode'])",
-        ].join("\n"), preset], { encoding: "utf8", timeout: 10_000 }).trim();
+        // PlistBuddy ships with macOS; /usr/bin/python3 is only a stub without the developer tools.
+        const setting = (key: string) => execFileSync("/usr/libexec/PlistBuddy",
+          ["-c", `Print ':Ricoh Default:com.apple.print.preset.settings:com.ricoh.printsettings.${key}'`, preset],
+          { encoding: "utf8", timeout: 10_000 }).trim();
+        const userCode = /^true$/i.test(setting("11AEnableUserCode")) ? setting("11AUserCode") : "";
         if (!/^\d{1,8}$/.test(userCode)) throw new Error("The Ricoh Default preset needs a valid print code.");
         const accepts = execFileSync("/usr/bin/lpstat", ["-a", printer], { encoding: "utf8", timeout: 10_000, env: { ...process.env, LC_ALL: "C" } });
         if (!accepts.startsWith(`${printer} accepting requests`)) throw new Error("Ricoh queue is not accepting jobs.");
