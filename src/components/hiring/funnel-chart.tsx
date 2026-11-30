@@ -10,15 +10,17 @@ import {
 } from "@/lib/hiring/funnel-journey";
 import styles from "./current-funnel.module.css";
 
+// Stages: one warm sand hue, light to deep in pipeline order (every step at least 3:1 on the ink ground).
+// Orange is kept for flags only, so no stage is orange.
 export const stageColors = [
-  "#968aff",
-  "#898af6",
-  "#b998ee",
-  "#cb84dd",
-  "#ffbc75",
-  "#ed89b2",
-  "#f79b93",
-  "#f6bb81",
+  "#f3efe8",
+  "#e0d6c6",
+  "#cdbea6",
+  "#b9a787",
+  "#a5916c",
+  "#917c57",
+  "#80704f",
+  "#74664f",
 ];
 export type ChartMode = "Funnel" | "Sankey" | "Mix";
 export function chartSubjects(person: FunnelPerson): string[] {
