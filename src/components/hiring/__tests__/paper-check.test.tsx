@@ -19,7 +19,12 @@ const view = {
   comment: "Lost marks on units.",
   questions: [1, 2, 3, 4].map((n) => ({ id: String(n), level: "IGCSE / GCSE", max: 10, marks: n === 4 ? 6 : 7, reason: n === 4 ? "Wrong units." : "Method correct." })),
 } as unknown as Parameters<typeof PaperCheck>[0]["view"];
-const html = (patch: object = {}) => renderToStaticMarkup(<PaperCheck view={{ ...view, ...patch }} token="t" />);
+// The page works out the server's sheet from view.rules and view.required; the samples have one level at view.passMark.
+const html = (patch: Record<string, unknown> = {}) => {
+  const merged = { ...view, ...patch } as typeof view;
+  const rules = merged.passMark === null ? [] : [["IGCSE / GCSE", merged.passMark]];
+  return renderToStaticMarkup(<PaperCheck view={{ ...merged, rules: patch.rules ?? rules, required: patch.required ?? [] } as typeof view} token="t" />);
+};
 /** The words a reader sees, with the tags taken out. */
 const text = (markup: string) => markup.replace(/<[^>]+>/g, "").replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/\s+/g, " ");
 
@@ -109,6 +114,15 @@ describe("PaperCheck", () => {
     expect(source).toContain("Changes kept on this device until you save.");
     // The count for the reason: how many more, and nothing when it is enough.
     expect(source).toContain("Write {reasonLeft} more character");
+  });
+
+  it("does not show a pass for a Mathematics paper that fails a required level", () => {
+    // Kevin, 30 Nov 2026: KS3 90% and IGCSE 60% is not a pass at 80%; the best level alone would read as one.
+    const questions = [["Key Stage 3", 9], ["IGCSE / GCSE", 6]].map(([level, marks], n) => ({ id: String(n + 1), level, max: 10, marks, reason: "" }));
+    const rules = [["Key Stage 3", 80], ["IGCSE / GCSE", 80]];
+    const page = text(html({ subject: "Mathematics", questions, passMark: 80, rules, required: ["Key Stage 3", "IGCSE / GCSE"] }));
+    expect(page).toContain("Save: Not passed");
+    expect(page).not.toContain("Save: Pass");
   });
 
   it("decides pass on the exact figure, as the server does, and never shows a rounded-up pass", () => {
