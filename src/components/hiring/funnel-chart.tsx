@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useState, type CSSProperties, type DragEvent } from "react";
+import { useState, type CSSProperties, type DragEvent } from "react";
 import type { CurrentFunnel, FunnelPerson, FunnelStage } from "@/lib/hiring/current-funnel";
 import {
   milestones,
@@ -32,100 +32,156 @@ type ChartProps = {
   onHighlight: (stage: FunnelStage | null) => void;
   onSelect: (stage: FunnelStage | null, subject?: string) => void;
   onDrop: (event: DragEvent, stage: FunnelStage) => void;
+  /** Stages the dragged person may move to (empty when nobody is dragged). */
+  eligible?: ReadonlySet<FunnelStage>;
 };
 function ribbon(x0: number, x1: number, radius0: number, radius1: number) {
   const mid = (x0 + x1) / 2;
   return `M ${x0} ${50 - radius0} C ${mid} ${50 - radius0} ${mid} ${50 - radius1} ${x1} ${50 - radius1}
     L ${x1} ${50 + radius1} C ${mid} ${50 + radius1} ${mid} ${50 + radius0} ${x0} ${50 + radius0} Z`;
 }
+const share = (n: number, total: number) => (total ? Number(((100 * n) / total).toFixed(1)) : 0) + "%";
+const days = (value: number | null) => value === null ? "—" : value.toFixed(1) + "d";
 
-export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop }: ChartProps) {
+export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, eligible }: ChartProps) {
   const total = stages.reduce((sum, s) => sum + s.count, 0);
   if (!total) return <div className={styles.emptyChart}>No active candidates</div>;
   // These boundaries give each person equal area under the point-symmetric taper.
   const boundary = (fraction: number) => (1 - Math.sqrt(1 - (1 - 0.18 ** 2) * fraction)) / 0.82;
-  const bands = stages.flatMap((s, index) => {
-    if (!s.count) return [];
+  // Every stage keeps a place, a zero-count stage as a zero-width point on the shape.
+  const bands = stages.map((s, index) => {
     const before = stages.slice(0, index).reduce((sum, step) => sum + step.count, 0);
     const start = boundary(before / total) * 100;
     const end = boundary((before + s.count) / total) * 100;
-    return [{ ...s, start, end, share: s.count / total, index }];
+    return { ...s, start, end, index, radius: (x: number) => 42 * (1 - (0.82 * x) / 100) };
   });
+  const columnX = (i: number) => ((i + 0.5) * 100) / stages.length;
+  const shapeX = (x: number) => 3 + 0.94 * x;
   return (
-    <div className={styles.chart} title="Area shows each stage’s share of active candidates">
-      <svg
-        className={styles.figure}
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label="Funnel area by current stage"
-        onMouseLeave={() => onHighlight(null)}
-      >
-        {bands.map((b) => {
-          const r0 = 42 * (1 - (0.82 * b.start) / 100),
-            r1 = 42 * (1 - (0.82 * b.end) / 100);
-          return (
-            <g
-              key={b.stage}
-              data-drop-stage={b.stage}
-              data-value={b.count}
-              fill={stageColors[b.index]}
-              opacity={highlight && highlight !== b.stage ? 0.42 : 1}
-              onMouseEnter={() => onHighlight(b.stage)}
-              onClick={() => onSelect(b.stage)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => onDrop(e, b.stage)}
-            >
-              <title>{`${b.stage} · ${b.count} ${b.count === 1 ? "candidate" : "candidates"} · ${(b.share * 100).toFixed(1)}%`}</title>
-              <path data-footprint="" d={ribbon(b.start, b.end, r0, r1)} opacity=".34" />
-              <path d={ribbon(b.start, b.end, r0 * 0.93, r1 * 0.93)} opacity=".6" />
-              <path d={ribbon(b.start, b.end, r0 * 0.84, r1 * 0.84)} />
+    <div className={styles.funnelMode}>
+      <div className={styles.funnelColumns}>
+        {bands.map((b) => (
+          <button
+            type="button"
+            key={b.stage}
+            data-drop-stage={b.stage}
+            data-eligible={eligible?.has(b.stage) ?? false}
+            data-selected={highlight === b.stage}
+            style={{ "--share": b.count / total, "--color": stageColors[b.index] } as CSSProperties}
+            title={`${b.stage} · Average wait from ${b.dated} dated waits · Average stay from ${b.completed} dated exits in the past 12 weeks`}
+            onMouseEnter={() => onHighlight(b.stage)}
+            onMouseLeave={() => onHighlight(null)}
+            onFocus={() => onHighlight(b.stage)}
+            onBlur={() => onHighlight(null)}
+            onClick={() => onSelect(b.stage)}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = eligible?.has(b.stage) ? "move" : "none";
+            }}
+            onDrop={(e) => onDrop(e, b.stage)}
+          >
+            <span className={styles.columnName}>{b.stage}</span>
+            <span className={styles.columnFigures}>
+              <b>{b.count}</b>
+              <small className={styles.columnShare}>{share(b.count, total)}</small>
+            </span>
+            <small className={styles.nodeTimes}>
+              <strong><em>wait </em>{days(b.current)}</strong>
+              <i> / </i>
+              <strong><em>stay </em>{days(b.history)}</strong>
+            </small>
+            <i className={styles.columnBar} aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+      <div className={styles.chart} title="Area shows each stage’s share of active candidates">
+        <svg
+          className={styles.figure}
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="Funnel area by current stage"
+          onMouseLeave={() => onHighlight(null)}
+        >
+          {bands.filter((b) => b.count).map((b) => {
+            const r0 = b.radius(b.start),
+              r1 = b.radius(b.end);
+            return (
+              <g
+                key={b.stage}
+                data-drop-stage={b.stage}
+                data-value={b.count}
+                fill={stageColors[b.index]}
+                opacity={highlight && highlight !== b.stage ? 0.42 : 1}
+                onMouseEnter={() => onHighlight(b.stage)}
+                onClick={() => onSelect(b.stage)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => onDrop(e, b.stage)}
+              >
+                <title>{`${b.stage} · ${b.count} ${b.count === 1 ? "candidate" : "candidates"} · ${share(b.count, total)}`}</title>
+                <path data-footprint="" d={ribbon(b.start, b.end, r0, r1)} opacity=".34" />
+                <path d={ribbon(b.start, b.end, r0 * 0.93, r1 * 0.93)} opacity=".6" />
+                <path d={ribbon(b.start, b.end, r0 * 0.84, r1 * 0.84)} />
+                <line
+                  x1={b.start}
+                  x2={b.start}
+                  y1="0"
+                  y2="100"
+                  stroke="var(--panel-ground, #221e30)"
+                  strokeWidth={1.4}
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            );
+          })}
+        </svg>
+        {/* Leader lines: each stage column to the middle of its part of the shape. */}
+        <svg className={styles.leaders} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {bands.map((b) => {
+            const mid = (b.start + b.end) / 2;
+            return (
               <line
-                x1={b.start}
-                x2={b.start}
+                key={b.stage}
+                x1={columnX(b.index)}
                 y1="0"
-                y2="100"
-                stroke="#221e30"
-                strokeWidth={1.4}
+                x2={shapeX(mid)}
+                y2={5 + 0.9 * (50 - b.radius(mid) * 0.84)}
+                stroke={stageColors[b.index]}
+                strokeOpacity={highlight && highlight !== b.stage ? 0.25 : 0.7}
+                strokeWidth={1}
                 vectorEffect="non-scaling-stroke"
               />
-            </g>
-          );
-        })}
-      </svg>
-      {bands
-        .filter((b) => b.end - b.start >= 10)
-        .map((b) => {
-          const left = 3 + (0.94 * (b.start + b.end)) / 2 + "%";
-          return (
-            <Fragment key={b.stage}>
-              <span className={styles.bandLabel} style={{ left }}>
-                {Number((100 * b.share).toFixed(1))}%
-              </span>
-              {b.end - b.start >= 15 && (
-                <>
-                  <span className={styles.chartCount} style={{ left }}>
-                    {b.count}
-                  </span>
-                  <span className={styles.chartStage} style={{ left }}>
-                    {
-                      [
-                        "Screening",
-                        "HR call",
-                        "Pre-screen",
-                        "Paper",
-                        "Human review",
-                        "Mock",
-                        "Final review",
-                        "Offer",
-                      ][b.index]
-                    }
-                  </span>
-                </>
-              )}
-            </Fragment>
-          );
-        })}
+            );
+          })}
+        </svg>
+      </div>
+      <table className="sr-only">
+        <caption>Active candidates by stage</caption>
+        <thead>
+          <tr>
+            <th scope="col">Stage</th>
+            <th scope="col">Candidates</th>
+            <th scope="col">Share</th>
+            <th scope="col">Average wait</th>
+            <th scope="col">Dated waits</th>
+            <th scope="col">Average stay</th>
+            <th scope="col">Dated exits</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bands.map((b) => (
+            <tr key={b.stage}>
+              <th scope="row">{b.stage}</th>
+              <td>{b.count}</td>
+              <td>{share(b.count, total)}</td>
+              <td>{days(b.current)}</td>
+              <td>{b.dated}</td>
+              <td>{days(b.history)}</td>
+              <td>{b.completed}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -159,8 +215,6 @@ const dropStages: Partial<Record<Milestone, FunnelStage>> = {
   "Final review": "Final review",
   "Offer letter": "Offer and contract",
 };
-
-const days = (value: number | null) => value === null ? "—" : value.toFixed(1) + "d";
 
 export function SubjectSankey({
   journeys,
