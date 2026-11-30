@@ -1,7 +1,6 @@
 // Runs on the office Mac. launchd starts one scan at a time and runs a missed scan on wake.
-// Its config file holds only HIRING_PRINT_DEVICE_SECRET (and optional PRINT_QUEUE, BGSCHEDULER_URL): no database or auth secret.
+// Its config file holds HIRING_PRINT_DEVICE_SECRET, RICOH_USER_CODE, PRINT_QUEUE (optional BGSCHEDULER_URL): no database or auth secret.
 import { execFileSync } from "node:child_process";
-import { lookup } from "node:dns/promises";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +12,8 @@ import type { PrintItem } from "../src/lib/hiring/print-pack";
 
 type Item = Omit<PrintItem, "start" | "end" | "mockAt"> & { bookingId: string; start: string; end: string; mockAt: string | null; token: string };
 
-const printerAddress = "192.168.0.219";
+// The centre Ricoh IM C300, by IP or by its Bonjour name (serial 583879964DC2). scripts/hiring-autoprint-install.sh matches the same.
+const ricohDevice = /^device for \S+: (ipps?:\/\/(192\.168\.0\.219|RNP583879964DC2\.local\.?)(:\d+)?\/|dnssd:\/\/RICOH%20IM%20C300%20%5B583879964DC2%5D\.)/;
 const stateDir = join(homedir(), ".bgscheduler-hiring", "assessment-print");
 const dryRun = process.argv.includes("--dry-run");
 
@@ -57,7 +57,8 @@ async function run() {
   if (!dryRun && now < new Date(`${date}T08:29:00+07:00`)) return;
   const env = parseEnv(readFileSync(process.argv[2], "utf8"));
   const secret = env.HIRING_PRINT_DEVICE_SECRET;
-  if (!secret) throw new Error("Hiring print configuration is missing.");
+  const userCode = env.RICOH_USER_CODE ?? "";
+  if (!secret || !/^\d{1,8}$/.test(userCode)) throw new Error("Hiring print configuration is missing. Run the installer again.");
   const base = env.BGSCHEDULER_URL || "https://bgscheduler.vercel.app";
   const printer = env.PRINT_QUEUE || "_192_168_0_219";
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -96,19 +97,11 @@ async function run() {
           console.log(`Ready: ${item.subject}, ${pages} pages including the cover.`);
           continue;
         }
-        const addresses = await lookup("RNP583879964DC2.local", { family: 4, all: true });
-        const device = execFileSync("/usr/bin/lpstat", ["-v", printer], { encoding: "utf8", timeout: 10_000 }).trim();
-        if (!addresses.some(({ address }) => address === printerAddress) || !device.endsWith(` ipp://${printerAddress}/ipp/print`)) {
-          throw new Error("The print queue does not match the centre Ricoh.");
-        }
-        // The vendor driver needs the authorised user code from the Mac's saved black-and-white preset.
-        const preset = join(homedir(), "Library/Preferences", `com.apple.print.custompresets.forprinter.${printer}.plist`);
-        // PlistBuddy ships with macOS; /usr/bin/python3 is only a stub without the developer tools.
-        const setting = (key: string) => execFileSync("/usr/libexec/PlistBuddy",
-          ["-c", `Print ':Ricoh Default:com.apple.print.preset.settings:com.ricoh.printsettings.${key}'`, preset],
-          { encoding: "utf8", timeout: 10_000 }).trim();
-        const userCode = /^true$/i.test(setting("11AEnableUserCode")) ? setting("11AUserCode") : "";
-        if (!/^\d{1,8}$/.test(userCode)) throw new Error("The Ricoh Default preset needs a valid print code.");
+        const device = execFileSync("/usr/bin/lpstat", ["-v", printer], { encoding: "utf8", timeout: 10_000, env: { ...process.env, LC_ALL: "C" } }).trim();
+        if (!ricohDevice.test(device)) throw new Error("The print queue does not match the centre Ricoh.");
+        // AirPrint ignores the user code and the Ricoh refuses the job; only the Ricoh driver has RIUserCode.
+        const options = execFileSync("/usr/bin/lpoptions", ["-p", printer, "-l"], { encoding: "utf8", timeout: 10_000 });
+        if (!/^RIUserCode\b/m.test(options)) throw new Error("The print queue does not use the Ricoh driver.");
         const accepts = execFileSync("/usr/bin/lpstat", ["-a", printer], { encoding: "utf8", timeout: 10_000, env: { ...process.env, LC_ALL: "C" } });
         if (!accepts.startsWith(`${printer} accepting requests`)) throw new Error("Ricoh queue is not accepting jobs.");
         // Commit the claim BEFORE CUPS. A crash in between needs a spool check, never a blind second copy.

@@ -10,8 +10,6 @@ APP="$DIR/worker"
 CONF="$DIR/print.env"
 LABEL="com.begifted.hiring-autoprint"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-QUEUE="${PRINT_QUEUE:-_192_168_0_219}"
-PRESET="$HOME/Library/Preferences/com.apple.print.custompresets.forprinter.$QUEUE.plist"
 CHECK="$HOME/Desktop/Check hiring printing.command"
 
 stop() { printf '\n❌ %s\n' "$1" >&2; exit 1; }
@@ -20,11 +18,32 @@ NODE="$(command -v node || true)"
 [ -n "$NODE" ] || stop "Node.js is not installed. Install the LTS version from https://nodejs.org, then run this again."
 [ "$("$NODE" -p 'process.versions.node.split(".")[0]')" -ge 24 ] || stop "Node.js is too old. Install the LTS version from https://nodejs.org, then run this again."
 
-lpstat -v "$QUEUE" 2>/dev/null | grep -q " ipp://192.168.0.219/ipp/print$" \
-  || stop "The Ricoh is not added by IP address. Add it in System Settings > Printers & Scanners (IP tab, 192.168.0.219, IPP, Ricoh driver), then run this again."
+# The centre Ricoh IM C300, by IP or Bonjour name (serial 583879964DC2); same match as scripts/hiring-autoprint.ts.
+RICOH='^device for [^ ]+: (ipps?://(192\.168\.0\.219|RNP583879964DC2\.local\.?)(:[0-9]+)?/|dnssd://RICOH%20IM%20C300%20%5B583879964DC2%5D\.)'
+QUEUE="${PRINT_QUEUE:-}"; AIRPRINT=""
+if [ -z "$QUEUE" ]; then
+  while read -r line; do
+    q="$(echo "$line" | sed -E 's/^device for ([^:]+): .*/\1/')"
+    if lpoptions -p "$q" -l 2>/dev/null | grep -q '^RIUserCode'; then QUEUE="$q"; break; fi
+    AIRPRINT="$q"
+  done < <(LC_ALL=C lpstat -v 2>/dev/null | grep -E "$RICOH" || true)
+fi
+if [ -z "$QUEUE" ]; then
+  [ -n "$AIRPRINT" ] && stop "This Mac has the Ricoh ($AIRPRINT) but without the Ricoh driver, so the Ricoh would refuse the job. Install the Ricoh IM C300 PostScript driver, add the printer again by IP (192.168.0.219, IPP, Ricoh driver), then run this again."
+  stop "The Ricoh is not added on this Mac. Add it in System Settings > Printers & Scanners (IP tab, 192.168.0.219, IPP, Ricoh driver), then run this again."
+fi
+echo "Using the Ricoh print queue: $QUEUE"
+
+# The user code: from the saved "Ricoh Default" preset if there is one, otherwise ask once.
+PRESET="$HOME/Library/Preferences/com.apple.print.custompresets.forprinter.$QUEUE.plist"
 setting() { /usr/libexec/PlistBuddy -c "Print ':Ricoh Default:com.apple.print.preset.settings:com.ricoh.printsettings.$1'" "$PRESET" 2>/dev/null || true; }
-[[ "$(setting 11AEnableUserCode)" =~ ^[Tt]rue$ && "$(setting 11AUserCode)" =~ ^[0-9]{1,8}$ ]] \
-  || stop "The \"Ricoh Default\" print preset with the user code is missing. Save it from a print dialog, then run this again."
+CODE=""
+[ -f "$CONF" ] && CODE="$(sed -n 's/^RICOH_USER_CODE=//p' "$CONF")"
+[ -z "$CODE" ] && [[ "$(setting 11AEnableUserCode)" =~ ^[Tt]rue$ ]] && CODE="$(setting 11AUserCode)"
+if ! [[ "$CODE" =~ ^[0-9]{1,8}$ ]]; then
+  read -r -s -p "Type the Ricoh user code (the number you enter to print), then press Return: " CODE < /dev/tty; echo
+  [[ "$CODE" =~ ^[0-9]{1,8}$ ]] || stop "The user code must be 1 to 8 digits."
+fi
 
 echo "Installing the print worker…"
 mkdir -p "$APP" "$HOME/Library/LaunchAgents"
@@ -34,10 +53,10 @@ cd "$APP"
 npm install --silent --no-audit --no-fund --save-exact pdf-lib@1.17.1 tsx@4.21.0
 
 NEW_KEY=""
-if [ ! -f "$CONF" ]; then
-  NEW_KEY="$(openssl rand -hex 32)"
-  printf 'HIRING_PRINT_DEVICE_SECRET=%s\nPRINT_QUEUE=%s\n' "$NEW_KEY" "$QUEUE" > "$CONF"
-fi
+KEY=""
+[ -f "$CONF" ] && KEY="$(sed -n 's/^HIRING_PRINT_DEVICE_SECRET=//p' "$CONF")"
+if [ -z "$KEY" ]; then KEY="$(openssl rand -hex 32)"; NEW_KEY="$KEY"; fi
+printf 'HIRING_PRINT_DEVICE_SECRET=%s\nRICOH_USER_CODE=%s\nPRINT_QUEUE=%s\n' "$KEY" "$CODE" "$QUEUE" > "$CONF"
 chmod 600 "$CONF"
 
 RUN="\"$NODE\" \"$APP/node_modules/tsx/dist/cli.mjs\" \"$APP/hiring-autoprint.ts\" \"$CONF\""
