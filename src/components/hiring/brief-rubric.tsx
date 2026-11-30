@@ -242,6 +242,8 @@ export function BriefRubric({ saved, form, url, editCount, lastSent, decisionSen
     // Two digits that are not 10 (a paste, or a digit soon after a 1): the first is this item's score, the second is
     // the next item's. Both go in one update: two updates from one event would each start from the same scores.
     const next = RUBRIC_ITEMS[index + 1];
+    // A next item that already has a score is never overwritten from here: the new digit is this item's score.
+    if (next && items[next]) return commit(id, index, Number(digits[1]) || ITEM_MAX);
     const score = Number(digits[0]) || ITEM_MAX;
     const patch = { ...items, [id]: score, ...(next ? { [next]: Number(digits[1]) || ITEM_MAX } : {}) };
     flushSync(() => {
