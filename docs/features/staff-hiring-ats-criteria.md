@@ -394,7 +394,6 @@ These come from the rows where the rule and the human differ. Kem must confirm t
 - **The rule needs desk scores.** A new applicant must get the four scores first, by a person or by a model that uses the anchors on this page. If the scores are made in a different way, the measured numbers do not carry over.
 - **The Marketing budget range is an assumption** (35,000 to 50,000 baht a month, from the in-range rows).
 - **Many rules were tried.** More than 40 rule shapes per role were scored. The chosen rule is the plain one, not the best-scoring one, to keep this from flattering the numbers.
-
 - **The not-pass rule can apply with fewer than 3 scores.** For People Development and Marketing & Campaign, the measured not-pass rule does not need 3 rated dimensions. Thus an applicant with 1 or 2 low scores (or, for People Development, no score and no stated experience) gets not pass and not look again. In the record this was 5 rows for People Development and 3 rows for Marketing & Campaign. The product text for these two roles says this. For Strategy & Ops and Talent Acquisition, fewer than 3 scores always gives look again.
 - **The Not Suitable hold only stops a pass.** An applicant under the pass line gets the same result with the hold and without it. Talent Acquisition has no hold in this version, because the role has no such rows.
 - **The numbers on the tab are the cross-validated numbers.** With the final pass line applied to all rows, Marketing & Campaign has 28 human passes in 32 rule passes (27 in cross-validation). The other roles are the same in the two methods.
@@ -411,10 +410,10 @@ These come from the rows where the rule and the human differ. Kem must confirm t
 8. Are the anchors for each score right, most of all for Talent Acquisition?
 9. What is the Marketing budget range?
 10. Who gives the four scores for a new applicant?
+11. People Development and Marketing: is not pass correct for an applicant with fewer than 3 scores, or must such an applicant always get look again?
+12. Talent Acquisition: must an earlier Not Suitable stage hold a pass, as in the other roles?
 
 ## Files
 
-- `criteria.json`: the same criteria in a form that the ATS can read.
+- `src/lib/hiring/staff/criteria.ts`: the same criteria in a form that the product can read.
 - The measurement scripts and the private notes stay outside the repository, with the applicant data.
-9. People Development and Marketing: is not pass correct for an applicant with fewer than 3 scores, or must such an applicant always get look again?
-10. Talent Acquisition: must an earlier Not Suitable stage hold a pass, as in the other roles?
