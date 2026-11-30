@@ -195,27 +195,27 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
 }
 
 // Keep each subject's color when candidate counts reorder the subjects.
-// Subjects: sixteen distinct hues, no purple and no orange (orange marks flags), handed out in legend order (largest
-// first) so neighbours alternate light and deep and never share a hue family; only one teal pair (Mathematics light,
-// English Literature deep) and one red (Physics). Greens, olives and browns sit far apart in lightness: lime and green,
-// deep olive; caramel and deep brown; gold. Every colour is at least 3:1 on the ink ground.
+// Subjects: sixteen colours, no purple and no orange (orange marks flags), every one at least 3:1 on the ink ground.
+// One light and one deep blue only (English Language, ICT), apart from cyan (French); one tan (Business Studies) and
+// one deep brown (History), apart from gold (EFL/ESL); the rest are separate hues (mint, red, lime, pink, paper, teal,
+// green, grey, raspberry, olive).
 const subjectColors: Record<string, string> = {
   Mathematics: "#8fd3c7",
-  "EFL/ESL": "#c4925e",
-  "English Language": "#8fb4e8",
-  Physics: "#c04f4f",
-  Chemistry: "#dcef9a",
-  Economics: "#4d78b8",
-  "Computer Science": "#f2ecdf",
-  "English Literature": "#2f8a78",
-  Biology: "#f2b8c6",
-  "Business Studies": "#62762a",
-  Psychology: "#cfcfcf",
-  History: "#7a6449",
-  ICT: "#6ec0e8",
-  Thai: "#5f6f8f",
-  Geography: "#5fae6a",
-  French: "#e3c15a",
+  "EFL/ESL": "#e8c872",
+  "English Language": "#6ea8ff",
+  Physics: "#e06c6c",
+  Chemistry: "#b6e07a",
+  Economics: "#f2a6c8",
+  "Computer Science": "#ece6da",
+  "English Literature": "#2f8f83",
+  Biology: "#4fae5a",
+  "Business Studies": "#c9a27a",
+  Psychology: "#9aa0a6",
+  History: "#8a6a4a",
+  ICT: "#3566c4",
+  Thai: "#b8456e",
+  Geography: "#8c9a3a",
+  French: "#59d2e6",
   IELTS: "#9a9a9a",
   "Art & Design Technology": "#d9c9a3",
   "Subject unknown": "#7a7a7a",
