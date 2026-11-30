@@ -211,7 +211,19 @@ describe("retest link", () => {
     await expect(act("send_retest_link")).rejects.toThrow(/only one retest/i);
     await expect(act("withdraw_retest_link")).rejects.toThrow(/no open retest link/i);
     const [row] = await db.select().from(s.hiringAudit).where(and(eq(s.hiringAudit.candidateId, c.id), eq(s.hiringAudit.action, "withdraw_retest_link")));
-    expect(row.detail).toMatchObject({ emailCancelled: true });
+    expect(row.detail).toMatchObject({ emailCancelled: true, emailMayHaveLeft: false });
+  });
+
+  it("withdraws a link whose email has already left: the link ends and the audit says the email may have left", async () => {
+    const { c } = await rejected();
+    await click(c.id);
+    const [email] = await db.select().from(s.hiringOutbox).where(eq(s.hiringOutbox.key, retestKey(c.id)));
+    await db.update(s.hiringOutbox).set({ status: "sent" }).where(eq(s.hiringOutbox.id, email.id));
+    await reviewCandidate(c.id, { revision: (await read(c.id)).revision, action: "withdraw_retest_link", subjects: [], reason: "Sent to the wrong person" }, "staff@example.com", db);
+    expect((await db.select().from(s.hiringOutbox).where(eq(s.hiringOutbox.id, email.id)))[0].status).toBe("sent");
+    await expect(visitView(linkIn(String(email.payload.text)), db)).rejects.toMatchObject({ status: 404 });
+    const [row] = await db.select().from(s.hiringAudit).where(and(eq(s.hiringAudit.candidateId, c.id), eq(s.hiringAudit.action, "withdraw_retest_link")));
+    expect(row.detail).toMatchObject({ emailCancelled: false, emailMayHaveLeft: true, emailStatus: "sent" });
   });
 
   it("refuses a withdraw after the retest is booked: Cancel visit handles that", async () => {

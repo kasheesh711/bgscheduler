@@ -2708,16 +2708,25 @@ async function sendRetestLink(tx: Database, c: Candidate, config: HiringConfig, 
  */
 async function withdrawRetestLink(tx: Database, c: Candidate, reason: string, now: Date) {
   const [email] = await tx.select().from(s.hiringOutbox).where(eq(s.hiringOutbox.key, retestKey(c.id)));
-  if (!email || c.stage !== "rejected" || !c.inviteExpiresAt)
-    throw new HiringError(409, "There is no open retest link to withdraw. After a booking, use Cancel visit.");
-  if (email.status === "processing") throw new HiringError(409, "The retest email is being sent right now. Wait a minute and try again.");
-  const emailCancelled = (["pending", "failed", "uncertain"] as string[]).includes(email.status);
-  if (emailCancelled) await tx.update(s.hiringOutbox).set({ status: "cancelled" }).where(eq(s.hiringOutbox.id, email.id));
+  if (!email || c.stage !== "rejected" || !c.inviteExpiresAt) throw new HiringError(409, "There is no open retest link to withdraw.");
+  const busy = new HiringError(409, "The retest email is being sent right now. Wait a minute and try again.");
+  if (email.status === "processing") throw busy;
+  // `uncertain` may have left (Gmail has no idempotency key). Cancelling it still stops a person resending a dead link.
+  const unsent = ["pending", "failed"].includes(email.status);
+  if (unsent || email.status === "uncertain") {
+    // The status condition matters: the worker claims a row by its status alone, without the locks held here.
+    const [stopped] = await tx
+      .update(s.hiringOutbox)
+      .set({ status: "cancelled" })
+      .where(and(eq(s.hiringOutbox.id, email.id), eq(s.hiringOutbox.status, email.status)))
+      .returning({ id: s.hiringOutbox.id });
+    if (!stopped) throw busy;
+  }
   await tx
     .update(s.hiringCandidates)
     .set({ inviteExpiresAt: null, reviewNote: reason, revision: c.revision + 1, updatedAt: now })
     .where(eq(s.hiringCandidates.id, c.id));
-  return { emailCancelled, emailStatus: email.status };
+  return { emailCancelled: unsent, emailMayHaveLeft: !unsent, emailStatus: email.status };
 }
 /**
  * A person's score beside the AI's. It sends nothing and changes no stage. The queue then holds the reply for a person.
