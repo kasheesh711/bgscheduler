@@ -88,9 +88,7 @@ function ScoreFactors({ report, paper, onTrial }: { report: Report; paper: Obser
             : <p>No paired paper scores</p>}</div>}
       </div>
     </div>
-    <div className={s.foot}><details className={s.pop}><summary>Steadied fit</summary><p>The factors are fitted together as a ridge regression with
-      a penalty of 1: each estimate is pulled toward zero, so one candidate cannot swing it far.</p></details>
-      <em>unknown = 0 credit</em><em>shared factors split</em><em>not causal</em></div>
+    <div className={s.foot}><em>steadied fit</em><em>unknown = 0 credit</em><em>shared factors split</em><em>not causal</em></div>
   </section>;
 }
 
