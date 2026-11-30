@@ -34,7 +34,7 @@
 }
 .split {
   display: grid;
-  grid-template-columns: minmax(390px, 1.85fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(390px, 2.3fr) minmax(320px, 1fr);
   gap: clamp(8px, 1.2vw, 20px);
   flex: 1;
   min-height: 0;
@@ -55,13 +55,20 @@
   flex-direction: column;
   max-height: 100%;
   overflow: auto;
-  background: radial-gradient(ellipse at 5% 8%, #37324b, transparent 57%),
-    linear-gradient(145deg, #262234, #1c1928);
-  color: #f5f1ff;
-  border-color: #312c41;
-  --border: #494357;
-  --card: #292536;
-  --muted-foreground: #c5bfd3;
+  /* BeGifted brand on an ink panel: defined once here, used by both chart modes. */
+  --panel-ground: #141414;
+  --panel-lift: #1c1c1b;
+  --panel-raise: #2a2927;
+  --panel-text: #faf8f4;
+  --panel-soft: #d6d0c5;
+  --panel-hair: #ffffff1c;
+  --panel-film: #ffb27a;
+  background: var(--panel-ground);
+  color: var(--panel-text);
+  border-color: #262624;
+  --border: #3a3a3a;
+  --card: var(--panel-lift);
+  --muted-foreground: var(--panel-soft);
   container-type: inline-size;
 }
 .panelTitle h2,
@@ -72,12 +79,12 @@
 }
 .panelTitle {
   padding-bottom: 12px;
-  border-bottom: 1px solid #ffffff22;
+  border-bottom: 1px solid var(--panel-hair);
   margin-bottom: 10px;
 }
 .modeBar {
   margin-left: auto;
-  background: #181522;
+  background: var(--panel-lift);
   display: flex;
   align-items: center;
   padding: 2px;
@@ -87,21 +94,22 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #c7bfd6;
+  color: var(--panel-soft);
   height: 26px;
   padding: 0 10px;
   font-size: 0.72rem;
 }
 .modeBar button:hover {
-  background: #3a3348;
-  color: #fff;
+  background: var(--panel-raise);
+  color: var(--panel-text);
 }
 .modeBar [aria-pressed="true"] {
-  background: #524861;
-  color: #fff;
-  box-shadow: 0 1px 4px #17151d;
+  background: var(--panel-text);
+  color: var(--panel-ground);
+  box-shadow: none;
 }
-/* Funnel mode: one column per stage over the shape, joined to its part by a leader line. */
+/* Funnel mode: one column per stage, each holding its part of the shape (no leader lines). The figure rows line up
+   across columns (subgrid) under one row key; the shape fills the rest of the panel. */
 .funnelMode {
   flex: 1;
   min-height: 0;
@@ -109,40 +117,51 @@
   flex-direction: column;
 }
 .funnelColumns {
+  flex: 1;
+  min-height: 300px;
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: max-content repeat(8, minmax(0, 1fr));
+  grid-template-rows: auto auto auto auto minmax(150px, 1fr);
+  column-gap: 0;
 }
+.funnelKey,
 .funnelColumns button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 6px 2px 8px;
+  display: grid;
+  grid-row: 1 / 6;
+  grid-template-rows: subgrid;
+  justify-items: center;
+  row-gap: 3px;
+}
+.funnelKey {
+  justify-items: end;
+  padding-right: 10px;
+  color: var(--panel-soft);
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+.funnelKey small { align-self: center; font-size: inherit; white-space: nowrap; }
+.funnelColumns button {
+  padding: 6px 0 8px;
   border-radius: 6px;
   text-align: center;
-  color: #ded8eb;
-  font-size: clamp(0.66rem, 0.77vw, 0.86rem);
+  color: var(--panel-soft);
+  font-size: 0.84rem;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 .funnelColumns button:hover,
 .funnelColumns button[data-selected="true"],
-.funnelColumns button[data-eligible="true"] {
-  background: #ffffff12;
+.funnelColumns button[data-eligible="true"],
+.funnelColumns button[aria-pressed="true"] {
+  background: #ffffff10;
 }
 .funnelColumns button:focus-visible {
-  outline: 2px solid #f5f1ff;
+  outline: 2px solid var(--panel-text);
   outline-offset: -2px;
 }
 .columnName {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  min-height: 2.3em;
-}
-.funnelColumns button {
-  box-shadow: inset 0 3px 0 var(--color);
+  align-self: end;
+  white-space: nowrap;
 }
 .columnFigures {
   display: flex;
@@ -150,57 +169,47 @@
   align-items: center;
 }
 .columnFigures b {
-  font-size: clamp(1.15rem, 2.15vw, 2.5rem);
+  font-size: clamp(1.3rem, 2.3vw, 2.6rem);
   line-height: 1;
   font-weight: 600;
-  color: #fff;
+  letter-spacing: -0.03em;
+  color: var(--panel-text);
 }
 .columnShare {
   margin-top: 3px;
-  color: #d9d3e4;
+  color: var(--panel-soft);
   font-size: 0.78rem;
 }
-.funnelColumns .nodeTimes {
-  margin-top: 0;
-}
-.funnelColumns button:first-child em {
-  display: inline;
-}
-.columnBar {
-  display: none;
-}
 .sample {
-  color: var(--muted-foreground);
-  font-size: 0.72rem;
+  align-self: center;
+  color: var(--panel-text);
+  font-size: 0.75rem;
+  white-space: nowrap;
 }
-.leaders {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-.chart {
+.sample + .sample { color: var(--panel-soft); }
+/* The stage's part of the funnel: its own height in the middle, tapering to the mid-height with each neighbour. */
+.columnBar {
   position: relative;
+  align-self: stretch;
   width: 100%;
-  flex: 1;
   min-height: 150px;
-  margin: 0 auto 4px;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #221e30;
-}
-.figure {
-  position: absolute;
-  inset: 2% 3%;
-  width: 94%;
-  height: 96%;
-  display: block;
-}
-.figure g {
-  cursor: pointer;
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--color) 82%, white), var(--color) 42%, color-mix(in oklab, var(--color) 62%, black));
+  clip-path: polygon(0 calc(50% - var(--a) * 0.5%), 30% calc(50% - var(--b) * 0.5%), 70% calc(50% - var(--b) * 0.5%), 100% calc(50% - var(--c) * 0.5%),
+    100% calc(50% + var(--c) * 0.5%), 70% calc(50% + var(--b) * 0.5%), 30% calc(50% + var(--b) * 0.5%), 0 calc(50% + var(--a) * 0.5%));
   transition: opacity 0.12s ease-out;
 }
+/* A lit core, as on the sankey ribbons. */
+.columnBar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0.16;
+  clip-path: polygon(0 calc(50% - var(--a) * 0.14%), 30% calc(50% - var(--b) * 0.14%), 70% calc(50% - var(--b) * 0.14%), 100% calc(50% - var(--c) * 0.14%),
+    100% calc(50% + var(--c) * 0.14%), 70% calc(50% + var(--b) * 0.14%), 30% calc(50% + var(--b) * 0.14%), 0 calc(50% + var(--a) * 0.14%));
+}
+.funnelColumns button[data-empty] .columnBar { background: #6b6b6b; }
+.funnelColumns[data-highlight] button:not([data-selected="true"]) .columnBar { opacity: 0.5; }
 .emptyChart {
   padding: 16px;
 }
@@ -211,14 +220,14 @@
   flex-direction: column;
   position: relative;
   background: transparent;
-  color: #f6f3ff;
+  color: var(--panel-text);
   border-radius: 10px;
   padding: 12px 4px 6px;
   margin-bottom: 5px;
   overflow: auto;
 }
 .journeyHeaders {
-  flex: 0 0 clamp(86px, 6vw, 106px);
+  flex: 0 0 clamp(104px, 7.4vw, 124px);
   position: relative;
   margin-bottom: 10px;
 }
@@ -230,7 +239,7 @@
   font-size: clamp(0.63rem, 0.77vw, 0.86rem);
   cursor: pointer;
   text-align: center;
-  color: #ded8eb;
+  color: var(--panel-soft);
   line-height: 1.15;
 }
 .journeyHeaders button span {
@@ -246,11 +255,11 @@
   font-size: 0.74rem;
   font-variant-numeric: tabular-nums;
 }
-.nodeTimes strong { font-weight: 600; color: #f5f1ff; }
-.nodeTimes strong + i + strong { font-weight: 450; color: #cdc6dc; }
+.nodeTimes strong { font-weight: 600; color: var(--panel-text); }
+.nodeTimes strong + i + strong { font-weight: 450; color: var(--panel-soft); }
 .nodeTimes i { display: none; }
 /* Wait and stay are named once: by the row key beside the stages, or on the first stage when there is no key. */
-.nodeTimes em { display: none; font-style: normal; font-weight: 450; color: #cdc6dc; }
+.nodeTimes em { display: none; font-style: normal; font-weight: 450; color: var(--panel-soft); }
 .timingKey {
   position: absolute;
   top: 0;
@@ -267,11 +276,11 @@
 }
 .timingKey .nodeTimes strong {
   font-weight: 450;
-  color: #cdc6dc;
+  color: var(--panel-soft);
 }
 .atsScore { font-size: 0.75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .journeyHeaders button[data-review="true"] span {
-  color: #ffd097;
+  color: var(--panel-film);
 }
 .journeyHeaders b {
   display: block;
@@ -279,7 +288,7 @@
   font-size: clamp(1.15rem, 2.15vw, 2.5rem);
   line-height: 1;
   font-weight: 600;
-  color: #fff;
+  color: var(--panel-text);
   font-variant-numeric: tabular-nums;
 }
 .journeyBody {
@@ -361,7 +370,7 @@
   flex-wrap: wrap;
   gap: 6px 18px;
   padding: 10px 4px 2px;
-  border-top: 1px solid #ffffff1f;
+  border-top: 1px solid var(--panel-hair);
   flex-shrink: 0;
 }
 .panelFoot .chartFooter {
@@ -372,12 +381,12 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 18px;
-  color: #d9d3e4;
+  color: var(--panel-soft);
   font-size: clamp(0.7rem, 0.8vw, 0.84rem);
   font-variant-numeric: tabular-nums;
 }
 .intakeStats b {
-  color: #fff;
+  color: var(--panel-text);
   font-size: 1.15em;
   font-weight: 650;
 }
@@ -385,8 +394,8 @@
   margin-left: 2px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: #3a2a3c;
-  color: #ffc9ce;
+  background: var(--panel-raise);
+  color: var(--panel-text);
   font-size: 0.9em;
 }
 .intakeStats button {
@@ -394,7 +403,7 @@
 }
 .intakeStats button:first-child b,
 .scoreTag {
-  color: #ffb8be;
+  color: var(--panel-film);
 }
 .intakeStats button:hover,
 .intakeStats button[aria-pressed="true"] {
@@ -404,7 +413,7 @@
   position: absolute;
   transform: translateY(-50%);
   font-size: 0.72rem;
-  background: #271d32;
+  background: var(--panel-ground);
   padding: 2px 5px;
   border-radius: 4px;
   cursor: pointer;
@@ -425,12 +434,12 @@
 .waiverTag {
   position: absolute;
   transform: translate(-50%, -100%);
-  color: #eee8ff;
+  color: var(--panel-text);
   font-weight: 600;
   font-size: 0.76rem;
   padding: 2px 6px;
   border-radius: 5px;
-  background: #302b41;
+  background: var(--panel-raise);
   line-height: 1.15;
   white-space: nowrap;
 }
@@ -457,14 +466,14 @@
   padding: 0 6px;
   font-size: 0.72rem;
   border-radius: 5px;
-  background: #312b40;
+  background: var(--panel-raise);
   color: white;
 }
 
 .reviewTag {
   position: absolute;
   transform: translate(-50%, -25%);
-  color: #ffcf9c;
+  color: var(--panel-film);
   font-size: 0.82rem;
   font-weight: 550;
   white-space: nowrap;
@@ -480,12 +489,12 @@
   text-align: right;
   pointer-events: none;
   font-size: 0.76rem;
-  color: #efe9f8;
+  color: var(--panel-text);
 }
 .chartReadout:not(:empty) {
   padding: 3px 7px;
   border-radius: 5px;
-  background: #1c1928e6;
+  background: #141414e6;
 }
 .journeyBody [role="button"] {
   transition: opacity 0.12s;
@@ -582,8 +591,8 @@
   gap: 4px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--muted);
-  color: var(--muted-foreground);
+  background: #f1ede7;
+  color: #3a3a3a;
   font-size: 0.72rem;
 }
 .contact > summary {
@@ -614,21 +623,46 @@
     transition: none;
   }
 }
-/* Caveats that change how the chart's numbers read: short tags, always visible. */
+/* Caveats that change how the chart's numbers read: short tags, always visible, in the one Hiring tag style. */
 .caveats {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px 6px;
   margin: 8px 0 0;
   flex-shrink: 0;
 }
-.caveats span {
-  padding: 1px 7px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--muted-foreground);
+.caveats > span,
+.notes > summary {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--panel-raise);
+  color: var(--panel-text);
   font-size: 0.75rem;
+  white-space: nowrap;
 }
+.notes > summary { min-height: 24px; cursor: pointer; list-style: none; font-weight: 600; }
+.notes > summary::-webkit-details-marker { display: none; }
+.notes > summary::after { content: " ⓘ"; }
+.notes > ul {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: min(440px, 100%);
+  margin: 0;
+  padding: 10px 14px 10px 26px;
+  border-radius: 8px;
+  background: var(--panel-text);
+  color: var(--panel-ground);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  box-shadow: 0 6px 20px #0006;
+}
+.notes li + li { margin-top: 4px; }
 .contact[open] {
   flex-basis: 100%;
 }
@@ -650,8 +684,8 @@
   font-variant-numeric: tabular-nums;
   font-weight: 650;
   font-size: 0.72rem;
-  background: #efeaf6;
-  color: #50415e;
+  background: #f1ede7;
+  color: #141414;
   border-radius: 6px;
   padding: 4px 7px;
 }
@@ -707,7 +741,7 @@
   background: transparent;
 }
 .candidate:hover {
-  background: color-mix(in srgb, #8270b5 4%, var(--card));
+  background: #f1ede7;
 }
 .candidate p {
   font-size: 0.76rem;
@@ -780,7 +814,7 @@
 }
 @media (min-width: 1500px) {
   .split {
-    grid-template-columns: minmax(470px, 1.85fr) minmax(0, 1fr);
+    grid-template-columns: minmax(470px, 2.3fr) minmax(0, 1fr);
   }
   .candidate {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.35fr);
@@ -965,16 +999,16 @@
     display: block;
     padding: 0 6px;
     white-space: nowrap;
-    border: 1px solid #61586e;
+    border: 1px solid #4a4845;
   }
   .mobileWaiver {
-    color: #ebe1ff;
+    color: var(--panel-text);
   }
   .mobileReview {
-    color: #ffcf9c;
+    color: var(--panel-film);
   }
   .mobileChartTools button[aria-pressed="true"] {
-    background: #51475f;
+    background: var(--panel-raise);
   }
   .verticalJourney,
   .mobileSubject {
@@ -982,63 +1016,58 @@
   }
   .mobileSubject {
     grid-column: 1/-1;
-    background: #322c43;
+    background: var(--panel-raise);
     border-radius: 4px;
-    color: #fff;
+    color: var(--panel-text);
     padding: 1px 6px;
   }
-  /* Phone funnel: one stage per row, each with a centred bar as wide as its share, so the rows draw the funnel. */
-  .panel[data-expanded="true"] .chart {
-    display: none;
-  }
+  /* Phone funnel: one 52 px row per stage (name and figures, the stage's part of the shape, wait and stay), the shape
+     turned top to bottom so the rows draw one funnel. */
   .funnelColumns {
-    grid-template-columns: 1fr;
-    gap: 2px;
-  }
-  .funnelColumns button {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    grid-template-areas: "name figures" "times figures" "sample figures" "bar bar";
-    align-items: center;
-    gap: 1px 8px;
-    padding: 5px 6px;
-    text-align: left;
-    font-size: 0.75rem;
-  }
-  .columnName {
-    grid-area: name;
-    justify-content: flex-start;
-    align-items: center;
+    flex: none;
     min-height: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(70px, 34%) max-content;
+    grid-template-rows: none;
+    grid-auto-rows: minmax(52px, auto);
   }
+  .funnelKey,
   .funnelColumns button {
-    box-shadow: inset 3px 0 0 var(--color);
+    grid-row: auto;
+    grid-column: 1 / -1;
+    grid-template-rows: none;
+    grid-template-columns: subgrid;
+    grid-template-areas: "name bar wait" "figures bar stay";
+    align-items: center;
+    row-gap: 0;
+    padding: 4px 6px;
+    text-align: left;
+    font-size: 0.8rem;
   }
+  .funnelKey { grid-template-areas: ". . wait" ". . stay"; padding: 0 6px 4px; }
+  .funnelKey > span { display: none; }
+  .funnelKey small:nth-of-type(1), .funnelColumns .sample:nth-of-type(1) { grid-area: wait; justify-self: end; }
+  .funnelKey small:nth-of-type(2), .funnelColumns .sample:nth-of-type(2) { grid-area: stay; justify-self: end; }
+  .columnName { grid-area: name; justify-self: start; align-self: end; }
   .columnFigures {
     grid-area: figures;
+    justify-self: start;
     flex-direction: row;
     align-items: baseline;
     gap: 6px;
   }
-  .columnFigures b {
-    font-size: 1.15rem;
-  }
-  .funnelColumns .nodeTimes {
-    grid-area: times;
-    display: block;
-  }
-  .sample {
-    grid-area: sample;
-  }
+  .columnFigures b { font-size: 1.35rem; }
   .columnBar {
     grid-area: bar;
-    display: block;
-    justify-self: center;
-    width: max(3px, calc(var(--share) * 100%));
-    height: 8px;
-    margin-top: 3px;
-    border-radius: 4px;
-    background: var(--color);
+    min-height: 0;
+    height: calc(100% + 8px);
+    margin: -4px 0;
+    background: linear-gradient(to right, color-mix(in oklab, var(--color) 82%, white), var(--color) 42%, color-mix(in oklab, var(--color) 62%, black));
+    clip-path: polygon(calc(50% - var(--a) * 0.5%) 0, calc(50% - var(--b) * 0.5%) 30%, calc(50% - var(--b) * 0.5%) 70%, calc(50% - var(--c) * 0.5%) 100%,
+      calc(50% + var(--c) * 0.5%) 100%, calc(50% + var(--b) * 0.5%) 70%, calc(50% + var(--b) * 0.5%) 30%, calc(50% + var(--a) * 0.5%) 0);
+  }
+  .columnBar::after {
+    clip-path: polygon(calc(50% - var(--a) * 0.14%) 0, calc(50% - var(--b) * 0.14%) 30%, calc(50% - var(--b) * 0.14%) 70%, calc(50% - var(--c) * 0.14%) 100%,
+      calc(50% + var(--c) * 0.14%) 100%, calc(50% + var(--b) * 0.14%) 70%, calc(50% + var(--b) * 0.14%) 30%, calc(50% + var(--a) * 0.14%) 0);
   }
   .panel .chartReadout {
     display: none;
@@ -1071,3 +1100,30 @@
     padding: 4px 6px;
   }
 }
+
+/* The list box fades at its foot, so a card past the edge reads as "scroll for more", not as a cut. */
+.list { padding-bottom: 48px; mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent); }
+.nodeTimes > span { display: block; color: var(--panel-soft); font-weight: 450; }
+.timingKey .nodeTimes > span { color: var(--panel-soft); }
+.intakeStats small { color: var(--panel-soft); font-size: 0.85em; }
+@media (max-width: 780px) {
+  /* Phone sankey: room for each stage's name, count, times and n beside the ribbons; 44 px targets. */
+  .journey { grid-template-rows: 470px auto; }
+  .journeyHeaders button { min-height: 44px; align-content: center; }
+  .nodeTimes > span { display: inline; margin-left: 4px; }
+  .modeBar button { height: 44px; }
+  .mobileChartTools button, .mobileChartTools select, .actions a, .actions button, .actions select, .unavailable { min-height: 44px; }
+  .refresh { width: 44px; height: 44px; }
+  .actions .unavailable, .actions a { min-width: 44px; justify-content: center; }
+  .mobileChartTools { flex-wrap: wrap; }
+  .notes > summary { min-height: 44px; }
+  .caveats > span { min-height: 0; }
+}
+@media (max-width: 780px) {
+  .panelTitle { flex-wrap: wrap; row-gap: 4px; }
+  .modeBar { margin-left: auto; }
+  .journeyHeaders button:first-of-type .nodeTimes { white-space: normal; max-width: 100%; }
+}
+/* Text at 11 px or more: the intake figures and their share tag. */
+.intakeStats { font-size: max(0.75rem, min(0.8vw, 0.84rem)); }
+.intakeStats .share, .intakeStats small { font-size: 0.72rem; }
