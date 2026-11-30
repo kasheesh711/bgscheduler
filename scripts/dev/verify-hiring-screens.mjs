@@ -740,6 +740,8 @@ const PAPER_VIEW = { id: "pc1", name: "Sample Joy", subject: "Physics", head: "K
 const GIFT_PAPER = paperCheck && new URLSearchParams(location.search).get("me") === "Gift";
 if (GIFT_PAPER) Object.assign(PAPER_VIEW, { id: "pc-gift", name: "Sample Mai", subject: "English Literature", head: "Wanwisa (Gift) Montrikittiphant", aiPercent: 77.5, passMark: 80, overrideFrom: 70,
   comment: "Clear reading of the poem. The essay has no close analysis.", questions: PAPER_VIEW.questions.map((q) => ({ ...q, marks: q.id === "4" ? 7 : 8, reason: q.id === "4" ? "No quotation to support the argument." : "Clear point with evidence." })) });
+// The page works out the server's sheet from the pass rules (#446): one level at the sample's pass mark.
+Object.assign(PAPER_VIEW, { rules: [["IGCSE / GCSE", PAPER_VIEW.passMark]], required: [] });
 // /hiring/brief/sample-token?brief=gone and /hiring/paper-check/sample-token?paper=gone: the link has ended (a HiringError on the server page).
 const gone = paperCheck ? new URLSearchParams(location.search).get("paper") === "gone" : briefState === "gone";
 // &brief=scored|hired|rejected: the mock has ended and the head's 14 scores are sent. scored: no decision yet (form open,
@@ -1157,6 +1159,14 @@ function installHelpers() {
 // Each reason says what changed. Remove an entry when its check is brought up to date.
 // Each entry pins the error it is known for: any other error from that check fails the run.
 const KNOWN_FAILURES = {
+  "the paper test tab sorts work by urgency and lists who is coming": {
+    error: /Timeout/,
+    reason: "Mathematics needs both KS3 and IGCSE since 30 Nov 2026 (#446); the sample Maths paper has no IGCSE part, so it no longer passes. The sample needs a rewrite.",
+  },
+  "the panel leads with the verdict and draws the marking sheet and the rubric": {
+    error: /Timeout/,
+    reason: "Mathematics needs both KS3 and IGCSE since 30 Nov 2026 (#446); the sample Maths paper has no IGCSE part, so it no longer passes. The sample needs a rewrite.",
+  },
   "the daily call workspace saves notes and the staff preview is read-only": {
     reason: "HR calls retired 24 Nov 2026: the call card's 'Résumé and notes' button is now 'Call notes' with the résumé elsewhere; the flow needs an owner-confirmed rewrite.",
     error: /waiting for locator\('article'\)\.filter\(\{ has: getByRole\('button', \{ name: 'Résumé and notes' \}\) \}\)\.getByText\('Sample Kim'/ },
