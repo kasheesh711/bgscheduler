@@ -215,6 +215,38 @@ function ReviewRecommendations({ data, onOpenResults, readOnly, reload, linkedRe
   );
 }
 
+/** The sender's record of Gift's sign-offs from the last 14 days, so Kevin sees she has decided without acting for her (30 Nov 2026). */
+function GiftDecided({ data }: { data: HiringData }) {
+  const [since] = useState(() => Date.now() - 14 * 86400000);
+  if (!data.reviewAccess?.hr || data.reviewAccess.gift) return null;
+  const byId = new Map(data.candidates.map((candidate) => [candidate.id, candidate]));
+  const seen = new Set<string>();
+  // A final decision on a candidate the head recommended is Gift's sign-off. The list is newest first.
+  const rows = data.decisions.filter((d) => {
+    const at = Date.parse(String(d.sentAt ?? d.createdAt));
+    if (d.status !== "sent" || at < since || seen.has(d.candidateId)) return false;
+    // Gift signs only while the newest head recommendation is Yes, and only after it.
+    const head = data.headDecisions.find((h) => h.candidateId === d.candidateId);
+    if (head?.decision !== "hire" || at < Date.parse(String(head.at))) return false;
+    seen.add(d.candidateId);
+    return true;
+  });
+  if (!rows.length) return null;
+  return (
+    <Section title="Gift decided" count={rows.length}>
+      <ul className={r.giftDecided}>
+        {rows.map((d) => (
+          <li key={d.id}>
+            <span className={r.name}>{byId.get(d.candidateId)?.name ?? "Candidate"}</span>
+            <span className={r.tag} data-tone={d.decision}>{d.decision === "hire" ? "Approved" : "Rejected"}</span>
+            <span className={r.meta}>{new Date(String(d.sentAt ?? d.createdAt)).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Bangkok" })}{d.decision === "reject" && d.reason ? ` · ${d.reason}` : ""}</span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 export function HiringReviewScreen({ data, offers, onOpenResults, reload, linkedReview, onFinalReview, onOpenEmailLog }: {
   data: HiringData;
   offers: boolean;
@@ -227,6 +259,7 @@ export function HiringReviewScreen({ data, offers, onOpenResults, reload, linked
   if (!offers) return (
     <div className={r.screen} data-heads-review="">
       <ReviewRecommendations data={data} onOpenResults={onOpenResults} reload={reload} linkedReview={linkedReview} />
+      <GiftDecided data={data} />
     </div>
   );
 
@@ -467,6 +500,7 @@ export function HrScreen({ data, command, busy, onOpenResults, readOnly = false,
     return (
       <div className={`${r.screen} ${r.hrScreen}`}>
         <ReviewRecommendations data={data} onOpenResults={onOpenResults} readOnly={readOnly} linkedReview={linkedReview} />
+        <GiftDecided data={data} />
       </div>
     );
   return (
