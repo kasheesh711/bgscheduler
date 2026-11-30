@@ -1,6 +1,7 @@
 # Staff hiring (non-tutor roles): design
 
-Date: 30 November 2026. Owner: Kevin. Status: waiting for Kevin's approval.
+Date: 30 November 2026. Owner: Kevin. Status: approved by Kevin on 30 November 2026 ("Kem shares with admin@", then "could we
+start"). The defaults under "Claude's calls" apply until Kevin changes one.
 
 ## Intent
 
@@ -31,8 +32,13 @@ Reading: "filtered pre-screen candidates" = the SEEK **Prescreen** folder of eac
 The Shortlist, Interview and Offer folders of the four ads are empty.
 
 Calendars: the system's Google account (`admin@begiftededucation.com`) can read free/busy for
-`kem.w@begiftededucation.com`. It cannot read `k.waritpariya@gmail.com` (Google answers "notFound"): Kem has not shared
-that calendar with admin@.
+`kem.w@begiftededucation.com`. It cannot read `k.waritpariya@gmail.com` (Google answers "notFound"): that calendar is
+not shared with admin@. It is shared with Kevin's own Google account (free/busy only), but the system does not read
+calendars as Kevin.
+
+Kevin's decision, 30 November 2026: admin@ reads both calendars, so Kem shares her personal calendar with admin@.
+Kevin's Google account is not used for calendar reads. Kevin said the same evening that Kem had shared it; a check at
+22:45 (Bangkok) still got "notFound" for admin@, so the share must be checked again before the first invite.
 
 Tutor Hiring: an office ad must NOT go into the tutor job list (`seekJobs`). The worker would score those people as
 tutors, send tutor emails and write them to the tutor tracker sheet. The tutor outbox, stages and settings are bound to
