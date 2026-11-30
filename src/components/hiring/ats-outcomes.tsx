@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { HiringReportJump } from "@/components/hiring/hiring-report-nav";
 import type { atsOutcomes } from "@/lib/hiring/ats-outcomes";
@@ -81,9 +81,9 @@ export function AtsOutcomes({ initialReport }: { initialReport: Report }) {
       <AtsTitle />
       <p className={s.figures}>
         <span role="status">{state === "stale" ? <strong>Refresh failed </strong> : state === "checking" ? <strong>Checking… </strong> : null}
-          <b title="Last successful read">{bangkokReadTime(report.checkedAt)}</b> BKK</span></p>
+          <b>{bangkokReadTime(report.checkedAt)}</b> BKK</span><em className={s.chip}>auto 1 min</em></p>
       <button type="button" className={s.refresh} disabled={state === "checking"} onClick={refresh}
-        aria-label={state === "stale" ? "Retry refresh" : "Refresh now"} title={(state === "stale" ? "Retry refresh" : "Refresh now") + " · updates every minute"}>
+        aria-label={(state === "stale" ? "Retry refresh" : "Refresh now") + ", updates every minute"}>
         <RefreshCw size={15} aria-hidden="true" /></button>
     </header>
     <PaperBacktest report={report} />
@@ -133,6 +133,9 @@ function ReportBody({ report }: { report: Report }) {
   const trialActive = cutoff !== threshold || Boolean(donor && recipient);
   const nameQuery = candidateName.trim().toLowerCase();
   const evidence = cases.filter(c => c.name.toLowerCase().includes(nameQuery));
+  // The list draws 40 rows at first (as the Overview table draws in batches); one click draws the rest.
+  const [allRows, setAllRows] = useState(false);
+  const drawn = allRows || nameQuery ? evidence : evidence.slice(0, 40);
   function resetTrial(nextCutoff: number) {
     setCutoff(nextCutoff === threshold ? null : nextCutoff);
     setFrom("");
@@ -187,13 +190,13 @@ function ReportBody({ report }: { report: Report }) {
           const detailsId = "ats-cohort-" + id;
           return <Fragment key={id}>
             <tr><th scope="row">
-              {members.length ? <button type="button" aria-expanded={open} aria-controls={detailsId} aria-label={"Inspect " + label + " candidates"} className={s.link} onClick={() => setOpenCohort(open ? null : id)}>
-                {label}<ChevronDown size={14} className={s.chev} aria-hidden="true" /></button> : label}
+              {members.length ? <button type="button" aria-expanded={open} aria-controls={open ? detailsId : undefined} aria-label={"Inspect " + label + " candidates"} className={s.link} onClick={() => setOpenCohort(open ? null : id)}>
+                {label}</button> : label}
               <small>{group.length} scored of {members.length}</small>
             </th>
             {group.length ? <><td>{current} / {group.length}</td><td>{trial} / {group.length}</td><td><b>{changeFmt.format(trial - current)}</b></td></> : <td colSpan={3}>No scored candidates</td>}</tr>
-            {members.length > 0 && <tr id={detailsId} hidden={!open}><td colSpan={4}>
-              {open && <ul aria-label={label + " cohort"} className={s.cohort}>
+            {open && <tr id={detailsId}><td colSpan={4}>
+              {<ul aria-label={label + " cohort"} className={s.cohort}>
                 {members.map(person => {
                   const trialScore = trialByCandidate.get(person.id);
                   return <li key={person.id}>
@@ -223,21 +226,22 @@ function ReportBody({ report }: { report: Report }) {
       <label className={s.search}>Find candidate by name<input type="search" value={candidateName} onChange={e => setCandidateName(e.target.value)} aria-controls="ats-candidate-list" /></label>
       <div role="status" className={s.tagsLine}>{nameQuery && (evidence.length ? evidence.length + " of " + cases.length + " candidates" : "No candidates match this name.")}</div>
       <table id="ats-candidate-list" className={s.table}><thead><tr><th scope="col">Candidate</th><th scope="col">ATS</th><th scope="col">Decision</th><th scope="col">Paper</th></tr></thead>
-        <tbody>{evidence.map(c => {
+        <tbody>{drawn.map(c => {
           const trial = trialByCandidate.get(c.id);
           const open = openCandidate === c.id;
           return <Fragment key={c.id}><tr>
-            <th scope="row"><button type="button" className={s.link} aria-expanded={open} aria-controls={"ats-case-" + c.id} onClick={() => setOpenCandidate(open ? null : c.id)}>
-              {c.name}<ChevronDown size={14} className={s.chev} aria-hidden="true" /></button></th>
+            <th scope="row"><button type="button" className={s.link} aria-expanded={open} aria-controls={open ? "ats-case-" + c.id : undefined} onClick={() => setOpenCandidate(open ? null : c.id)}>
+              {c.name}</button></th>
             <td>{c.ats ? fmt.format(c.ats.score) : "unscored"}</td><td>{c.decision ?? "Not final"}</td><td>{c.paper ?? "—"}</td></tr>
-            <tr id={"ats-case-" + c.id} hidden={!open}><td colSpan={4}>{open && <div className={s.caseDetail}>
+            {open && <tr id={"ats-case-" + c.id}><td colSpan={4}>{<div className={s.caseDetail}>
               <p>{c.results.length ? c.results.map(r => r.subject + " paper · " + (r.verdict ? r.verdict + " (" + r.percent + "%)" : "no settled result")).join("; ") : "No current paper result."}</p>
               <p>{c.mock.length ? c.mock.map(r => r.subject + " mock · " + r.percent + "%").join("; ") : "No completed mock rubric."}</p>
               {c.ratings.map(r => <p key={r.id}><strong>{r.id === "teaching" ? "Teaching" : "English"} · {r.result}</strong> {r.evidence || r.reason}</p>)}
               {c.ats && <p><strong>Components</strong> · {c.ats.parts.map(p => p.name + " " + fmt.format(p.earned) + "/" + p.max).join(" · ")} · Work rights deduction {c.ats.penalty}</p>}
               {c.ats && trialActive && trial !== undefined && <p><strong>ATS</strong> · Now {fmt.format(c.ats.score)} · Trial {fmt.format(trial)} · Change {changeFmt.format(trial - c.ats.score)}</p>}
-            </div>}</td></tr></Fragment>;
+            </div>}</td></tr>}</Fragment>;
         })}</tbody></table>
+      {drawn.length < evidence.length && <button type="button" className={s.action} onClick={() => setAllRows(true)}>Show all {evidence.length}</button>}
       <p className={s.foot}><em>today’s weights</em><em>latest résumé assessment</em><em>head overrides incl.</em><em>Hire/Reject record only</em>
         <em>excl. {report.softRejected} soft rejects</em><em>excl. {report.stageOnly} stage-only</em></p>
     </section>

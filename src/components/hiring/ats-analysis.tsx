@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { factorFit, linearFit, observations, type Observation, type Outcome, type Report } from "@/lib/hiring/ats-regression";
 import { replayWeights } from "@/lib/hiring/ats-paper-backtest";
 import { trialScore } from "@/lib/hiring/ats-trial";
-import { Legend, SrTable } from "./ats-paper-backtest";
+import { Legend } from "./ats-paper-backtest";
 import s from "./ats-analysis.module.css";
 
 const ScoreScatter = dynamic(() => import("./ats-charts").then(m => m.ScoreScatter), { ssr: false, loading: () => <div className={s.chartSlot} /> });
@@ -30,7 +30,6 @@ function CutoffBands({ points, outcome, cutoff }: { points: Observation[]; outco
   return <>
     <h3 className={s.sub}>{title}</h3>
     <ValueBars rows={rows} max={100} width={44} />
-    <SrTable caption={title} head={["Band", "Result"]} rows={rows.map(r => [r.label, r.text])} />
   </>;
 }
 
@@ -57,12 +56,26 @@ function ScoreFactors({ report, paper, onTrial }: { report: Report; paper: Obser
   return <section id="factors" tabIndex={-1} className={s.card} aria-labelledby="factor-title">
     <div className={s.cardHead}><h2 id="factor-title">Paper factors</h2>
       <span className={s.tags}><em className={s.n}>n={paper.length}</em><em>fitted together</em><em>pts per 1 SD</em></span></div>
-    <div className={s.split}>
+    <div className={s.factorGrid}>
       <div>
         {fit ? <FactorBars rows={factors.map(f => ({ name: f.name, value: f.value ?? null }))} selected={selected?.name ?? null} onPick={setPicked} />
           : <p>Need 3+ paired sitters</p>}
-        <SrTable caption="Estimated change in paper percentage points per one standard deviation of each factor" head={["Factor", "Estimate"]}
-          rows={factors.map(f => [f.name, !fit ? "No fit" : f.value == null ? "No variation" : signed.format(f.value) + " pts"])} />
+      </div>
+      <aside className={s.side}>
+        <h3 className={s.sub}>Model vs mean</h3>
+        {fit ? <><ValueBars max={Math.max(fit.mae, fit.baseline)} rows={[{ label: "Model", value: fit.mae, text: format.format(fit.mae) + " pts", strong: true },
+          { label: "Mean", value: fit.baseline, text: format.format(fit.baseline) + " pts" }]} /></>
+          : <p>Need 3 paired sitters</p>}
+        {positive ? <p className={s.stat}><strong>{signed.format(positive.value!)}</strong><span>{positive.name} · top positive</span>
+          <span className={s.tags}><em>{stable ? "positive in every omission" : "flips on omission"}</em></span></p>
+          : fit && <p>No positive factor</p>}
+        {positive && positive.weight && donor ? <>
+          <p className={s.stat}><span>Move 5: {donor.name} → {positive.name}</span>
+            <span className={s.tags}><em>{donor.name} same for all</em><em>{changed.length}/{trialCases.length} cross {report.threshold}</em><em>{changed.filter(c => c.result === "pass").length} passes</em></span></p>
+          <button type="button" className={s.action} onClick={() => onTrial(donor.name, positive.name)}>Preview five-point transfer</button></>
+          : <p>Keep saved rule · recheck after marking</p>}
+      </aside>
+      <div className={s.factorTable}>
         <table className={s.table}><thead><tr><th scope="col">Factor</th><th scope="col">ATS pts</th><th scope="col">Omit-one range</th><th scope="col">Fits</th></tr></thead>
           <tbody>{factors.map(f => <tr key={f.name}><th scope="row">
             <button type="button" className={s.link} aria-pressed={f.name === selected?.name} onClick={() => setPicked(f.name)}>{f.name}</button></th>
@@ -74,23 +87,10 @@ function ScoreFactors({ report, paper, onTrial }: { report: Report; paper: Obser
             <li key={v}><strong>{selected.weight === null ? format.format(v) + " deducted" : format.format(v * 100) + "% credit"}</strong> n={level.n} · mean {format.format(level.total / level.n)}%</li>)}</ul>
             : <p>No paired paper scores</p>}</div>}
       </div>
-      <aside className={s.side}>
-        <h3 className={s.sub}>Model vs mean</h3>
-        {fit ? <><ValueBars max={Math.max(fit.mae, fit.baseline)} rows={[{ label: "Model", value: fit.mae, text: format.format(fit.mae) + " pts", strong: true },
-          { label: "Mean", value: fit.baseline, text: format.format(fit.baseline) + " pts" }]} />
-          <SrTable caption="Mean held-out error, percentage points" head={["Rule", "Error"]} rows={[["Model", format.format(fit.mae)], ["Training mean", format.format(fit.baseline)]]} /></>
-          : <p>Need 3 paired sitters</p>}
-        {positive ? <p className={s.stat}><strong>{signed.format(positive.value!)}</strong><span>{positive.name} · top positive</span>
-          <span className={s.tags}><em>{stable ? "positive in every omission" : "flips on omission"}</em></span></p>
-          : fit && <p>No positive factor</p>}
-        {positive && positive.weight && donor ? <>
-          <p className={s.stat}><span>Move 5: {donor.name} → {positive.name}</span>
-            <span className={s.tags}><em>{donor.name} same for all</em><em>{changed.length}/{trialCases.length} cross {report.threshold}</em><em>{changed.filter(c => c.result === "pass").length} passes</em></span></p>
-          <button type="button" className={s.action} onClick={() => onTrial(donor.name, positive.name)}>Preview five-point transfer</button></>
-          : <p>Keep saved rule · recheck after marking</p>}
-      </aside>
     </div>
-    <p className={s.foot}><em>ridge, penalty 1</em><em>unknown = 0 credit</em><em>shared factors split</em><em>not causal</em></p>
+    <div className={s.foot}><details className={s.pop}><summary>Steadied fit</summary><p>The factors are fitted together as a ridge regression with
+      a penalty of 1: each estimate is pulled toward zero, so one candidate cannot swing it far.</p></details>
+      <em>unknown = 0 credit</em><em>shared factors split</em><em>not causal</em></div>
   </section>;
 }
 
@@ -130,8 +130,7 @@ export function AtsAnalysis({ report, onTrial }: { report: Report; onTrial: (fro
               yLabel={outcome === "decision" ? "Decision" : short[outcome] + " %"} className={s.plot}
               dots={points.map(p => ({ id: p.id, name: p.name, x: p.x, y: p.y, selected: p.id === current.id,
                 group: outcome === "paper" ? p.positive === null ? "none" : p.positive ? "pass" : "fail" : "none" }))} />
-            <SrTable caption={labels[outcome] + " by " + (tuned ? "replay" : "saved") + " ATS score"} head={["Candidate", "ATS", "Result"]}
-              rows={points.map(p => [p.name, format.format(p.x), outcome === "decision" ? p.positive ? "Hired" : "Rejected" : format.format(p.y) + "%"])} />
+            {/* The Inspect list below names every point and its values, so the plot needs no hidden table. */}
             <div className={s.inspect}>
               <label>Inspect <select value={current.id} onChange={e => setPicked(e.target.value)}>
                 {points.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}</select></label>
