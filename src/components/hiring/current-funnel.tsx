@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { FunnelChart, MILESTONE_WORDS, STAGE_WORDS, SubjectSankey, chartSubjects, type ChartMode } from "./funnel-chart";
 import layout from "./current-funnel.module.css";
+import { NotesPopover } from "./notes-popover";
 import { matchesJourney, type HiringJourney, type JourneyFilter, type Milestone } from "@/lib/hiring/funnel-journey";
 import { expandFunnel, type FunnelView } from "@/lib/hiring/funnel-view";
 import { phoneView } from "@/lib/hiring/phone";
@@ -417,7 +418,8 @@ export function CurrentFunnelWorkspace({
       <div className={layout.split}>
         <section className={layout.panel} data-expanded={chartMode === "Funnel"} aria-label="Current hiring funnel">
           <div className={layout.panelTitle}>
-            <h2>{chartMode === "Sankey" ? "Hiring journey" : "Candidates by stage"}</h2>
+            {/* The mode title names what its numerals count: everyone who reached a stage, or who is in it now. */}
+            <h2>{chartMode === "Sankey" ? "Reached" : "Now"}</h2>
             <div className={layout.modeBar} aria-label="Chart view">
               {(["Sankey", "Funnel"] as const).map((mode) => (
                 <Button
@@ -464,23 +466,23 @@ export function CurrentFunnelWorkspace({
             />
           )}
           <div className={layout.caveats}>
-            <span>√ scale</span>
+            <span>√ + floor</span>
             <span>excl. sheet flow</span>
             {chartMode === "Sankey" && <span>shared across subjects</span>}
             <span>stay: 12 wk</span>
             {chartMode === "Sankey" && <span aria-hidden="true">↖ ribbons filter</span>}
-            {/* The counting notes, one tap away on touch and keyboard. */}
-            <details className={layout.notes}>
-              <summary>Notes</summary>
+            {/* The counting notes: one Notes button, a popover over the page. */}
+            <NotesPopover up>
               <ul>
-                <li>SEEK candidates in the app hiring flow, each counted once. Spreadsheet-flow candidates are excluded.</li>
+                <li><b>Reached</b> (Sankey) counts everyone who got to a stage; <b>now</b> (Funnel) counts who is in it today.</li>
+                <li>SEEK candidates in the app hiring flow, each counted once. Spreadsheet-flow candidates are excluded. SEEK and Subjects are sources, not stages.</li>
                 {chartMode === "Sankey" && <li>Subject colours use assigned subjects or recorded ATS matches. A person’s width is shared across their subjects, so subject counts add to more than the total.</li>}
                 <li>Wait and stay are averages: wait over the people now in the stage with a dated wait, stay over dated exits in the past 12 weeks. n counts each.</li>
-                <li>Near-pass papers branch to Head recheck (human review) before Mock.</li>
-                <li>√ scale: the shape grows with the square root of each count, so small stages stay visible; the numerals are exact.</li>
+                <li>Near-pass papers branch to Head recheck (human review) before Mock; the branch runs along the bottom edge.</li>
+                <li>√ + floor: the shape grows with the square root of each count, with a floor so small stages stay visible; the numerals are exact.</li>
                 {chartMode === "Sankey" && <li>Select a ribbon, a stage or a subject to filter the candidate list.</li>}
               </ul>
-            </details>
+            </NotesPopover>
           </div>
         </section>
         {drag && (
@@ -517,9 +519,9 @@ export function CurrentFunnelWorkspace({
               {waivedPath && " · Paper waived"}
               {journeyFilter?.pending && " · Waiting"}{" "}
               <span className={layout.count}>{rows.length + finished.length}</span>
-              <span className={layout.sortMark} title="Longest wait first">
+              <span className={layout.sortMark}>
                 <ArrowDownWideNarrow size={14} aria-hidden="true" />
-                <span className="sr-only">Longest wait first</span>
+                <span>Longest wait</span>
               </span>
             </h2>
             {(stage || journeyFilter) && (
@@ -836,7 +838,7 @@ const FunnelCard = memo(function FunnelCard({
         </span>
       </div>
       <p className={layout.meta}>
-        {chartSubjects(p).join(", ")} · {p.stage} · <span className={layout.atsScore}>{atsLabel(p.atsScore)}</span>
+        {chartSubjects(p).join(", ")} · {STAGE_WORDS[p.stage]} · <span className={layout.atsScore}>{atsLabel(p.atsScore)}</span>
       </p>
       <div className={layout.nextAction}>
         {intakeScore && (
@@ -867,7 +869,9 @@ const FunnelCard = memo(function FunnelCard({
               </p>
             ))}
         <div className={layout.status}>
-          <strong>{p.next}</strong>
+          {/* The next step in three words or fewer; the rest of a long status is a tag. */}
+          <strong>{p.next.split(" · ")[0]}</strong>
+          {p.next.split(" · ").slice(1).map((part) => <span key={part} className={layout.tag}>{part}</span>)}
           {p.contact ? (
             <details className={layout.contact}>
               <summary title={"Latest contact · " + date(p.contact.at) + " Bangkok"}>

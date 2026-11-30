@@ -39,7 +39,7 @@ type ChartProps = {
 };
 /** One stage vocabulary on the Hiring screens: the step words of the Hiring header (Pre-screen, Paper, Mock, Review, Offer). */
 export const STAGE_WORDS: Record<FunnelStage, string> = {
-  "Application screening": "Screening",
+  "Application screening": "New",
   "HR call": "HR call",
   "Pre-screen": "Pre-screen",
   "Paper assessment": "Paper",
@@ -66,7 +66,7 @@ const spoken = (value: number | null) => value === null ? "none" : Number(value.
 
 /**
  * Funnel mode: one column per stage, each holding its part of the shape, so no line joins a figure to its part. The
- * shape's height at a stage is the square root of its count with a floor (the panel says "√ scale"), so a stage of 2
+ * shape's height at a stage is the square root of its count with a floor (the panel says "√ + floor"), so a stage of 2
  * still reads; a stage of 0 keeps its place as a thin dashed neck. Each part tapers to the mid-height with its
  * neighbours, so the columns draw one continuous funnel; the phone turns it top to bottom.
  */
@@ -74,7 +74,8 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
   const total = stages.reduce((sum, s) => sum + s.count, 0);
   if (!total) return <div className={styles.emptyChart}>No active candidates</div>;
   const max = Math.max(...stages.map((s) => s.count));
-  const height = stages.map((s) => (s.count ? 16 + 78 * Math.sqrt(s.count / max) : 4));
+  // √ + floor (tagged on the panel): a stage of 1 keeps a 3% neck, an empty stage a 1.5% one.
+  const height = stages.map((s) => (s.count ? Math.max(3, 92 * Math.sqrt(s.count / max)) : 1.5));
   return (
     <div className={styles.funnelMode}>
       <div className={styles.funnelColumns} data-highlight={highlight ? "" : undefined}>
@@ -82,8 +83,8 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
         <div className={styles.funnelKey} aria-hidden="true">
           <span />
           <span />
-          <small>avg wait · n</small>
-          <small>avg stay · n</small>
+          <small className={styles.keyWait}>avg wait · n</small>
+          <small className={styles.keyStay}>avg stay · n</small>
         </div>
         {stages.map((b, index) => (
           <button
@@ -117,8 +118,8 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
               <b>{b.count}</b>
               <small className={styles.columnShare}>{share(b.count, total)}</small>
             </span>
-            <small className={styles.sample}>{days(b.current)} · {b.dated}</small>
-            <small className={styles.sample}>{days(b.history)} · {b.completed}</small>
+            <small className={`${styles.sample} ${styles.keyWait}`}>{days(b.current)} · {b.dated}</small>
+            <small className={`${styles.sample} ${styles.keyStay}`}>{days(b.history)} · {b.completed}</small>
             <i className={styles.columnBar} aria-hidden="true" />
           </button>
         ))}
@@ -222,17 +223,21 @@ export function SubjectSankey({
     gap = 3;
   const mainHeight = 75 + Math.max(0, subjects.length - 1) * gap + 12;
   const scale = 75 / Math.max(total, 1);
-  // √ scale (tagged on the panel): a column of m people is 75 × (0.1 + 0.9 √(m / total)) tall, so the late stages keep
+  // √ + floor (tagged on the panel): a column of m people is 75 × (0.22 + 0.78 √(m / total)) tall, so the late stages keep
   // readable ribbons; a ribbon tapers between its two columns' scales. Counts stay exact in the headers.
-  const scaleOf = (m: number) => (m ? (75 * (0.1 + 0.9 * Math.sqrt(m / Math.max(total, 1)))) / m : scale);
+  const scaleOf = (m: number) => (m ? (75 * (0.22 + 0.78 * Math.sqrt(m / Math.max(total, 1)))) / m : scale);
   const countAt = (label: Milestone) => cohort.filter((j) => matchesJourney(j, { subject: focusedSubject, to: label })).length;
-  const reviewScale = scaleOf(countAt("Human review"));
+  // Head recheck is a side branch, drawn on the Paper column's scale, so its 2 people stay a thin line beside the
+  // ribbons they left.
+  const reviewScale = scaleOf(countAt("Test"));
+  // Lane gaps shrink with a column's height, so a short column reads as one dense band, not threads.
+  const gapOf = (height: number) => gap * Math.min(1, Math.max(0.2, (1.5 * height) / 75));
   const reviewGroups = subjects
     .map((s) => s.members.filter((j) => matchesJourney(j, { subject: s.name, to: "Human review" })))
     .filter((group) => group.length);
   const reviewHeight =
     reviewGroups.reduce((sum, group) => sum + group.reduce((n, j) => n + reviewScale * share(j), 0), 0) +
-    Math.max(0, reviewGroups.length - 1) * gap;
+    Math.max(0, reviewGroups.length - 1) * 0.6;
   const initialExits = cohort.filter((j) => j.scoreExit);
   const held = initialExits.filter((j) => j.scoreExit!.held).length;
   const returned = initialExits.filter((j) => j.scoreExit!.returned).length;
@@ -255,16 +260,19 @@ export function SubjectSankey({
       };
     });
     const visible = lanes.filter((l) => l.people.length);
-    const k = label === "SEEK" ? scale : scaleOf(members.length);
-    const size = visible.reduce((sum, l) => sum + l.weight * k, 0) + Math.max(0, visible.length - 1) * gap;
-    let y = label === "Human review" ? mainHeight : (mainHeight - size) / 2;
+    const k = label === "SEEK" ? scale : label === "Human review" ? reviewScale : scaleOf(members.length);
+    const g = label === "SEEK" ? gap : label === "Human review" ? 0.6 : gapOf(members.length * k);
+    const size = visible.reduce((sum, l) => sum + l.weight * k, 0) + Math.max(0, visible.length - 1) * g;
+    let y = label === "Human review" ? mainHeight + 4 : (mainHeight - size) / 2;
     for (const lane of visible) {
       lane.y = y;
-      y += lane.weight * k + gap;
+      y += lane.weight * k + g;
     }
+    // The column's foot: the recheck branch leaves and rejoins here, under every ribbon.
+    const foot = y - g;
     const stage = label === "SEEK" ? "Application screening" : label === "Human review" ? label : dropStages[label];
     const timing = stageTimes?.find((s) => s.stage === stage);
-    return { label, x: x[i], members, lanes, timing, k };
+    return { label, x: x[i], members, lanes, timing, k, foot, branch: 0 };
   });
   const originY = (mainHeight - total * scale) / 2;
   const outgoingSeek = originY + (total - held) * scale;
@@ -286,13 +294,17 @@ export function SubjectSankey({
           weight = people.reduce((sum, j) => sum + share(j), 0),
           size = weight * from.k,
           sizeTo = weight * to.k;
+        // The recheck branch runs along the bottom edge: it leaves Paper's foot and rejoins at Mock's foot.
+        const toRecheck = to.label === "Human review", fromRecheck = from.label === "Human review";
         const start =
             from.label === "SEEK"
               ? originY + to.lanes.slice(0, index).reduce((sum, lane) => sum + lane.weight * scale, 0)
-              : a.y + a.outgoing,
-          end = b.y + b.incoming;
-        a.outgoing += size;
-        b.incoming += sizeTo;
+              : toRecheck ? from.foot + 0.6 + from.branch : a.y + a.outgoing,
+          end = fromRecheck ? to.foot + 0.6 + to.branch : b.y + b.incoming;
+        if (toRecheck) from.branch += size;
+        else a.outgoing += size;
+        if (fromRecheck) to.branch += sizeTo;
+        else b.incoming += sizeTo;
         const left = from.x + 0.65,
           right = to.x - 0.65,
           middle = (left + right) / 2;
@@ -481,13 +493,15 @@ export function SubjectSankey({
         {/* Row names for the stage figures: the same box as a stage, with only its times shown. */}
         <div className={styles.timingKey} aria-hidden="true">
           <span>SEEK</span>
-          <b>0</b>
+          <b />
           <small className={styles.nodeTimes}>
             <strong>avg wait</strong>
             <i> / </i>
             <strong>avg stay</strong>
             <span>n wait · stay</span>
           </small>
+          {/* The phone's column heads for the three figures beside each stage. */}
+          <small className={styles.phoneKey}><span>wait</span><span>stay</span><span>n</span></small>
         </div>
         {columns.map((col) => (
           <button
@@ -500,6 +514,7 @@ export function SubjectSankey({
               } as CSSProperties
             }
             data-review={col.label === "Human review"}
+            data-source={col.label === "SEEK" || col.label === "Subjects" ? "" : undefined}
             aria-label={
               MILESTONE_WORDS[col.label] +
               " · " +
@@ -517,7 +532,7 @@ export function SubjectSankey({
                 <strong><em>avg wait </em>{days(col.timing.current)}</strong>
                 <i> / </i>
                 <strong><em>avg stay </em>{days(col.timing.history)}</strong>
-                <span aria-label={`n ${col.timing.dated} dated waits and ${col.timing.completed} dated exits in the past 12 weeks`}><em>n </em>{col.timing.dated} · {col.timing.completed}</span>
+                <span aria-label={`n ${col.timing.dated} dated waits and ${col.timing.completed} dated exits in the past 12 weeks`}><em>n </em>{col.timing.dated}&thinsp;·&thinsp;{col.timing.completed}</span>
               </small>
             )}
           </button>

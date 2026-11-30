@@ -1127,3 +1127,52 @@
 /* Text at 11 px or more: the intake figures and their share tag. */
 .intakeStats { font-size: max(0.75rem, min(0.8vw, 0.84rem)); }
 .intakeStats .share, .intakeStats small { font-size: 0.72rem; }
+/* Round 3: labelled numerals, sources set apart from stages, one-line names. */
+.timingKey > b { visibility: visible; }
+.timingKey > b small { font-size: 0.75rem; font-weight: 500; letter-spacing: 0; color: var(--panel-soft); }
+.phoneKey { display: none; }
+/* SEEK and Subjects are sources, not stages: italic names, soft numerals. */
+.journeyHeaders button[data-source] span { font-style: italic; }
+.journeyHeaders button[data-source] b { color: var(--panel-soft); font-weight: 450; }
+.keyNow { align-self: center; }
+.sortMark { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--muted-foreground); font-size: 0.75rem; font-weight: 500; vertical-align: middle; }
+.identity { min-width: 0; }
+.identity .candidateName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 780px) {
+  .top { gap: 0 10px; padding: 4px 0; }
+  .panelTitle h2 { font-size: 0.9rem; }
+  .searchBox, .search { min-height: 44px; }
+  .intakeStats button { min-height: 44px; }
+  /* Phone Funnel mode: one 34 px row per stage: name, "now" count and share, its part of the shape, wait and stay. */
+  .funnelColumns { grid-template-columns: max-content max-content minmax(56px, 1fr) max-content; grid-auto-rows: 34px; column-gap: 8px; }
+  .funnelKey, .funnelColumns button { grid-template-areas: "name figures bar wait" "name figures bar stay"; column-gap: 8px; padding: 0 4px; }
+  .funnelKey { grid-template-areas: ". . . wait" ". . . stay"; padding-bottom: 2px; }
+  .funnelKey > span { display: none; }
+  .keyNow { grid-area: now; align-self: center; }
+  .keyWait { grid-area: wait; justify-self: end; align-self: end; }
+  .keyStay { grid-area: stay; justify-self: end; align-self: start; }
+  .funnelColumns .sample { font-size: 0.72rem; line-height: 1.1; }
+  .columnName { grid-area: name; align-self: center; font-size: 0.8rem; }
+  .columnFigures { grid-area: figures; align-self: center; flex-direction: column; align-items: flex-end; gap: 0; line-height: 1; }
+  .columnFigures b { font-size: 1.15rem; }
+  .columnShare { margin: 0; font-size: 0.72rem; }
+  .columnBar { margin: 0; height: 100%; }
+  /* Phone Sankey: each stage's name and "reached" count at the left, the ribbons in the middle, and wait, stay and n
+     as a three-column table at the right under one row of heads. */
+  .journey { grid-template-columns: minmax(92px, 34%) minmax(40px, 1fr) 7.9rem; grid-template-rows: 290px auto; padding-top: 22px; }
+  .journeyHeaders { grid-column: 1 / -1; }
+  .journeyBody { grid-column: 2; }
+  .journeyHeaders button { display: grid; grid-template-columns: auto auto 1fr auto; align-items: baseline; gap: 4px; width: 100%; min-height: 34px; align-content: center; }
+  .journeyHeaders button .nodeTimes { grid-column: 4; display: grid; grid-template-columns: 2.8em 2.8em 4.7em; gap: 0 2px; width: auto; text-align: right; font-size: 0.72rem; white-space: nowrap; }
+  .journeyHeaders button .nodeTimes em, .journeyHeaders button .nodeTimes i { display: none !important; }
+  .journeyHeaders button .nodeTimes > span { display: block; margin: 0; }
+  .timingKey { display: block; position: absolute; top: -20px; left: 0; right: 0; width: auto; font-size: 0.72rem; }
+  .timingKey > span, .timingKey > b, .timingKey > .nodeTimes { display: none; }
+  .timingKey .phoneKey { display: grid; font-size: 0.72rem; grid-template-columns: 2.8em 2.8em 4.7em; gap: 0 2px; justify-content: end; text-align: right; color: var(--panel-soft); }
+}
+@media (max-width: 360px) {
+  .journey { grid-template-rows: 262px auto; grid-template-columns: minmax(84px, 33%) minmax(36px, 1fr) 7rem; padding-inline: 4px; }
+  .journeyHeaders button .nodeTimes, .timingKey .phoneKey { grid-template-columns: 2.6em 2.6em 4.3em; font-size: 0.7rem; }
+  .journeyHeaders button { min-height: 30px; }
+  .funnelColumns { grid-auto-rows: 32px; }
+}
