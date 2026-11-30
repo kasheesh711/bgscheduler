@@ -24,6 +24,7 @@ import { BookingShell, CallBooking } from "@/components/hiring/booking";
 import { staffFixture } from "@/components/hiring/__tests__/staff-fixture";
 const state = new URLSearchParams(location.search).get("state");
 const data = staffFixture();
+if (state === "nofree") data.free = { ...data.free, total: 0, days: data.free.days.map((d) => ({ ...d, count: 0 })) };
 if (state === "quiet") {
   data.writes = false;
   data.free = null;
@@ -125,6 +126,21 @@ try {
       await shot(page, `criteria-${width}`);
       for (const part of await parts.all()) await part.locator("summary").first().click();
     });
+    if (width < 640) {
+      await check(`${width}: every control a finger must hit is 44 px high or more`, async () => {
+        for (const summary of await page.locator("details > summary").all()) if (await summary.isVisible()) await summary.click();
+        await page.getByRole("region", { name: "To follow up" }).getByRole("button", { name: "Show all 16" }).click();
+        // A pressed button changes its name, so the first match is always the next one to open.
+        const closed = page.getByRole("button", { name: /^(Show \d+ p|Edit$)/ });
+        while (await closed.count()) await closed.first().click();
+        const small = await page.evaluate(() => [...document.querySelectorAll("#root button, #root a, #root select, #root summary, #root input:not([type=checkbox])")]
+          .filter((el) => el.getClientRects().length && el.getBoundingClientRect().height < 43.5)
+          .map((el) => `${el.tagName} "${(el.textContent || el.getAttribute("aria-label") || "").slice(0, 24)}" ${Math.round(el.getBoundingClientRect().height)}`));
+        assert.deepEqual(small.slice(0, 8), []);
+        assert.equal(await sideways(page), 0, "sideways scroll with every part open");
+        await shot(page, `tab-${width}-all-open`);
+      });
+    }
     if (width === 1440) {
       await check("tracking: the campaign table counts each role", async () => {
         const row = page.getByRole("region", { name: "Campaigns" }).locator("li", { hasText: "Strategy & Operations" });
@@ -147,7 +163,7 @@ try {
         await list.getByRole("button", { name: /Link ending/ }).click();
         assert.equal(await list.locator("li").count(), 3);
         await shot(page, "tab-1440-link-ends-soon");
-        await list.getByRole("button", { name: /Not booked/ }).click();
+        await list.getByRole("button", { name: /^All/ }).click();
       });
       await check("tracking: failed and unconfirmed sends are listed", async () =>
         assert.equal(await page.getByRole("region", { name: "Problems" }).locator("li").count(), 3));
@@ -168,6 +184,12 @@ try {
         await people.getByRole("button", { name: "Send invite to all 3" }).click();
         await page.getByRole("region", { name: "Problems" }).getByRole("button", { name: "Retry" }).first().click();
         await people.getByRole("button", { name: "Show 10 people" }).click();
+        // The stage filter of a role's people table.
+        const rows = people.locator("tbody tr");
+        assert.equal(await rows.count(), 10);
+        await people.getByRole("group", { name: "Stage" }).getByRole("button", { name: /^New/ }).click();
+        assert.equal(await rows.count(), 3);
+        await people.getByRole("group", { name: "Stage" }).getByRole("button", { name: /^All/ }).click();
         await people.getByRole("button", { name: "Send invite", exact: true }).first().click();
         await people.getByRole("button", { name: "Ask to rebook" }).first().click();
         await people.getByRole("button", { name: "Cancel", exact: true }).first().click();
@@ -183,10 +205,10 @@ try {
     }
     await page.close();
   }
-  for (const [width, height] of [[1440, 900], [390, 844]]) {
-    const page = await open(chrome, width, height, "?state=quiet");
+  for (const state of ["quiet", "nofree"]) for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const page = await open(chrome, width, height, `?state=${state}`);
     await page.getByRole("heading", { name: "Staff hiring" }).waitFor();
-    await shot(page, `quiet-${width}`);
+    await shot(page, `${state}-${width}`);
     await page.close();
   }
   // The booking page: a tap on a later week must bring that week's days into view in the strip.

@@ -66,6 +66,17 @@ describe("StaffHiring tracking (made-up people, the clock at Thu 3 Dec 2026 09:3
     expect(text).toMatch(/All roles · 42 people/);
     expect(text).toMatch(/3 to fix/);
   });
+  it("says each figure once, names the day tiles, and uses the right singular", () => {
+    const text = render();
+    expect(text.match(/16 still to book/g)).toHaveLength(1);
+    expect(text).not.toMatch(/not booked|need a result|Not booked/);
+    expect(text).toContain("3 late to book");
+    expect(text).toContain("Free times by day");
+    expect(text).toContain("10 to come");
+    expect(text).toContain("Show all 16");
+    expect(text).toContain("Show 1 person");
+    expect(text).not.toMatch(/\b1 people|all 0\b/);
+  });
 });
 
 describe("CallBooking for a staff interview", () => {

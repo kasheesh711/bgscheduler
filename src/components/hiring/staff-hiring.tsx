@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { StaffDashboard } from "@/lib/hiring/staff/service";
 import type { StaffActionInput } from "@/lib/hiring/staff/model";
-import { bangkokDay, FOLLOW_UP_DAYS, followUps, interviews, personProblems, problems, results, roleFunnel } from "@/lib/hiring/staff/tracking";
+import { bangkokDay, count, FOLLOW_UP_DAYS, followUps, interviews, personProblems, problems, results, roleFunnel, stageCounts } from "@/lib/hiring/staff/tracking";
 import { staffCriteria } from "@/lib/hiring/staff/criteria";
 import { useMinute } from "./use-minute";
 
@@ -72,7 +72,7 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
   const roles = active.filter((r) => roleId === "all" || r.id === roleId);
   const issues = problems(roles);
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 sm:p-6">
+    <div className={`mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 sm:p-6 ${TAP}`}>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">Staff hiring</h1>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
@@ -95,8 +95,8 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
       )}
       {unreadable.length > 0 && (
         <section aria-label="Interview calendars" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">
-          <ul>{unreadable.map((c) => <li key={c.email}>✗ {c.email} {c.reason === "notFound" ? "is not shared" : `not readable${c.reason ? ` (${c.reason})` : ""}`}</li>)}</ul>
-          <p>No times are offered until every calendar is readable. Ask the owner to share it with {data.organizer}.</p>
+          ✗ {unreadable.map((c) => `${c.email} ${c.reason === "notFound" ? "is not shared" : `not readable${c.reason ? ` (${c.reason})` : ""}`}`).join(", ")}.
+          {" "}No times are offered until every calendar is readable: ask the owner to share it with {data.organizer}.
         </section>
       )}
       {message && (
@@ -110,7 +110,7 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
           <h2 className="font-semibold text-destructive">{issues.length} to fix</h2>
           <ul className="mt-1 divide-y">
             {issues.map(({ person, role, list }) => (
-              <li key={person.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5">
+              <li key={person.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5 max-sm:flex-col max-sm:items-start">
                 <span><b className="font-medium">{person.name}</b> <span className="text-muted-foreground max-sm:hidden">· {role.title}</span>
                   <span className="block text-destructive">{list.join(" · ")}</span></span>
                 {person.retry && <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ action: "retry", candidateId: person.id })}>Retry</Button>}
@@ -150,6 +150,9 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
   );
 }
 
+// On a phone every control a finger must hit is 44 px high or more.
+const TAP = "max-sm:[&_button]:min-h-11 max-sm:[&_select]:min-h-11 max-sm:[&_input:not([type=checkbox])]:min-h-11 max-sm:[&_summary]:py-3 max-sm:[&_a]:inline-block max-sm:[&_a]:py-3 max-sm:[&_label:has([type=checkbox])]:min-h-11";
+const CHIP = "min-h-11 rounded-full border px-3 text-sm aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground sm:min-h-8";
 type Run = (input: StaffActionInput, ask?: string) => Promise<boolean>;
 const CARD = "rounded-md border";
 const HEAD = "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b p-3";
@@ -164,7 +167,7 @@ function Campaigns({ roles, paused, free, now }: { roles: Role[]; paused: Role[]
       <div className={HEAD}>
         <h2 className="text-lg font-semibold">Campaigns</h2>
         <p className={`text-sm ${free && free.total < waiting ? "font-medium text-amber-700" : "text-muted-foreground"}`}>
-          {free ? <><b className="text-foreground">{free.total} free times</b> to {dayLabel(`${free.until}T05:00:00Z`)}</> : roles.length ? "Free times cannot be read now" : "No active role"}
+          {free ? <><b className="text-foreground">{count(free.total, "free time")}</b> to {dayLabel(`${free.until}T05:00:00Z`)}</> : roles.length ? "Free times cannot be read now" : "No active role"}
           {" · "}{sum("notBooked")} still to book{sum("toInvite") > 0 && ` · ${sum("toInvite")} to invite`}
         </p>
       </div>
@@ -173,7 +176,9 @@ function Campaigns({ roles, paused, free, now }: { roles: Role[]; paused: Role[]
         {rows.length > 1 && <FunnelRow title="All roles" f={Object.fromEntries(Object.keys(rows[0].f).map((k) => [k, sum(k as keyof typeof rows[0]["f"])])) as typeof rows[0]["f"]} />}
       </ul>
       {free && (
-        <ol aria-label="Free times by day" className="grid grid-cols-5 gap-1 border-t p-3 text-center text-xs sm:grid-cols-10">
+        <div className="border-t p-3 text-xs">
+        <p id="free-by-day" className="mb-1 text-muted-foreground">Free times by day</p>
+        <ol aria-labelledby="free-by-day" className="grid grid-cols-5 gap-1 text-center sm:grid-cols-10">
           {free.days.map((d) => (
             <li key={d.date} className={`rounded border px-1 py-1 ${d.count ? "" : "text-muted-foreground"}`}>
               <span className="block text-muted-foreground">{dayLabel(`${d.date}T05:00:00Z`)}</span>
@@ -181,6 +186,7 @@ function Campaigns({ roles, paused, free, now }: { roles: Role[]; paused: Role[]
             </li>
           ))}
         </ol>
+        </div>
       )}
       {paused.length > 0 && (
         <p className="border-t p-3 text-xs text-muted-foreground">Not counted (paused): {paused.map((r) => `${r.title}, SEEK ${r.seekJobId}`).join(" · ")}</p>
@@ -193,7 +199,7 @@ function FunnelRow({ title, f }: { title: string; f: ReturnType<typeof roleFunne
   const steps = [["Invited", f.invited], ["Booked", f.booked], ["Interviewed", f.interviewed], ["Passed", f.passed]] as const;
   return (
     <li className="grid gap-x-4 gap-y-2 p-3 text-sm md:grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)_minmax(0,1fr)] md:items-center">
-      <p><b className="font-medium">{title}</b> <span className="whitespace-nowrap text-muted-foreground">· {f.people} people</span></p>
+      <p><b className="font-medium">{title}</b> <span className="whitespace-nowrap text-muted-foreground">· {count(f.people, "person", "people")}</span></p>
       <dl className="grid grid-cols-2 gap-2 min-[360px]:grid-cols-4">
         {steps.map(([label, n]) => (
           <div key={label}>
@@ -203,11 +209,8 @@ function FunnelRow({ title, f }: { title: string; f: ReturnType<typeof roleFunne
           </div>
         ))}
       </dl>
-      <p className="flex flex-wrap gap-x-3 text-xs md:justify-end">
-        {f.notBooked > 0 && <span>{f.notBooked} not booked{f.late > 0 && <b className="font-medium text-amber-700"> · {f.late} late</b>}</span>}
-        {f.toInvite > 0 && <span>{f.toInvite} to invite</span>}
-        {f.resultNeeded > 0 && <b className="font-medium text-amber-700">{f.resultNeeded} need a result</b>}
-      </p>
+      {/* Only the late count: not booked, to invite and result needed are each said once elsewhere on the tab. */}
+      <p className="text-xs md:text-right">{f.late > 0 && <b className="font-medium text-amber-700">{f.late} late to book</b>}</p>
     </li>
   );
 }
@@ -224,7 +227,7 @@ function Interviews({ roles, now, busy, run, one }: { roles: Role[]; now: Date; 
     <section id="interviews" aria-label="Interviews" className={CARD}>
       <div className={HEAD}>
         <h2 className="text-lg font-semibold">Interviews</h2>
-        <p className="text-sm text-muted-foreground">{days.reduce((sum, d) => sum + d.items.length, 0)} booked</p>
+        <p className="text-sm text-muted-foreground">{days.reduce((sum, d) => sum + d.items.length, 0)} to come</p>
       </div>
       {resultNeeded.length > 0 && (
         <section className="border-b bg-amber-50 p-3 text-sm">
@@ -276,14 +279,16 @@ function Interviews({ roles, now, busy, run, one }: { roles: Role[]; now: Date; 
   );
 }
 
+/** On a phone the follow-up list shows this many people until "Show all" is pressed. */
+const PHONE_ROWS = 5;
 /** The follow-up view: invited people with no booking, the longest wait first. */
 function FollowUp({ roles, now, busy, run, one }: { roles: Role[]; now: Date; busy: boolean; run: Run; one: boolean }) {
   const [filter, setFilter] = useState<"all" | "late" | "link">("all");
+  const [whole, setWhole] = useState(false);
   const all = followUps(roles, now);
   const lists = { all, late: all.filter((r) => r.late), link: all.filter((r) => r.soon || r.ended) };
   const chip = (key: keyof typeof lists, label: string) => (
-    <button type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
-      className="min-h-11 rounded-full border px-3 text-sm aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground sm:min-h-8">
+    <button type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} className={CHIP}>
       {label} <b>{lists[key].length}</b>
     </button>
   );
@@ -291,12 +296,12 @@ function FollowUp({ roles, now, busy, run, one }: { roles: Role[]; now: Date; bu
     <section id="follow-up" aria-label="To follow up" className={CARD}>
       <div className={HEAD}>
         <h2 className="text-lg font-semibold">To follow up</h2>
-        <div className="flex flex-wrap gap-1">{chip("all", "Not booked")}{chip("late", `Late (${FOLLOW_UP_DAYS}+ days)`)}{chip("link", "Link ending or ended")}</div>
+        <div className="flex flex-wrap gap-1">{chip("all", "All")}{chip("late", `Late (${FOLLOW_UP_DAYS}+ days)`)}{chip("link", "Link ending or ended")}</div>
       </div>
       {lists[filter].length === 0 ? <p className="p-3 text-sm text-muted-foreground">Nobody.</p> : (
         <ul className="divide-y text-sm">
-          {lists[filter].map(({ person, role, days, late, soon, ended }) => (
-            <li key={person.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 p-3 max-sm:grid-cols-1">
+          {lists[filter].map(({ person, role, days, late, soon, ended }, i) => (
+            <li key={person.id} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 p-3 max-sm:grid-cols-1 ${i >= PHONE_ROWS && !whole ? "max-sm:hidden" : ""}`}>
               <div className="min-w-0">
                 <p><b className="font-medium">{person.name}</b>{!one && <span className="text-muted-foreground"> · {role.title}</span>}</p>
                 <p className="wrap-anywhere text-muted-foreground">
@@ -315,6 +320,9 @@ function FollowUp({ roles, now, busy, run, one }: { roles: Role[]; now: Date; bu
           ))}
         </ul>
       )}
+      {lists[filter].length > PHONE_ROWS && !whole && (
+        <div className="border-t p-3 sm:hidden"><Button variant="outline" className="w-full" onClick={() => setWhole(true)}>Show all {lists[filter].length}</Button></div>
+      )}
     </section>
   );
 }
@@ -323,6 +331,11 @@ function RoleSection({ role, busy, run, only }: { role: Role; busy: boolean; run
   const [editing, setEditing] = useState(false);
   const [opened, setOpened] = useState(false);
   const open = opened || only;
+  const [stage, setStage] = useState<Person["stage"] | "all">("all");
+  const stages = stageCounts(role.candidates);
+  // A stage that an action emptied shows everyone again.
+  const shown = role.candidates.filter((c) => c.stage === stage);
+  const people = shown.length ? shown : role.candidates;
   const toInvite = role.candidates.filter((c) => c.stage === "new" && c.actions.includes("invite"));
   return (
     <section aria-labelledby={`role-${role.id}`} className={CARD}>
@@ -338,29 +351,43 @@ function RoleSection({ role, busy, run, only }: { role: Role; busy: boolean; run
         </div>
         <div className="flex flex-wrap gap-2">
           {role.candidates.length > 0 && !only && (
-            <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpened(!opened)}>{open ? "Hide people" : `Show ${role.candidates.length} people`}</Button>
+            <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpened(!opened)}>{open ? "Hide people" : `Show ${count(role.candidates.length, "person", "people")}`}</Button>
           )}
           <Button variant="outline" size="sm" disabled={busy} onClick={() => setEditing(!editing)}>{editing ? "Close" : "Edit"}</Button>
-          <Button size="sm" disabled={busy || !toInvite.length}
-            onClick={() => run({ action: "inviteAll", roleId: role.id }, `Send the interview invite to all ${toInvite.length} people for ${role.title}?`)}>
-            Send invite to all {toInvite.length}
-          </Button>
+          {toInvite.length > 0 && (
+            <Button size="sm" disabled={busy}
+              onClick={() => run({ action: "inviteAll", roleId: role.id }, `Send the interview invite to ${toInvite.length === 1 ? "1 person" : `all ${toInvite.length} people`} for ${role.title}?`)}>
+              Send invite to all {toInvite.length}
+            </Button>
+          )}
         </div>
       </div>
       {editing && <div className="border-t p-3"><RoleForm role={role} busy={busy} run={run} done={() => setEditing(false)} /></div>}
       {role.candidates.length === 0 ? (
         <p className="border-t p-3 text-sm text-muted-foreground">No candidates yet.</p>
       ) : open && (
-        <div className="overflow-x-auto border-t">
+        <>
+        {stages.length > 1 && (
+          <div role="group" aria-label="Stage" className="flex flex-wrap gap-1 border-t p-3">
+            {[{ stage: "all" as const, n: role.candidates.length }, ...stages].map((s) => (
+              <button key={s.stage} type="button" aria-pressed={people === role.candidates ? s.stage === "all" : s.stage === stage} onClick={() => setStage(s.stage)} className={CHIP}>
+                {s.stage === "all" ? "All" : STAGE[s.stage]} <b>{s.n}</b>
+              </button>
+            ))}
+          </div>
+        )}
+        {/* relative: the screen-reader-only labels in the table are absolute and must not widen the page. */}
+        <div className="relative overflow-x-auto border-t">
           <table className="w-full text-sm">
             <thead className="text-left text-muted-foreground">
               <tr><th className="p-2">Name</th><th className="p-2">Email</th><th className="p-2">Stage</th><th className="p-2">Interview</th><th className="p-2">Action</th></tr>
             </thead>
             <tbody>
-              {role.candidates.map((person) => <PersonRow key={person.id} person={person} busy={busy} run={run} />)}
+              {people.map((person) => <PersonRow key={person.id} person={person} busy={busy} run={run} />)}
             </tbody>
           </table>
         </div>
+        </>
       )}
       <ScreeningCriteria seekJobId={role.seekJobId} />
     </section>

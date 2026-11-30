@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FIXTURE_NOW as now, staffFixture } from "@/components/hiring/__tests__/staff-fixture";
 import { instant } from "../../model";
 import { staffFreeTimes } from "../slots";
-import { followUps, interviews, problems, results, roleFunnel } from "../tracking";
+import { count, followUps, interviews, problems, results, roleFunnel, stageCounts } from "../tracking";
 
 const roles = staffFixture().roles.filter((r) => r.active);
 const role = (title: string) => roles.filter((r) => r.title.startsWith(title));
@@ -29,6 +29,18 @@ describe("staff tracking", () => {
     expect(days.map((d) => [d.date, d.items.length])).toEqual([["2026-12-03", 3], ["2026-12-04", 5], ["2026-12-07", 1], ["2026-12-08", 1]]);
     expect(days[1].items.map((r) => r.person.name)).toEqual(["Dew Trialwong", "Non Trialee", "Pim Placewan", "Ploy Specimchai", "Hana Trialsuk"]);
     expect(resultNeeded.map((r) => r.person.name)).toEqual(["May Exemplwan"]);
+  });
+  it("writes a number with the right singular or plural noun", () => {
+    expect([count(0, "free time"), count(1, "free time"), count(2, "free time")]).toEqual(["0 free times", "1 free time", "2 free times"]);
+    expect([count(1, "person", "people"), count(12, "person", "people")]).toEqual(["1 person", "12 people"]);
+  });
+  it("counts the people of a role by stage, in pipeline order, without the empty stages", () => {
+    const people = role("Strategy")[0].candidates;
+    const stages = stageCounts(people);
+    expect(stages.reduce((n, s) => n + s.n, 0)).toBe(12);
+    expect(stages.slice(0, 2)).toEqual([{ stage: "new", n: 2 }, { stage: "invited", n: 5 }]);
+    expect(stages.every((s) => s.n > 0)).toBe(true);
+    expect(stageCounts([])).toEqual([]);
   });
   it("lists results and problems", () => {
     expect(results(roles).map((r) => r.person.stage).sort()).toEqual(["no_show", "not_selected", "not_selected", "passed", "passed", "passed", "passed", "passed"]);
