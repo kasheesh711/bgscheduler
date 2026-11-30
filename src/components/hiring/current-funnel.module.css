@@ -1340,3 +1340,6 @@
   .topWait > span:first-child { display: none; }
 }
 .modeBar [aria-pressed="true"]:hover { background: var(--panel-text); color: var(--panel-ground); }
+/* Filtered at intake is a fact, not an alert: paper, not orange. */
+.intakeStats button:first-child b, .scoreTag { color: var(--panel-text); }
+.mobileReview { color: var(--panel-text); }
