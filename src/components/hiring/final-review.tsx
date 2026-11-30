@@ -406,6 +406,13 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
         <>
           {/* What Gift approves, beside the button: the terms paragraph of the stored letter, the text the candidate is sent
               (Sol review, rounds 11–12; code review, round 20). Without one, the letter is only in the packet. */}
+          {/* Gift's one question, said plainly before the buttons (Kevin, 30 Nov 2026). */}
+          <p className="mt-3 text-lg font-semibold">Your decision: hire this tutor{packet.offerType && packet.offerType in OFFER_LETTERS
+            ? ` as a ${OFFER_LETTERS[packet.offerType].label.toLowerCase()}` : ""}?</p>
+          <ul className={`${css.inspectorMeta} list-disc pl-5`}>
+            <li><strong>Approve</strong>: the candidate gets the offer letter and a link to book the contract signing.</li>
+            <li><strong>Reject</strong>: the application closes and the candidate gets a rejection email.</li>
+          </ul>
           {offerTerms && <p className={css.inspectorMeta}><strong>Proposed offer:</strong> {offerTerms}</p>}
           <div className={css.signOffActions}>
             <div>
