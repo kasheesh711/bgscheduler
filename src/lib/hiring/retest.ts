@@ -17,12 +17,14 @@ export const retestSubjects = (
     .map((p) => p.subject);
 
 /**
- * The failed paper for the email: marks, percent and the saved pass mark. A paper passes on any one level (computeSheet),
+ * The failed paper for the email: marks, percent and the saved pass mark. A paper passes on any one level, or on each required level (computeSheet),
  * so a paper with several levels sat gives each level's figures, not one total that no rule uses.
  */
 export function retestScore(sheet: PaperSheet) {
-  const sat = sheet.levels.filter((l) => l.result !== "not_done");
-  const marks = (l: { scored: number; max: number; percent: number }) => `${l.scored} out of ${l.max} marks (${l.percent}%)`;
+  // A required level not answered is why the paper failed, so it is named too.
+  const sat = sheet.levels.filter((l) => l.result !== "not_done" || l.level === sheet.failedRequired);
+  const marks = (l: { scored: number; max: number; percent: number; result: string }) =>
+    l.result === "not_done" ? "not answered" : `${l.scored} out of ${l.max} marks (${l.percent}%)`;
   if (sat.length === 1) return { score: marks(sat[0]), passMark: `${sat[0].passPercent}%` };
   return {
     score: sat.map((l) => `${l.level}: ${marks(l)}`).join("; "),

@@ -5,7 +5,7 @@ import * as s from "@/lib/db/schema";
 import { callOpenRouter, isCreditExhausted, type OpenRouterCallResult } from "@/lib/feedback-autowriter/openrouter";
 import { readAssessmentBytes } from "./assessment-files";
 import { callClaude } from "./claude";
-import { checkPaperMarks, checkRubric, computeSheet, passRulesFor, LEGACY_RUBRIC_ITEMS, paperNeedsCheck, RUBRIC, RUBRIC_ITEMS, rubricNeedsCheck, type MockRubric, type PaperMarks, type StressTicks } from "./marking-sheet";
+import { checkPaperMarks, checkRubric, sheetFor, LEGACY_RUBRIC_ITEMS, paperNeedsCheck, RUBRIC, RUBRIC_ITEMS, rubricNeedsCheck, type MockRubric, type PaperMarks, type StressTicks } from "./marking-sheet";
 import { HiringError, OVERRIDE_REASON_MIN, PAPER_LEVELS, runtimeWritesAllowed, type Subject } from "./model";
 import { afterPaperCounted, afterPaperCountedQuietly, overrideRefusal, paperCheckView } from "./paper-check";
 import { audit, MARKING_STUCK_AFTER_MS, settings } from "./service";
@@ -378,7 +378,7 @@ export async function submitPaperCheck(token: string, input: { updatedAt: string
     const [row] = await db.select().from(s.hiringPaperResults).where(eq(s.hiringPaperResults.id, view.id));
     const { config } = await settings(db);
     const marks = { ...row.marks!, questions: withPersonMarks(row.marks!, input.marks) };
-    const refused = overrideRefusal(computeSheet(marks, passRulesFor(config, row.subject)));
+    const refused = overrideRefusal(sheetFor(marks, config, row.subject));
     if (refused) throw new HiringError(400, refused);
   }
   const head = view.head ?? "admin";
