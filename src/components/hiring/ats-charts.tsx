@@ -55,7 +55,7 @@ export function WeightBars({ rows, className }: { rows: { name: string; saved: n
     <ChartContainer config={pairConfig} className={"aspect-auto w-full " + (className ?? "")} style={{ minHeight: rows.length * 38 + 8 }}>
       <BarChart accessibilityLayer data={rows} layout="vertical" margin={{ left: 0, right: 30, top: 0, bottom: 0 }} barGap={2}>
         <CartesianGrid horizontal={false} />
-        <YAxis dataKey="name" type="category" tickLine={false} axisLine={false} width={84} interval={0} />
+        <YAxis dataKey="name" type="category" tickLine={false} axisLine={false} width={96} interval={0} />
         <XAxis type="number" hide domain={[0, "dataMax"]} />
         <Bar dataKey="saved" fill="var(--color-saved)" radius={3} barSize={11} minPointSize={2} isAnimationActive={false}>
           <LabelList dataKey="saved" position="right" className="fill-foreground" fontSize={11} />
