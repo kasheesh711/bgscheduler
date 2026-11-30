@@ -400,7 +400,7 @@ describe("usage counts", () => {
 describe("the Hiring Automation tab", () => {
   it("writes the result columns to its own tab only, and expands a tab with too few columns", async () => {
     const row = await seed();
-    await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Mathematics", source: "ai", status: "done", marks: { comment: "", missingPages: null, questions: [{ id: "1", level: "AP", marks: 8, max: 10, reason: "", attempted: true, readable: true }] } });
+    await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Physics", source: "ai", status: "done", marks: { comment: "", missingPages: null, questions: [{ id: "1", level: "AP", marks: 8, max: 10, reason: "", attempted: true, readable: true }] } });
     await db.insert(s.hiringMockResults).values({ candidateId: row.id, subject: "Mathematics", source: "tracker", status: "done", history: { score: 84, outcome: "Passed", comment: "", date: null, head: "" } });
     await db.insert(s.hiringDecisions).values({ candidateId: row.id, decision: "hire", status: "sent", reason: "", emailSubject: "s", emailBody: "b", decidedBy: "a" });
     vi.mocked(listGoogleSheetProperties).mockResolvedValue([{ title: "Hiring Automation", rowCount: 2500, columnCount: 10, sheetId: 7 }] as never);
@@ -412,7 +412,7 @@ describe("the Hiring Automation tab", () => {
     const [, , range, rows] = writes[0];
     expect(range).toBe("'Hiring Automation'!A1:L3");
     expect((rows[1] as string[]).slice(8)).toEqual(["Paper results", "Levels passed", "Mock score", "Decision"]);
-    expect((rows[2] as string[]).slice(8)).toEqual(["Mathematics: 8/10", "Mathematics: Pass mark missing for AP", "Mathematics: 84", "Hired"]);
+    expect((rows[2] as string[]).slice(8)).toEqual(["Physics: 8/10", "Physics: Pass mark missing for AP", "Mathematics: 84", "Hired"]);
   });
 });
 

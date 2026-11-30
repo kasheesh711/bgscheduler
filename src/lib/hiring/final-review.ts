@@ -5,7 +5,7 @@ import { type Database } from "@/lib/db";
 import * as s from "@/lib/db/schema";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
 import { headRecommendation, queueFinalResult, sendRefusal, type Decision } from "./decisions";
-import { computeSheet, passRulesFor, rubricTotals } from "./marking-sheet";
+import { sheetFor, rubricTotals } from "./marking-sheet";
 import { OFFER_LETTERS, type OfferType } from "./offer-letters";
 import { contractTestAllowed, HiringError, HR_CALENDAR, normalizeEmail, runtimeWritesAllowed, type HiringConfig } from "./model";
 import { highSchoolFraction, profileScore, workRightsPenalty, type Assessment } from "./scoring";
@@ -59,7 +59,7 @@ async function evidence(db: Database, id: string, lock = true) {
     name: candidate.name, email: candidate.email, subject, resumeSha256: candidate.resumeSha256,
     ats,
     ...(waiver ? { paperWaiver: waiver } : {}),
-    paper: paper?.marks && paper.fileId ? { id: paper.id, fileId: paper.fileId, updatedAt: paper.updatedAt.toISOString(), ...computeSheet(paper.marks, passRulesFor(config, subject)) } : null,
+    paper: paper?.marks && paper.fileId ? { id: paper.id, fileId: paper.fileId, updatedAt: paper.updatedAt.toISOString(), ...sheetFor(paper.marks, config, subject) } : null,
     mock: { id: mock.id, rubric: mock.rubric, total: rubricTotals(mock.rubric).total },
     recommendation: { id: recommendation.id, head: String(recommendation.detail.head), reason: String(recommendation.detail.reason ?? "") },
     call: candidate.callReview?.good?.at ?? null,

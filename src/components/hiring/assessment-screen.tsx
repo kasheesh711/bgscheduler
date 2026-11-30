@@ -6,7 +6,7 @@ import { AlertTriangle, Check, Clock, Search, X } from "lucide-react";
 import { arrivals, assessmentPaperResults, assessmentRows, bangkokDay, hireBlockers, LANES, laneOf, mockScore, paperCheckIsStale, paperScore, todayPaperTests, type AssessmentRow, type Lane, type PaperScore, type Verdict } from "@/lib/hiring/assessment-view";
 import { demoFetchInstalled } from "@/lib/hiring/demo";
 import { FinalReview, reviewBlocks } from "./final-review";
-import { RUBRIC, computeSheet, passRulesFor, rubricItems, rubricTotals, type LevelResult, type MockRubric, type RubricItem, type StressTicks } from "@/lib/hiring/marking-sheet";
+import { RUBRIC, sheetFor, rubricItems, rubricTotals, type LevelResult, type MockRubric, type RubricItem, type StressTicks } from "@/lib/hiring/marking-sheet";
 import { STRESS_ELEMENTS } from "@/lib/hiring/rubric-guide";
 import { isDecided, SUBJECTS, ZONE, type Subject } from "@/lib/hiring/model";
 import { markAgain, runMarking, type ResultKind } from "./assessment-setup";
@@ -239,7 +239,7 @@ function MarksEditor({ paper, command, busy, onDone }: { paper: Paper; command: 
 export function PaperSheetView({ paper, taken = [], config, command, reload, busy, check }: { paper: Paper; taken?: string[]; config: HiringData["config"]; command: Command; reload: Reload; busy: boolean; check?: PaperCheck }) {
   const stuck = paper.stuck;
   const previousCheck = paperCheckIsStale(paper, check);
-  const sheet = paper.marks ? computeSheet(paper.marks, passRulesFor(config, paper.subject)) : null;
+  const sheet = paper.marks ? sheetFor(paper.marks, config, paper.subject) : null;
   const score = sheet ? paperScore(paper, config, check) : null;
   // One pass mark for every level is already in the summary, so the column only shows when levels differ.
   const passMarks = new Set(sheet?.levels.filter((l) => l.result !== "not_done").map((l) => l.passPercent));

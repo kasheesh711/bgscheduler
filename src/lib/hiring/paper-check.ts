@@ -4,7 +4,7 @@ import { withDatabaseTransaction } from "@/lib/db/transaction";
 import * as s from "@/lib/db/schema";
 import { headRecommendation, queueFinalResult, rejectionSendAt } from "./decisions";
 import { paperResultEmail } from "./email";
-import { computeSheet, passRulesFor, type PaperSheet } from "./marking-sheet";
+import { bestPassMark, bestPercent, passRulesFor, REQUIRED_LEVELS, sheetFor, type PaperSheet } from "./marking-sheet";
 import { HiringError, PAPER_CHECK_FROM_PERCENT, paperCheckerFor, ZONE, type Subject } from "./model";
 import { hiringOrigin } from "./onboarding-config";
 import { enqueueRecruitmentLine, lineWhen, lineWho } from "./recruitment";
@@ -27,12 +27,6 @@ const p = s.hiringPaperResults;
 const when = (date: Date) => date.toLocaleString("en-GB", { timeZone: ZONE, dateStyle: "medium", timeStyle: "short" });
 const round = (value: number) => Math.round(value * 10) / 10;
 
-/** The best level the candidate tried, as an exact percent. A pass needs only one level, so a check looks at the best. */
-export const bestPercent = (sheet: PaperSheet) =>
-  Math.max(0, ...sheet.levels.filter((l) => l.result !== "not_done" && l.max > 0).map((l) => (l.scored / l.max) * 100));
-/** The pass mark of that best level, for the notice and the page. */
-const bestPassMark = (sheet: PaperSheet) =>
-  sheet.levels.filter((l) => l.result !== "not_done" && l.max > 0).sort((a, b) => b.scored / b.max - a.scored / a.max)[0]?.passPercent ?? null;
 
 export const paperCheckPath = (resultId: string, now: Date) =>
   `/hiring/paper-check/${bookingToken(resultId, "paper-check", new Date(now.getTime() + LINK_DAYS * 86400000))}`;
@@ -118,7 +112,7 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       const { config } = await settings(tx);
       const [result] = await tx.select().from(p).where(and(eq(p.candidateId, candidateId), eq(p.subject, subject)));
       if (!result?.marks) throw new HiringError(409, "This paper has no marks. Refresh the page.");
-      const sheet = computeSheet(result.marks, passRulesFor(config, subject));
+      const sheet = sheetFor(result.marks, config, subject);
       const refused = override ? overrideRefusal(sheet) : null;
       if (refused) throw new HiringError(400, refused);
       check = {
@@ -150,7 +144,7 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       const open = others.find((o) => {
         const waiting = stateOf(otherChecks, o.id);
         return o.status !== "done" || !o.marks?.questions.some((q) => q.attempted) || (waiting.requested && !waiting.done) || overrideStands(waiting.done, o)
-          || computeSheet(o.marks, passRulesFor(config, o.subject)).result !== "not_passed";
+          || sheetFor(o.marks, config, o.subject).result !== "not_passed";
       });
       if (open) return hold(`The ${open.subject} paper is not a clear fail, so a person sends the result.`);
       // A head who has seen a mock lesson has a say: an unattended email must not overrule it.
@@ -249,7 +243,7 @@ export async function paperCheckView(token: string, db: Database = getDb(), now 
   // A stopped or decided candidate's paper must not stay readable from the link (as briefMock). A head who has just
   // checked sees the answer on the page from the submit response.
   if (["stopped", "hired", "rejected"].includes(candidate.stage)) throw new HiringError(404, "This link is invalid or has expired.");
-  const sheet = computeSheet(result.marks, passRulesFor(config, result.subject));
+  const sheet = sheetFor(result.marks, config, result.subject);
   const mock = await futureMock(db, result.candidateId, result.subject, now);
   return {
     id: result.id,
@@ -258,6 +252,9 @@ export async function paperCheckView(token: string, db: Database = getDb(), now 
     head: typeof state.requested.detail.head === "string" ? state.requested.detail.head : null,
     aiPercent: Number(state.requested.detail.percent),
     passMark: bestPassMark(sheet),
+    // The page works out the head's score with the same rule.
+    rules: [...passRulesFor(config, result.subject)],
+    required: REQUIRED_LEVELS[result.subject] ?? [],
     overrideFrom: PAPER_CHECK_FROM_PERCENT,
     mock: mock ? `${when(mock.startTime)} (Bangkok)` : null,
     updatedAt: result.updatedAt.toISOString(),

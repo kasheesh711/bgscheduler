@@ -26,7 +26,15 @@ export type PaperSheet = {
   max: number;
   result: "passed" | "not_passed" | "pass_mark_missing";
   canTeachUpTo: string;
+  /**
+   * A required level that was not passed (the weakest one). It decides the result, so a check looks at it. Absent when
+   * none failed, so a saved final-review packet's fingerprint stays the same.
+   */
+  failedRequired?: PaperLevel;
 };
+
+/** Kevin, 30 Nov 2026: a Mathematics paper passes only when both KS3 and IGCSE pass. Other subjects need one level. */
+export const REQUIRED_LEVELS: Partial<Record<Subject, readonly PaperLevel[]>> = { Mathematics: ["Key Stage 3", "IGCSE / GCSE"] };
 
 // A-Level, IB and AP are peers, so a pass in more than one shows them all.
 const TOP = ["AS / A-Level", "IB SL / HL", "AP"] as const;
@@ -50,12 +58,15 @@ export function canTeachUpTo(passed: PaperLevel[], missing: PaperLevel[] = []) {
 
 export const passRulesFor = (config: Pick<HiringConfig, "paperPassRules">, subject: Subject) =>
   new Map(config.paperPassRules.filter((rule) => rule.subject === subject).map((rule) => [rule.level, rule.percent]));
+/** The sheet with the subject's pass rules and required levels. */
+export const sheetFor = (marks: Pick<PaperMarks, "questions">, config: Pick<HiringConfig, "paperPassRules">, subject: Subject) =>
+  computeSheet(marks, passRulesFor(config, subject), REQUIRED_LEVELS[subject]);
 
 /**
  * The server and the screen both calculate the sheet from the marks and the current pass rules, so a rule saved later
  * applies at once. The AI never decides a total, a percentage or a result.
  */
-export function computeSheet(marks: Pick<PaperMarks, "questions">, rules: Map<PaperLevel, number>): PaperSheet {
+export function computeSheet(marks: Pick<PaperMarks, "questions">, rules: Map<PaperLevel, number>, required: readonly PaperLevel[] = []): PaperSheet {
   const levels = PAPER_LEVELS.map((level) => {
     const questions = marks.questions.filter((q) => q.level === level);
     const scored = questions.reduce((sum, q) => sum + (q.marks ?? 0), 0);
@@ -67,15 +78,34 @@ export function computeSheet(marks: Pick<PaperMarks, "questions">, rules: Map<Pa
     const result: LevelResult = !done ? "not_done" : passPercent === null ? "pass_mark_missing" : exact >= passPercent ? "passed" : "not_passed";
     return { level, scored, max, percent: Math.round(exact * 10) / 10, passPercent, result };
   });
-  const passed = levels.filter((l) => l.result === "passed").map((l) => l.level);
+  const needed = levels.filter((l) => required.includes(l.level));
+  // A required level not tried counts as not passed. With no pass mark it waits for a person, as other levels do.
+  const failed = needed.filter((l) => l.result === "not_passed" || (l.result === "not_done" && l.passPercent !== null)).sort((a, b) => (a.max ? a.scored / a.max : 0) - (b.max ? b.scored / b.max : 0));
+  const missing = levels.filter((l) => l.result === "pass_mark_missing").map((l) => l.level);
+  const passed = failed.length ? [] : levels.filter((l) => l.result === "passed").map((l) => l.level);
+  const neededMissing = needed.some((l) => l.passPercent === null);
   return {
     levels,
     total: levels.reduce((sum, l) => sum + l.scored, 0),
     max: levels.reduce((sum, l) => sum + l.max, 0),
-    result: passed.length ? "passed" : levels.some((l) => l.result === "pass_mark_missing") ? "pass_mark_missing" : "not_passed",
-    canTeachUpTo: canTeachUpTo(passed, levels.filter((l) => l.result === "pass_mark_missing").map((l) => l.level)),
+    result: failed.length ? "not_passed" : neededMissing ? "pass_mark_missing" : passed.length ? "passed" : missing.length ? "pass_mark_missing" : "not_passed",
+    canTeachUpTo: canTeachUpTo(passed, failed.length ? [] : missing),
+    ...(failed[0] ? { failedRequired: failed[0].level } : {}),
   };
 }
+
+/** The level a check looks at: a failed required level, or else the best level tried (one passed level is a pass). */
+const decidingLevel = (sheet: PaperSheet) =>
+  sheet.failedRequired
+    ? sheet.levels.find((l) => l.level === sheet.failedRequired)
+    : sheet.levels.filter((l) => l.result !== "not_done" && l.max > 0).sort((a, b) => b.scored / b.max - a.scored / a.max)[0];
+/** That level as an exact percent. */
+export const bestPercent = (sheet: PaperSheet) => {
+  const level = decidingLevel(sheet);
+  return level?.max ? (level.scored / level.max) * 100 : 0;
+};
+/** The pass mark of that level, for the notice and the page. */
+export const bestPassMark = (sheet: PaperSheet) => decidingLevel(sheet)?.passPercent ?? null;
 
 /** Marks that do not fit the marking sheet are refused, so a bad AI answer never reaches a result. */
 export function checkPaperMarks(marks: PaperMarks) {
