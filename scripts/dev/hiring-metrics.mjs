@@ -734,6 +734,28 @@ export async function runMetrics({ root, out, chrome }) {
         record.axe = { counts: axe.counts, seriousOrCriticalRules: axe.seriousOrCritical };
         record.contrastFailures = axe.contrast;
         phase("axe");
+        // The funnel page's second chart mode: its own shot and axe count, then back to Sankey.
+        if (bundle === "funnel") {
+          const toggle = page.getByRole("button", { name: "Funnel", exact: true });
+          if (await toggle.count()) {
+            await toggle.first().click();
+            await settle(page, 300);
+            await page.screenshot({ path: path.join(out, "shots", `${stem}-funnelmode.png`), animations: "disabled" });
+            record.funnelMode = await page.evaluate(async () => {
+              const r = await window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"], resultTypes: ["violations"] });
+              return { seriousOrCritical: r.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => `${v.id} (${v.nodes.length})`),
+                contrast: r.violations.find((v) => v.id === "color-contrast")?.nodes.length ?? 0, domNodes: document.querySelectorAll("*").length };
+            });
+          }
+        }
+        // METRICS_QUICK=1: shots, text and axe only (a look pass), without the timing and refresh measures.
+        if (process.env.METRICS_QUICK) {
+          record.nodesBySection = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("main section, main nav, main header, [data-workspace] > *")]
+            .map((el, i) => [`${i}:${el.tagName}#${el.id || el.getAttribute("aria-label") || el.className.toString().slice(0, 20)}`, el.querySelectorAll("*").length])));
+          record.smallText = await page.evaluate(() => [...document.querySelectorAll("#root *")].filter((el) => el.checkVisibility() && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
+            && parseFloat(getComputedStyle(el).fontSize) < 11).slice(0, 12).map((el) => `${el.tagName}.${el.className.toString().slice(0, 30)} ${el.textContent.trim().slice(0, 30)}`));
+        }
+        if (process.env.METRICS_QUICK) { record.cls = await page.evaluate(() => Math.round(window.__m.cls * 1000) / 1000); records.push(record); await context.close(); continue; }
         record.cls = await page.evaluate(() => Math.round(window.__m.cls * 1000) / 1000);
         record.scriptBytes = { bundleBytesNotForScore: bundles[bundle].bytes, note: "One esbuild bundle with no route splitting. P3 comes from the real build (routes.json)." };
         const loaded = await since(0);
