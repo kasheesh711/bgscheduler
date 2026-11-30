@@ -99,6 +99,9 @@ changes SEEK. After a complete read of the folder, a stored candidate who is no 
 
 `walkSeek` gets one optional argument: the folders to open. The tutor import does not pass it, so it does not change.
 
+The step is its own guarded block in the worker. It runs when a staff role is active, also while tutor Hiring is paused
+or the tutor AI sign-in check fails. An error in it is logged and does not stop the tutor cycle.
+
 ### The tab
 
 Page `/hiring/staff` ("Staff hiring"). The Hiring page gets a link to it, and it has a link back ("Tutor hiring").
@@ -123,9 +126,19 @@ Talent Acquisition Executive                 SEEK 96088431   0 to invite
                                                              [Add a candidate by hand]
 ```
 
-Actions: Send invite (one, or all `new` rows of a role that are still in Prescreen), Send new link, Cancel interview,
-Record result, Edit role settings, Add a candidate by hand (name, email, role; used for the first test and for people
-found outside SEEK), Retry calendar event.
+Actions:
+
+- Send invite: one candidate, or all `new` rows of a role that are still in Prescreen.
+- Send new link: for `invited` (also after the link closed), `cancelled` and `no_show`. The stage becomes `invited`, every
+  older link stops working, and the one move is available again.
+- Ask to rebook: for `booked`, when Kem cannot keep the time. The calendar event is removed, the stage becomes
+  `invited`, and the candidate gets a styled email with a new link.
+- Cancel: for `invited` (the link closes, no email) and `booked` (the event is removed, the Cancelled email is sent).
+  The stage becomes `cancelled`.
+- Record result: for `booked` after the start time: Passed, Not selected or No-show, with a note.
+- Edit role settings. Add a role (SEEK job id and title; an id in the tutor job list is refused).
+- Add a candidate by hand (name, email, role): for the first test and for people found outside SEEK.
+- Retry: when the calendar event or an email failed.
 
 ### Booking
 
@@ -136,8 +149,11 @@ found outside SEEK), Retry calendar event.
   staff candidate holds it. If Google does not return a complete answer for every calendar, the page shows no times and
   says so. The tab shows the same warning.
 - On Confirm the page reads Google again, then saves the booking under a lock, so two people cannot take one time.
-- Then it creates one Google Calendar event from admin@ with the candidate and both of Kem's addresses as guests. With
+- Then it creates one Google Calendar event from admin@ with the role's calendars (Kem's two addresses) as guests. With
   `meet`, the event has a Google Meet link. With `onsite`, it has the office address from Hiring rules.
+- The candidate is NOT a Google guest. Google's own invitation, update and cancel emails are plain, and one setting
+  covers all guests. So the candidate gets the time and the Meet link only in the styled emails, and Kem gets Google's
+  invite. The Confirmed email is sent after the event exists, because it carries the Meet link.
 - The candidate can move the interview once, to another free time, up to 24 hours before it starts.
 - If the calendar event or the email fails after the booking is saved, the booking stays. The tab shows the error and a
   Retry button.
@@ -179,6 +195,10 @@ The emails name "the BeGifted team", not a person.
 - A person presses Send; nothing is sent by itself.
 - Result is recorded without an email. No résumé copy.
 - Heads cannot open the tab.
+- The candidate is not a guest on the Google event (keeps every candidate email in the BeGifted style). The cost: the
+  time is not put in the candidate's own calendar by Google.
+- The office import runs while tutor Hiring is paused.
+- "Send new link" and "Ask to rebook" rules as listed under The tab.
 
 ## Left to the builder
 
