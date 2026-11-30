@@ -1,13 +1,14 @@
 import type { atsOutcomes } from "@/lib/hiring/ats-outcomes";
+import s from "./ats-analysis.module.css";
 
 const phoneLabel = "block text-xs font-medium text-muted-foreground sm:hidden";
 
 export function OwnerSelections({ picks }: { picks: Awaited<ReturnType<typeof atsOutcomes>>["picks"] }) {
-  return <section id="owner-selections" aria-labelledby="owner-selections-title" tabIndex={-1} className="rounded-xl border bg-card p-4 sm:p-6">
-    <h2 id="owner-selections-title" className="text-lg font-semibold">Kevin’s candidate selections</h2>
-    <p className="mt-1 text-sm text-muted-foreground">{picks.length} recorded decisions. Compare the latest intake score recorded before each pick with the cutoff in effect on the decision date. The dated snapshot preserves the score when the pick was logged.</p>
+  return <section id="owner-selections" aria-labelledby="owner-selections-title" tabIndex={-1} className={s.card}>
+    <div className={s.cardHead}><h2 id="owner-selections-title">Kevin’s candidate selections</h2>
+      <span className={s.tags}><em>{picks.length} decisions</em><em>score before pick</em><em>cutoff on date</em><em>dated snapshot</em></span></div>
     {picks.length > 0 && <div className="mt-3">
-      <table role="table" className="w-full text-left text-sm tabular-nums [&_td]:p-2 [&_th]:p-2 [&_tr]:border-b">
+      <table role="table" className={s.table}>
         <thead className="sr-only sm:not-sr-only sm:table-header-group"><tr>{["Decision date", "Candidate", "Decision", "Intake before pick", "Cutoff", "Score snapshot"].map(label =>
           <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody role="rowgroup" className="max-sm:grid max-sm:gap-2">{picks.map(pick => <tr key={pick.id} role="row" className="max-sm:grid max-sm:grid-cols-2 max-sm:rounded-lg max-sm:border">

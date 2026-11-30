@@ -20,16 +20,16 @@ import { chromium } from "playwright-core";
 import { METRICS_NOW, buildWorld, capacityPayload, fakeDb, rowsFor } from "./hiring-metrics-fixture.mjs";
 
 const VIEWPORTS = [[1440, 900], [390, 844], [320, 568]];
-// The dashboard's other tabs: [view, the neighbour tab the P5 tab change opens, ready]. Ready is the tab's useful content: an
+// The dashboard's other tabs (short nav labels since 30 Nov 2026; steps match with their number): [view, the neighbour tab the P5 tab change opens, ready]. Ready is the tab's useful content: an
 // element that matches `selector` and whose text matches `text`, never the frame or a loading block.
 const F_TABS = [
-  ["assessment", "Mock teaching", { selector: "[data-workspace] :is(tbody tr, li, article)", text: "Sample " }],
-  ["prescreen", "Paper test", { selector: "[data-workspace] :is(tbody tr, li, article, button)", text: "Sample " }],
-  ["calls", "Pre-screen form", { selector: "[data-workspace] :is(h2, h3, p)", text: "^(Today’s calls|Nobody is waiting for a call)" }],
+  ["assessment", "3Mock", { selector: "[data-workspace] :is(tbody tr, li, article)", text: "Sample " }],
+  ["prescreen", "2Paper", { selector: "[data-workspace] :is(tbody tr, li, article, button)", text: "Sample " }],
+  ["calls", "1Pre-screen", { selector: "[data-workspace] :is(h2, h3, p)", text: "^(Today’s calls|Nobody is waiting for a call)" }],
   ["visitday", "Capacity", { selector: "[data-workspace] :is(tbody tr, li)", text: "Sample " }],
-  ["capacity", "Visit schedule", { selector: "[data-workspace] ol li button", text: "Hire|Enough|Nearly" }],
-  ["seek", "Pre-screen form", { selector: "[data-workspace] [data-candidate]", text: "Sample " }],
-  ["setup", "Visit schedule", { selector: "[data-workspace] input[type=number]", text: "" }],
+  ["capacity", "Visits", { selector: "[data-workspace] ol li button", text: "Hire|Enough|Nearly" }],
+  ["seek", "1Pre-screen", { selector: "[data-workspace] [data-candidate]", text: "Sample " }],
+  ["setup", "Visits", { selector: "[data-workspace] input[type=number]", text: "" }],
 ];
 const NEIGHBOUR = { "A-overview": "Capacity", ...Object.fromEntries(F_TABS.map(([view, next]) => [`F-${view}`, next])) };
 // [record name, URL, page bundle, ready]. A's ready is the first candidate row (it holds an email), not the staffing table above it.
@@ -37,7 +37,7 @@ const SURFACES = [
   ["A-overview", "/hiring?view=overview", "dashboard", { selector: "[data-workspace] tbody tr", text: "@example\\.test" }],
   ["B-current-funnel", "/hiring/current-funnel", "funnel", { selector: "main li", text: "Log call" }],
   ["C-paper-results", "/hiring/paper-results", "paper", { selector: "main button[aria-label^='Inspect ']", text: "" }],
-  ["D-ats-outcomes", "/hiring/ats-outcomes", "ats", { selector: "main p", text: "^Keep the saved weights" }],
+  ["D-ats-outcomes", "/hiring/ats-outcomes", "ats", { selector: "main p", text: "^Keep saved" }],
   ...F_TABS.map(([view, , ready]) => [`F-${view}`, `/hiring?view=${view}`, "dashboard", ready]),
 ];
 const PAGES = {
@@ -496,9 +496,9 @@ async function findAction(page, kind, surface, content) {
       const target = kind === "tabChange" ? NEIGHBOUR[surface] : "Overview";
       const direct = await visible(page, `nav[aria-label="Hiring steps"] button, nav[aria-label="Hiring tools"] :is(a, button)`, target);
       if (direct) return { el: direct, label: target };
-      const menu = await visible(page, "summary", "Tools and steps");
+      const menu = await visible(page, "summary", "hiring menu");
       if (!menu) return { reason: `No ${target} tab on screen.` };
-      return { el: page.locator(`details[open] :is(button, a)`).filter({ hasText: target }).first(), before: () => menu.click(), label: `${target} (from the Tools and steps menu)` };
+      return { el: page.locator(`details[open] :is(button, a)`).filter({ hasText: target }).first(), before: () => menu.click(), label: `${target} (from the phone menu)` };
     }
     const tab = await visible(page, `${content} :is([role=tab], button[aria-pressed=false], [role=radio]):not(nav *)`);
     return tab ? { el: tab, label: (await tab.innerText()).slice(0, 40) } : { reason: "No tab, chip or mode button on this surface." };
@@ -734,6 +734,28 @@ export async function runMetrics({ root, out, chrome }) {
         record.axe = { counts: axe.counts, seriousOrCriticalRules: axe.seriousOrCritical };
         record.contrastFailures = axe.contrast;
         phase("axe");
+        // The funnel page's second chart mode: its own shot and axe count, then back to Sankey.
+        if (bundle === "funnel") {
+          const toggle = page.getByRole("button", { name: "Funnel", exact: true });
+          if (await toggle.count()) {
+            await toggle.first().click();
+            await settle(page, 300);
+            await page.screenshot({ path: path.join(out, "shots", `${stem}-funnelmode.png`), animations: "disabled" });
+            record.funnelMode = await page.evaluate(async () => {
+              const r = await window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"], resultTypes: ["violations"] });
+              return { seriousOrCritical: r.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => `${v.id} (${v.nodes.length})`),
+                contrast: r.violations.find((v) => v.id === "color-contrast")?.nodes.length ?? 0, domNodes: document.querySelectorAll("*").length };
+            });
+          }
+        }
+        // METRICS_QUICK=1: shots, text and axe only (a look pass), without the timing and refresh measures.
+        if (process.env.METRICS_QUICK) {
+          record.nodesBySection = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("main section, main nav, main header, [data-workspace] > *")]
+            .map((el, i) => [`${i}:${el.tagName}#${el.id || el.getAttribute("aria-label") || el.className.toString().slice(0, 20)}`, el.querySelectorAll("*").length])));
+          record.smallText = await page.evaluate(() => [...document.querySelectorAll("#root *")].filter((el) => el.checkVisibility() && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
+            && parseFloat(getComputedStyle(el).fontSize) < 11).slice(0, 12).map((el) => `${el.tagName}.${el.className.toString().slice(0, 30)} ${el.textContent.trim().slice(0, 30)}`));
+        }
+        if (process.env.METRICS_QUICK) { record.cls = await page.evaluate(() => Math.round(window.__m.cls * 1000) / 1000); records.push(record); await context.close(); continue; }
         record.cls = await page.evaluate(() => Math.round(window.__m.cls * 1000) / 1000);
         record.scriptBytes = { bundleBytesNotForScore: bundles[bundle].bytes, note: "One esbuild bundle with no route splitting. P3 comes from the real build (routes.json)." };
         const loaded = await since(0);
