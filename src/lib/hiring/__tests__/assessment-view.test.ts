@@ -153,11 +153,17 @@ describe("laneOf", () => {
 });
 
 describe("paperScore", () => {
-  const config = { paperPassRules: [{ subject: "Mathematics" as const, level: "IGCSE / GCSE" as const, percent: 80 }, { subject: "Mathematics" as const, level: "AS / A-Level" as const, percent: 80 }] };
+  // Physics: one passed level is a pass. Mathematics needs KS3 and IGCSE (marking-sheet tests).
+  const config = { paperPassRules: [{ subject: "Physics" as const, level: "IGCSE / GCSE" as const, percent: 80 }, { subject: "Physics" as const, level: "AS / A-Level" as const, percent: 80 }] };
   const q = (level: "IGCSE / GCSE" | "AS / A-Level", marks: number, max: number) => ({ id: level + marks, level, marks, max, reason: "", attempted: true, readable: true });
-  const paper = (questions: ReturnType<typeof q>[], status = "done") => ({ id: "p", subject: "Mathematics", status, marks: { questions }, history: null });
+  const paper = (questions: ReturnType<typeof q>[], status = "done") => ({ id: "p", subject: "Physics", status, marks: { questions }, history: null });
   it("names the best try against its pass mark when nothing passed, as the head's check does", () => {
     expect(paperScore(paper([q("IGCSE / GCSE", 37, 49), q("AS / A-Level", 12, 21)]), config)).toMatchObject({ verdict: "fail", percent: 75.5, passMark: 80, level: "IGCSE / GCSE", scored: 37, max: 49 });
+  });
+  it("shows a Mathematics fail on the failed required level, not the passed one", () => {
+    const maths = { paperPassRules: (["Key Stage 3", "IGCSE / GCSE"] as const).map((level) => ({ subject: "Mathematics" as const, level, percent: 80 })) };
+    const marks = { questions: [{ id: "a", level: "Key Stage 3" as const, marks: 19, max: 21, reason: "", attempted: true, readable: true }, { id: "b", level: "IGCSE / GCSE" as const, marks: 15, max: 49, reason: "", attempted: true, readable: true }] };
+    expect(paperScore({ id: "p", subject: "Mathematics", status: "done", marks, history: null }, maths)).toMatchObject({ verdict: "fail", percent: 30.6, passMark: 80, level: "IGCSE / GCSE" });
   });
   it("names the highest level passed", () => {
     expect(paperScore(paper([q("IGCSE / GCSE", 19, 20), q("AS / A-Level", 17, 20)]), config)).toMatchObject({ verdict: "pass", percent: 85, level: "AS / A-Level" });

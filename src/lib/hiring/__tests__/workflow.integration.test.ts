@@ -978,8 +978,9 @@ describe("hiring workflow persistence", () => {
       expect(await rowsOf(row.id)).toHaveLength(2);
       // The test is marked on Sunday afternoon: a counted fail cancels Monday's mock.
       vi.setSystemTime(new Date("2026-11-01T08:00:00Z"));
-      await setVisit({ paperOfficeHours: [...base.paperOfficeHours, sunday], paperPassRules: [{ subject: "Mathematics", level: "IGCSE / GCSE", percent: 70 }] });
+      await setVisit({ paperOfficeHours: [...base.paperOfficeHours, sunday], paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 70 }, { subject: "Mathematics", level: "IGCSE / GCSE", percent: 70 }] });
       await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Mathematics", source: "person", status: "done", marks: { comment: "", missingPages: null, questions: [
+        { id: "0", level: "Key Stage 3" as const, attempted: true, readable: true, marks: 8, max: 10, reason: "Marked." },
         { id: "1", level: "IGCSE / GCSE" as const, attempted: true, readable: true, marks: 2, max: 10, reason: "Marked." },
       ] } });
       expect(await cancelMockAfterFail(db, row.id, "Mathematics", "staff@example.com")).toBe(true);
@@ -988,6 +989,7 @@ describe("hiring workflow persistence", () => {
     });
     it("a counted fail in the grading gap cancels the mock and tells the head; a pass, a missing pass mark, an unchecked result and an older result do not", async () => {
       const marks = (score: number) => ({ comment: "", missingPages: null, questions: [
+        { id: "0", level: "Key Stage 3" as const, attempted: true, readable: true, marks: 8, max: 10, reason: "Marked." },
         { id: "1", level: "IGCSE / GCSE" as const, attempted: true, readable: true, marks: score, max: 10, reason: "Marked." },
       ] });
       const graded = async (score: number, status: "done" | "needs_check" = "done") => {
@@ -1009,7 +1011,7 @@ describe("hiring workflow persistence", () => {
       expect(await inGap(unknown.id)).toBe(false);
       expect((await mockOf(unknown.id)).status).toBe("confirmed");
       await endVisit(db, (await rowsOf(unknown.id)).filter((b) => b.status === "confirmed"), "cancelled", new Date(), false);
-      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "IGCSE / GCSE", percent: 70 }] });
+      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 70 }, { subject: "Mathematics", level: "IGCSE / GCSE", percent: 70 }] });
       const passed = await graded(9);
       expect(await inGap(passed.id)).toBe(false);
       expect((await mockOf(passed.id)).status).toBe("confirmed");
@@ -1035,13 +1037,14 @@ describe("hiring workflow persistence", () => {
       expect(await inGap(unchecked.id)).toBe(false);
     });
     it("a near miss goes to the head for a check, the head's marks decide, and a clear fail gets the rejection email at once", async () => {
-      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "IGCSE / GCSE", percent: 80 }] });
+      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 80 }, { subject: "Mathematics", level: "IGCSE / GCSE", percent: 80 }] });
       const real = await vi.importActual<typeof import("../availability")>("../availability");
       vi.mocked(availableSlots).mockImplementation((...args) => real.availableSlots(...args));
       const graded = async (score: number) => {
         const row = await invited({sourceIds: ["seek-paper-" + score], preScreen: {...pre, sourceRow: 0}});
         await bookVisit(bookingToken(row.id, "two-day", row.inviteExpiresAt!), choice(EXAM, { mockStart: "2026-11-03T04:00:00.000Z" }), db);
         const [result] = await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Mathematics", source: "person", status: "done", updatedAt: now, marks: { comment: "", missingPages: null, questions: [
+          { id: "0", level: "Key Stage 3" as const, attempted: true, readable: true, marks: 8, max: 10, reason: "Marked." },
           { id: "1", level: "IGCSE / GCSE" as const, attempted: true, readable: true, marks: score, max: 10, reason: "Marked." },
         ] } }).returning();
         return { row, result };
@@ -1079,9 +1082,9 @@ describe("hiring workflow persistence", () => {
       const token = notice.message.match(/\/hiring\/paper-check\/([\w.-]+)/)![1];
       const view = await paperCheckView(token, db);
       expect(view).toMatchObject({ open: true, head: "Peat", aiPercent: 75, passMark: 80, done: null });
-      await expect(submitPaperCheck(token, { updatedAt: view.updatedAt, marks: {}, comment: "" }, db)).rejects.toThrow(/question 1/);
+      await expect(submitPaperCheck(token, { updatedAt: view.updatedAt, marks: {}, comment: "" }, db)).rejects.toThrow(/question 0, 1/);
       // The head's 80% is a pass: on to mock teaching.
-      expect((await submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "1": 8 }, comment: "Fair." }, db)).outcome).toBe("passed");
+      expect((await submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "0": 8, "1": 8 }, comment: "Fair." }, db)).outcome).toBe("passed");
       expect((await mockOf(near.row.id)).status).toBe("confirmed");
       expect((await read(near.row.id)).stage).toBe("onsite_booked");
       const checked = await currentFunnel(db, await auditTime("paper-check-done"));
@@ -1090,7 +1093,7 @@ describe("hiring workflow persistence", () => {
       });
       expect(await rejection(near.row.id)).toBeUndefined();
       expect((await paperCheckView(token, db)).done).toEqual({ passed: true, percent: 80, head: "Peat", override: null });
-      await expect(submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "1": 8 }, comment: "" }, db)).rejects.toThrow(/already recorded/);
+      await expect(submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "0": 8, "1": 8 }, comment: "" }, db)).rejects.toThrow(/already recorded/);
       await free(near.row.id);
       const confirmed = await graded(7.2);
       gap();
@@ -1099,7 +1102,7 @@ describe("hiring workflow persistence", () => {
       const [second] = await notices(confirmed.result.id);
       const token2 = second.message.match(/\/hiring\/paper-check\/([\w.-]+)/)![1];
       const view2 = await paperCheckView(token2, db);
-      expect((await submitPaperCheck(token2, { updatedAt: view2.updatedAt, marks: { "1": 7 }, comment: "" }, db)).outcome).toBe("rejected");
+      expect((await submitPaperCheck(token2, { updatedAt: view2.updatedAt, marks: { "0": 8, "1": 7 }, comment: "" }, db)).outcome).toBe("rejected");
       expect((await mockOf(confirmed.row.id)).status).toBe("cancelled");
       expect((await read(confirmed.row.id)).stage).toBe("rejected");
       const email = await rejection(confirmed.row.id);
@@ -1113,10 +1116,10 @@ describe("hiring workflow persistence", () => {
       await afterPaperCounted(db, kept.row.id, "Mathematics", "ai");
       const token3 = (await notices(kept.result.id))[0].message.match(/\/hiring\/paper-check\/([\w.-]+)/)![1];
       const view3 = await paperCheckView(token3, db);
-      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "1": 7 }, comment: "", override: "Great." }, db)).rejects.toThrow(/at least 20/);
-      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "1": 6.5 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).rejects.toThrow(/only from 70%/);
-      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "1": 8 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).rejects.toThrow(/only from 70%/);
-      expect((await submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "1": 7 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).outcome).toBe("passed");
+      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "0": 8, "1": 7 }, comment: "", override: "Great." }, db)).rejects.toThrow(/at least 20/);
+      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "0": 8, "1": 6.5 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).rejects.toThrow(/only from 70%/);
+      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "0": 8, "1": 8 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).rejects.toThrow(/only from 70%/);
+      expect((await submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "0": 8, "1": 7 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).outcome).toBe("passed");
       expect((await paperCheckView(token3, db)).done).toEqual({ passed: true, percent: 70, head: "Peat", override: "Clean algorithms and pseudocode." });
       expect((await mockOf(kept.row.id)).status).toBe("confirmed");
       expect((await afterPaperCounted(db, kept.row.id, "Mathematics", "ai")).outcome).toBe("none");
@@ -1137,7 +1140,7 @@ describe("hiring workflow persistence", () => {
       expect((await jobsOf(low.row.id)).filter((job) => job.payload.workflowStage === "rejected")).toHaveLength(1);
       // A clear fail in one subject does not reject while another subject waits for its head's check.
       await free(low.row.id);
-      await setVisit({ paperPassRules: ["Mathematics", "Physics"].map((subject) => ({ subject, level: "IGCSE / GCSE", percent: 80 })) as never });
+      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 80 }, ...["Mathematics", "Physics"].map((subject) => ({ subject, level: "IGCSE / GCSE", percent: 80 }))] as never });
       const two = await graded(4);
       await db.insert(s.hiringPaperResults).values({ candidateId: two.row.id, subject: "Physics", source: "person", status: "done", updatedAt: now, marks: { comment: "", missingPages: null, questions: [
         { id: "1", level: "IGCSE / GCSE" as const, attempted: true, readable: true, marks: 7.5, max: 10, reason: "Marked." },
@@ -1297,6 +1300,7 @@ describe("hiring workflow persistence", () => {
         kind: "paper_scan", name: "exam.pdf", path: "sample-exam.pdf", size: 100, status: "ready", uploadedBy: "staff" }).returning();
       await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Mathematics", fileId: file.id, bookingId: paper.id,
         source: "person", status: "done", marks: { comment: "", missingPages: null, questions: [
+          { id: "0", level: "Key Stage 3", attempted: true, readable: true, marks: 8, max: 10, reason: "Marked." },
           { id: "1", level: "IGCSE / GCSE", attempted: true, readable: true, marks: 9, max: 10, reason: "Correct working." },
         ] } });
       // Messages off: refused, and nothing is recorded.
@@ -1324,7 +1328,7 @@ describe("hiring workflow persistence", () => {
       vi.stubEnv("HIRING_ONBOARDING_ENABLED", "true");
       vi.stubEnv("HIRING_LINE_LOGIN_ID", "1234");
       vi.stubEnv("HIRING_LINE_LOGIN_SECRET", "local-only");
-      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "IGCSE / GCSE", percent: 70 }] });
+      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 70 }, { subject: "Mathematics", level: "IGCSE / GCSE", percent: 70 }] });
       const row = await invited({ profileAssessment: { ...six, criteria: six.criteria.slice(0, 5) } as never });
       const path = `hiring-resumes/${row.id}/${"a".repeat(64)}.pdf`;
       await db.update(s.hiringCandidates).set({ resumePath: path, resumeType: "application/pdf", resumeSha256: "a".repeat(64) }).where(eq(s.hiringCandidates.id, row.id));
@@ -1341,6 +1345,7 @@ describe("hiring workflow persistence", () => {
         kind: "paper_scan", name: "exam.pdf", path: "sample-exam.pdf", size: 100, status: "ready", uploadedBy: "staff" }).returning();
       await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Mathematics", fileId: file.id, bookingId: paper.id,
         source: "person", status: "done", marks: { comment: "", missingPages: null, questions: [
+          { id: "0", level: "Key Stage 3", attempted: true, readable: true, marks: 8, max: 10, reason: "Marked." },
           { id: "1", level: "IGCSE / GCSE", attempted: true, readable: true, marks: 9, max: 10, reason: "Correct working." },
         ] } });
       await click(row.id, "paper_pass");
