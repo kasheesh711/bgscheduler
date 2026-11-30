@@ -9,7 +9,7 @@ import { bookCall, bookingView, briefCandidateId, briefView, callCalendarState, 
 import { callQueue, cancelOrphanCalls, readLimitUsage, recordCall, releaseCallInvites, releaseQueues, remindCallInvites } from "../queue";
 import { observeSeekState } from "../sources";
 import { googleConnectionStatus, readHrBusy } from "../google";
-import { bookingToken } from "../tokens";
+import { bookingToken, readBookingToken } from "../tokens";
 import { deliverOutbox } from "../worker";
 import { resumeAttachment } from "../resume-files";
 import { createOutboundEmailSender } from "@/lib/email/outbound";
@@ -31,7 +31,7 @@ vi.mock("../resume-files", async (actual) => ({ ...(await actual<typeof import("
 
 let handle: Awaited<ReturnType<typeof startTestDb>>, db: Database;
 const DAY = 86400000;
-// Wednesday 12:00 in Bangkok. The five dates on offer are Thu 5, Fri 6, Mon 9, Tue 10 and Wed 11 November.
+// Wednesday 12:00 in Bangkok. The link (14 days) offers the business dates Thu 5 to Tue 17 November.
 const now = new Date("2026-11-04T05:00:00Z");
 const after = (days: number) => new Date(now.getTime() + days * DAY);
 // Thursday 14:00, 14:15, 14:30 and 15:00 in Bangkok, and Friday 14:00: inside the R1 hours. The names are from the old 09:00 times.
@@ -46,6 +46,8 @@ const config = configSchema.parse({
   enabled: true,
   deliveryEnabled: true,
   callThreshold: 80,
+  // The weights the scores below were written for. The defaults moved 10 points to the high school on 24 Nov 2026.
+  profileWeights: { degree: 10, subject: 10, curriculum: 20, teaching: 20, english: 20, prestige: 20, school: 0 },
   interviewers: [{ canonicalKey: "Peat", email: "peat@example.com", subjects: ["Mathematics", "Physics"] }],
 });
 const ids = ["degree", "subject", "curriculum", "teaching", "english"];
@@ -148,10 +150,10 @@ describe("the call booking link", () => {
     expect(first.map((job) => job.key).sort()).toEqual([`${a.id}:call-invite`, `${b.id}:call-invite`].sort());
     expect(first[0].payload).toMatchObject({ workflowStage: "new", subject: "Congratulations! Book your R1: HR Interview with BeGifted" });
     const token = String(first.find((job) => job.candidateId === a.id)!.payload.text).match(/\/hiring\/book\/([\w.-]+)/)![1];
-    expect(JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString())).toMatchObject({ id: a.id, kind: "call" });
+    expect(readBookingToken(token)).toMatchObject({ id: a.id, kind: "call" });
     // The day is full. The form queue is apart and sends nothing: these people still wait for a call.
     expect(await releaseCallInvites(db)).toBe(0);
-    expect(await releaseQueues(db)).toEqual({ preScreen: 0, onsite: 0 });
+    expect(await releaseQueues(db)).toEqual({ preScreen: 0, onsite: 0, softRejected: 0, broughtBack: 0 });
     vi.setSystemTime(after(1));
     expect(await releaseCallInvites(db)).toBe(1);
     expect(await releaseCallInvites(db)).toBe(0);
@@ -168,13 +170,13 @@ describe("the call booking link", () => {
     vi.mocked(readHrBusy).mockResolvedValue([{ start: new Date(NINE), end: new Date("2026-11-05T07:20:00.000Z") }]);
     await book(b.id, HALF);
     const view = await callView(link(a.id), db);
-    // 29 thirty-minute times outside lunch on each day, less 09:00 and 09:15 (the calendar) and 09:30 and 09:45 (the
-    // other candidate's 09:30–10:00).
-    expect(view.slots).toHaveLength(29 * 5 - 4);
-    expect(view.slots[0]).toEqual({ date: "2026-11-05", start: TEN, end: "2026-11-05T08:30:00.000Z" });
-    expect(view.slots.at(-1)!.end).toBe("2026-11-11T11:00:00.000Z");
+    // R1 is 13:15–18:00 (120b1ef8): 18 thirty-minute times a day on the 9 business days before the link ends on Wed 18
+    // November, less 13:45, 14:00 and 14:15 (the calendar's 14:00–14:20) and 14:30 and 14:45 (the other candidate's 14:30–15:00).
+    expect(view.slots).toHaveLength(18 * 9 - 5);
+    expect(view.slots[0]).toEqual({ date: "2026-11-05", start: "2026-11-05T06:15:00.000Z", end: "2026-11-05T06:45:00.000Z" });
+    expect(view.slots.at(-1)!.end).toBe("2026-11-17T11:00:00.000Z");
     expect(view).toMatchObject({ kind: "call", minutes: 30, enabled: true, call: null, canMove: false, notice: null });
-    expect(vi.mocked(readHrBusy).mock.calls.at(-1)!.slice(1, 3)).toEqual([new Date(NINE), new Date("2026-11-11T11:00:00.000Z")]);
+    expect(vi.mocked(readHrBusy).mock.calls.at(-1)!.slice(1, 3)).toEqual([new Date("2026-11-05T02:00:00.000Z"), new Date("2026-12-02T11:00:00.000Z")]);
     // No stored phone number ever comes back through the link.
     expect(JSON.stringify(await callView(link(b.id), db))).not.toContain("66812345678");
     // A page read keeps the answer for 60 seconds, so a link cannot flood Google. The answer for a failure is kept too.
@@ -211,7 +213,7 @@ describe("booking a call", () => {
     expect(jobs.map((job) => [job.kind, job.bookingId]).sort()).toEqual([["calendar", call.id], ["email", call.id], ["email", call.id]]);
     const text = String(jobs.find((job) => job.key === `booking:${call.id}:email`)!.payload.text);
     expect(text).toContain("Backup phone: +66812345678");
-    expect(text).toContain("09:00–09:30 (Bangkok)");
+    expect(text).toContain("14:00–14:30 (Bangkok)");
     expect(text).toContain("Google Meet");
     expect(text).toMatch(/Move your R1 interview:\n\S+\/hiring\/book\//);
     const [audit] = await db.select().from(s.hiringAudit);
@@ -249,7 +251,7 @@ describe("booking a call", () => {
     const moved = await book(b.id, FRIDAY, { move: true });
     expect((await hrJob(moved.id)).payload).toMatchObject({
       subject: `R1 moved: ${b.name}`,
-      text: expect.stringContaining("The old time, Thursday 5 November at 09:30 (Bangkok), is cancelled."),
+      text: expect.stringContaining("The old time, Thursday 5 November at 14:30 (Bangkok), is cancelled."),
     });
   });
 
@@ -336,10 +338,10 @@ describe("booking a call", () => {
       [`call:${moved.id}:moved:0000`, "moved", moved.id],
     ]);
     expect(rows[0].message).toBe(
-      `📞 HR call booked\n${a.name} · Mathematics\nThu 5 Nov, 09:00–09:30 · Google Meet\n${a.email} · +66812345678\nRésumé: no file. See the Hiring page.`,
+      `📞 HR call booked\n${a.name} · Mathematics\nThu 5 Nov, 14:00–14:30 · Google Meet\n${a.email} · +66812345678\nRésumé: no file. See the Hiring page.`,
     );
     expect(rows[1].message).toContain("📞 HR call moved");
-    expect(rows[1].message).toContain("· Google Meet\nOld time (cancelled): Thu 5 Nov, 09:00\n");
+    expect(rows[1].message).toContain("· Google Meet\nOld time (cancelled): Thu 5 Nov, 14:00\n");
   });
 
   it("links the stored résumé in the call notice, and the link ends with the call", async () => {
@@ -387,19 +389,19 @@ describe("call results with a booked call", () => {
     await expect(callView(link(a.id), db)).rejects.toMatchObject({ status: 404 });
     await expect(book(a.id, QUARTER)).rejects.toMatchObject({ status: 404 });
     // The form now goes, as before.
-    expect(await releaseQueues(db)).toEqual({ preScreen: 1, onsite: 0 });
+    expect(await releaseQueues(db)).toEqual({ preScreen: 1, onsite: 0, softRejected: 0, broughtBack: 0 });
   });
 
   it("a good call after the call started leaves it in place, and a no answer closes it so the candidate can book again", async () => {
     const [a, b] = [await seed(), await seed()];
     await book(a.id);
     await book(b.id, HALF);
-    // Thursday 09:31 in Bangkok: both calls have started.
+    // Thursday 14:31 in Bangkok: both calls have started.
     vi.setSystemTime(new Date("2026-11-05T07:31:00.000Z"));
     await recordCall(a.id, "good", hr, db);
     expect((await callsOf(a.id)).map((row) => row.status)).toEqual(["confirmed"]);
     expect((await jobsOf(a.id)).filter((job) => job.kind === "calendar_cancel")).toEqual([]);
-    // 10:01: the second call ended and HR has recorded nothing. The candidate cannot book again until HR does.
+    // 15:01: the second call ended and HR has recorded nothing. The candidate cannot book again until HR does.
     vi.setSystemTime(new Date("2026-11-05T08:01:00.000Z"));
     expect(await callView(link(b.id), db)).toMatchObject({ call: null, slots: [], notice: expect.stringMatching(/time has passed/) });
     await expect(bookCall(link(b.id), { start: FRIDAY, phone: "0812345678" }, db)).rejects.toMatchObject({
@@ -411,7 +413,8 @@ describe("call results with a booked call", () => {
     expect((await candidate(b.id)).callReview?.tries).toHaveLength(1);
     const view = await callView(link(b.id), db);
     expect(view.call).toBeNull();
-    expect(view.slots[0].start).toBe(FRIDAY);
+    // Friday's first R1 time, 13:15.
+    expect(view.slots[0].start).toBe("2026-11-06T06:15:00.000Z");
     const again = await bookCall(link(b.id), { start: FRIDAY, phone: "0812345678" }, db);
     expect(again.rescheduleOf).toBeNull();
     expect((await candidate(b.id)).phone).toBe("0812345678");
@@ -478,9 +481,9 @@ describe("a call booked before the scores went up", () => {
     expect((await callQueue(db, await settingsConfig())).map((entry) => entry.id)).toEqual([booked.id]);
     // A link with no booking gives no place.
     await expect(book(linkOnly.id, HALF)).rejects.toMatchObject({ status: 404 });
-    expect(await releaseQueues(db)).toEqual({ preScreen: 0, onsite: 0 });
+    expect(await releaseQueues(db)).toEqual({ preScreen: 0, onsite: 0, softRejected: 0, broughtBack: 0 });
     await recordCall(booked.id, "good", hr, db);
-    expect(await releaseQueues(db)).toEqual({ preScreen: 1, onsite: 0 });
+    expect(await releaseQueues(db)).toEqual({ preScreen: 1, onsite: 0, softRejected: 0, broughtBack: 0 });
     expect((await candidate(booked.id)).stage).toBe("pre_screen");
   });
 

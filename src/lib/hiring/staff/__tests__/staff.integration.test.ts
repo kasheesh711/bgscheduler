@@ -16,7 +16,7 @@ vi.mock("../google", () => ({
   readStaffBusy: vi.fn(async () => []),
   writeStaffEvent: vi.fn(async () => ({ meetUrl: "https://meet.google.com/abc-defg-hij" })),
   deleteStaffEvent: vi.fn(async () => {}),
-  staffCalendarStatus: vi.fn(async (_o: string, cals: string[]) => cals.map((email) => ({ email, readable: true, reason: null }))),
+  staffCalendarStatus: vi.fn(async (_o: string, cals: string[]) => cals.map((email) => ({ email, readable: true, reason: null, busy: [] }))),
 }));
 vi.mock("@/lib/email/outbound", () => ({ createOutboundEmailSender: vi.fn() }));
 

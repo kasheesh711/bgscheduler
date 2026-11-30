@@ -494,8 +494,6 @@
 .finalReview .textarea { min-height: 44px; }
 .reviewStatus { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--support); }
 .reviewStatus::before { content: ""; flex: 0 0 7px; height: 7px; border-radius: 50%; background: #d57466; }
-.reviewReady { color: var(--good); font-weight: 600; }
-.reviewReady::before { content: "✓"; flex: 0 0 auto; width: auto; height: auto; border-radius: 0; background: none; color: var(--good); }
 .packetActions { margin-block: 8px 12px; }
 .packetActions a { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .packetPanel { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; gap: 8px; }
@@ -514,20 +512,35 @@
 .decisionEyebrow { margin: 0; color: #a4483c; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .decisionQuestion { margin: 4px 0 0; font-family: var(--serif); font-size: 30px; font-weight: 500; line-height: 1.1; color: #14213d; }
 .offerTag { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #e9eef6; color: #14213d; font-size: 14px; font-weight: 600; }
-.offerTerms { margin-top: 10px; }
-.offerTerms summary { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; list-style: none; }
-.offerTerms summary::-webkit-details-marker { display: none; }
-.offerLink { color: #14213d; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
-.offerTerms[open] .offerLink::after { content: " ▴"; }
-.offerTerms:not([open]) .offerLink::after { content: " ▾"; }
-.offerTerms p { margin: 4px 0 0; color: var(--support); font-size: 14px; line-height: 1.5; }
+/* The terms she approves show in full under the offer's name, with no panel to open. */
+.offerName { margin: 12px 0 0; }
+/* Written to the candidate, so it is quiet: the buttons lead (30 Nov 2026). */
+.offerTerms { margin: 8px 0 0; color: #5c6470; font-size: 13px; line-height: 1.45; }
+/* An old packet or hiring paused: the reason and the one thing to do, where the decision would be. */
+.decisionPanel[data-blocked] { display: grid; gap: 10px; justify-items: start; }
+.blockedWords { margin: 0; color: #14213d; font-size: 16px; line-height: 1.4; }
+.surface .decisionPanel[data-blocked] .primary:not(:disabled) { background: #14213d; color: #fff; }
 .decisionPanel .signOffActions { flex-direction: column; align-items: stretch; gap: 14px; margin-top: 16px; padding-top: 16px; border-top: 1px solid #eee4d4; }
 .decisionPanel .signOffActions .primary { width: 100%; min-height: 48px; font-weight: 600; }
 .consequence { margin: 2px 0 0; color: var(--muted); font-size: 14px; text-align: center; }
 .decisionPanel .rejectGroup { display: grid; gap: 6px; }
 .surface .decisionPanel .rejectGroup .secondary { width: 100%; background: transparent; }
 .surface .textButton { justify-self: center; min-height: 44px; padding: 0 12px; color: var(--support); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
-.surface :is(.textButton, .offerTerms summary):focus-visible { outline: 2px solid #14213d; outline-offset: 2px; border-radius: 6px; }
+.surface .textButton:focus-visible { outline: 2px solid #14213d; outline-offset: 2px; border-radius: 6px; }
+/* Reject: one tap on a reason fills the note. The last step is the only filled red button. */
+.reasons { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.surface .reasons button { min-height: 44px; padding: 0 14px; border: 1px solid #887f74; border-radius: 999px; background: #fff; color: #14213d; font-size: 15px; }
+.surface .reasons button[aria-pressed="true"] { border-color: #14213d; background: #14213d; color: #fff; }
+.surface .reasons button:focus-visible { outline: 2px solid #14213d; outline-offset: 2px; }
+.surface .signOffActions .rejectGroup .rejectConfirm:not(:disabled) { background: var(--danger); color: #fff; font-weight: 600; }
+/* The phone reader's bar: she decides without leaving the packet. Light in dark mode too, as the reader is. */
+.readerBar { max-height: 75dvh; overflow-y: auto; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid #ded8ce; background: #fffdf8; color: #14213d; box-shadow: 0 -2px 10px rgb(20 33 61 / 10%); }
+.readerBar .signOffActions { flex-flow: row nowrap; align-items: stretch; gap: 10px; margin-top: 0; }
+.readerBar .signOffActions > div { flex: 1 1 0; }
+.surface .readerBar :is(.primary, .secondary) { width: 100%; min-height: 48px; font-weight: 600; }
+.surface .readerBar .rejectGroup .secondary:not(.rejectConfirm, :disabled) { background: #fff; }
+.readerBar :is(.barNote, .consequence, .inspectorMeta, .fieldLabel), .surface .readerBar .textButton { color: #4d463e; }
+.barNote { margin: 0 0 8px; font-size: 14px; }
 /* The sender's preview of Gift's panel: nothing in it can be pressed. */
 .giftPreview { margin-top: 12px; }
 .giftPreview > summary { display: inline-flex; align-items: center; min-height: 44px; color: #14213d; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -876,18 +889,30 @@
 /* Lower-value columns (pre-screen score, university, flags, updated) leave room for Next action and Owner below 1360px. */
 @media (min-width: 720px) and (max-width: 1359px) { .surface .xwide { display: none; } }
 
-/* Gift's review in her Hiring screen: her decision on the left, the packet open on the right (Kevin, 24 Nov 2026).
+/* Gift's review in her Hiring screen: the packet open on the left and wide, her decision in a narrow right column
+   (Kevin, 24 Nov 2026; evidence first, 30 Nov 2026). The packet scrolls in its own frame, so the decision stays in view.
    The last row is flexible, so the tall packet does not spread the controls apart. */
 @media (min-width: 720px) {
-  .finalReview[data-inline] { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); grid-template-rows: repeat(20, auto) 1fr; column-gap: 24px; align-content: start; }
-  .finalReview[data-inline] > * { grid-column: 1; }
-  .finalReview[data-inline] > .inlinePacket { grid-column: 2; grid-row: 1 / -1; }
+  .finalReview[data-inline=""] { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 340px); grid-template-rows: repeat(20, auto) 1fr; column-gap: 24px; align-content: start; }
+  .finalReview[data-inline=""] > * { grid-column: 2; }
+  .finalReview[data-inline=""] > .inlinePacket { grid-column: 1; grid-row: 1 / -1; }
+  .finalReview[data-inline=""] > .decisionPanel { margin-top: 0; }
+  /* No packet to show (an old packet, a closed review): one narrow column, not a wide empty one. */
+  .finalReview[data-inline="alone"] { max-width: 420px; }
+  /* "Skip to the decision" shows over the packet's corner while it has focus, so nothing on the screen moves. */
+  .finalReview[data-inline=""] { position: relative; }
+  .finalReview[data-inline=""] > .skipDecision { grid-column: 1; grid-row: 1; }
 }
+.skipDecision { position: absolute; left: -9999px; }
+.skipDecision:focus { top: 10px; left: 10px; z-index: 2; display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 8px; background: #14213d; color: #fff; font-size: 16px; font-weight: 600; outline: 2px solid #fff; outline-offset: -5px; }
 .inlinePacket iframe { display: block; width: 100%; height: calc(100dvh - 150px); min-height: 480px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .rejectGroup { display: grid; gap: 6px; flex-basis: 100%; justify-items: start; }
 .rejectGroup .fieldLabel { width: 100%; }
 /* The sign-off receipt takes focus; a soft ring, not the browser's square box (critic review, round 15). */
-.receipt:focus { outline: 2px solid color-mix(in oklch, var(--ink) 35%, transparent); outline-offset: 4px; border-radius: 8px; }
+.receipt { font-weight: 600; }
+/* One calm card: what was done, who gets the email and when. The focus it takes shows as a soft edge, not a tight box. */
+.receipt:not(:empty) { margin-top: 12px; padding: 14px 16px; border-radius: 12px; background: #eef2f7; color: #14213d; line-height: 1.4; }
+.surface .finalReview .receipt:focus { outline: 2px solid color-mix(in oklch, #14213d 30%, transparent); outline-offset: -2px; }
 /* A head's list retry: a full touch target in the workspace navy, dimmed while it retries (critic review, round 21). */
 .primary.retry { min-height: 44px; padding-inline: 18px; background: #14213d; color: #fff; font-size: 15px; }
 .primary.retry[aria-disabled="true"] { opacity: 0.55; cursor: progress; }

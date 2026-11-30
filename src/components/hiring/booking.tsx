@@ -7,7 +7,9 @@ import type { bookingView, callView, contractView, visitView } from "@/lib/hirin
 import type { staffView } from "@/lib/hiring/staff/booking";
 import { PreScreenQuestions } from "./questions";
 import c from "./booking.module.css";
+import brief from "./brief.module.css";
 import cs from "./candidate.module.css";
+import paperCheck from "./paper-check.module.css";
 type View = Awaited<ReturnType<typeof bookingView>>;
 type VisitView = Awaited<ReturnType<typeof visitView>>;
 type CallView = Awaited<ReturnType<typeof callView> | ReturnType<typeof contractView> | ReturnType<typeof staffView>>;
@@ -1145,15 +1147,23 @@ export function BookingShell({
   /** Booked: the title says "Your …", not "Book your …". */
   booked?: boolean;
 }) {
+  // The head's paper check has the plain shell of the interviewer brief (BriefShell): no banner, and the page's own
+  // header line. The head opens it from LINE on a phone, and the paper must be on the first screen.
+  if (kind === "paper-check")
+    return (
+      <main className={`${c.page} ${brief.shell} ${paperCheck.page}`} data-brief="" data-bare={bare ? "" : undefined}>
+        <div className={brief.wrap}>{children}</div>
+      </main>
+    );
   return (
-    <main className={c.page} data-brief={kind === "brief" || kind === "paper-check" ? "" : undefined} data-bare={bare ? "" : undefined}>
+    <main className={c.page} data-brief={kind === "brief" ? "" : undefined} data-bare={bare ? "" : undefined}>
       {/* `bare`: the page is open inside the head's Hiring screen, which has its own header. */}
-      {!bare && <header className={c.hero} data-brief={kind === "brief" || kind === "paper-check" ? "" : undefined} data-wide={kind === "paper-check" ? "" : undefined}>
+      {!bare && <header className={c.hero} data-brief={kind === "brief" ? "" : undefined}>
         <div className={c.heroInner}>
           <p className={c.brand}>BeGifted Education</p>
           <h1 className={c.title}>
-            {kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "paper-check" ? "Re-mark " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
-            <em>{kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "paper-check" ? "paper" : kind === "contract" ? "contract signing" : kind === "staff" ? "interview" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
+            {kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
+            <em>{kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "contract" ? "contract signing" : kind === "staff" ? "interview" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
           </h1>
         </div>
       </header>}

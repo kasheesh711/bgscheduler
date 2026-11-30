@@ -1,4 +1,4 @@
-import { computeSheet, passRulesFor, rubricTotals, type MockRubric, type PaperMarks } from "./marking-sheet";
+import { sheetFor, rubricTotals, type MockRubric, type PaperMarks } from "./marking-sheet";
 import type { HiringConfig, Subject } from "./model";
 
 type Booking = {
@@ -123,12 +123,14 @@ export function paperScore(paper: PaperLike, config: Pick<HiringConfig, "paperPa
   if (paper.history) return { ...empty, verdict: "recorded", note: paper.history.outcome || null };
   if (paper.status === "marking" || paper.status === "uploaded") return { ...empty, verdict: "marking" };
   if (paper.status === "failed" || !paper.marks) return { ...empty, verdict: "failed" };
-  const sheet = computeSheet(paper.marks, passRulesFor(config, paper.subject as Subject));
+  const sheet = sheetFor(paper.marks, config, paper.subject as Subject);
   const tried = sheet.levels.filter((l) => l.result !== "not_done" && l.max > 0);
   // A pass names the level it allows; anything else names the best try, which is what a head checks.
-  const passed = PASS_ORDER.map((level) => tried.find((l) => l.level === level && l.result === "passed")).find(Boolean);
-  const best = passed ?? [...tried].sort((a, b) => b.scored / b.max - a.scored / a.max)[0];
-  const base = { ...empty, percent: best ? Math.round((best.scored / best.max) * 1000) / 10 : 0, passMark: best?.passPercent ?? null, level: best?.level ?? null, scored: best?.scored ?? 0, max: best?.max ?? 0 };
+  const passed = sheet.result === "passed" ? PASS_ORDER.map((level) => tried.find((l) => l.level === level && l.result === "passed")).find(Boolean) : undefined;
+  // A failed required level decides the result, so it is the figure shown.
+  const required = sheet.levels.find((l) => l.level === sheet.failedRequired);
+  const best = passed ?? required ?? [...tried].sort((a, b) => b.scored / b.max - a.scored / a.max)[0];
+  const base = { ...empty, percent: best?.max ? Math.round((best.scored / best.max) * 1000) / 10 : 0, passMark: best?.passPercent ?? null, level: best?.level ?? null, scored: best?.scored ?? 0, max: best?.max ?? 0 };
   if (paper.status === "needs_check") return { ...base, verdict: "needs_check" };
   // A pass keeps the passed level's own percent, so the number and the level agree.
   if (check?.done && !paperCheckIsStale(paper, check)) return { ...base, verdict: check.done.passed ? "pass" : "fail", percent: check.done.passed ? base.percent : check.done.percent, head: check.done.head, note: check.done.override ? `Head override: ${check.done.override}` : null };

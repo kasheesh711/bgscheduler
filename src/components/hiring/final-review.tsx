@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { contractTestAllowed } from "@/lib/hiring/model";
 import { OFFER_LETTERS, type OfferType } from "@/lib/hiring/offer-letters";
+import { REJECT_REASONS, reasonOf, rejectionWaits, withReason, withoutReason } from "./decision-words";
 import css from "./dashboard.module.css";
 
 type Review = {
@@ -19,11 +20,12 @@ export function reviewBlocks(writeGate: boolean, config: Parameters<typeof contr
   const bothOff = !config.enabled && !config.deliveryEnabled;
   const paused = bothOff ? "Automation and Messages"
     : !config.enabled ? "Automation" : !config.deliveryEnabled ? "Messages" : undefined;
-  const live = writeGate ? undefined : "Sign-off works only on the live site.";
+  const live = writeGate ? undefined : "This works only on the live site.";
   const testAllowed = contractTestAllowed(config, id);
-  const pausedStatus = paused && !testAllowed ? `${paused} off` : undefined;
-  const instruction = paused && (testAllowed ? `Ask Kevin to enable ${paused}.`
-    : bothOff ? "Ask Kevin to enable both." : "Ask Kevin to enable it.");
+  // Plain words first; the switch names stay, so Kevin knows which one to turn on.
+  const pausedStatus = paused && !testAllowed ? `Hiring is paused (${paused} off)` : undefined;
+  const instruction = paused && (testAllowed ? `Ask Kevin to turn ${paused} on.`
+    : bothOff ? "Ask Kevin to turn both on." : "Ask Kevin to turn it on.");
   return { approveBlock: live ?? (testAllowed ? undefined : instruction), rejectBlock: live ?? instruction, pausedStatus };
 }
 
@@ -39,6 +41,23 @@ async function fetchReview(url: string) {
   return data;
 }
 
+// One set of reasons and one rule for the email time on every Hire / Reject screen.
+export { rejectionWaits, withReason } from "./decision-words";
+
+/** A reason tap leaves "Reason: " in the note, so words she types after it keep the reason and its button stays pressed. */
+export const pickReason = (note: string, label: string) => {
+  const next = withReason(note, label);
+  return next === label ? `${label}: ` : next;
+};
+/** The note as it is sent: a reason with nothing typed after it goes without the ": ". */
+export const sentNote = (note: string) => {
+  const label = reasonOf(note);
+  return label && note.trim() === `${label}:` ? label : note;
+};
+/** One sentence after her decision: what was done, who gets the email and when, and who can change it. */
+export const signedReceipt = (signed: "hired" | "rejected", emailWaits: boolean) => `${signed === "hired" ? "Hired. The offer email is on its way to the candidate."
+  : emailWaits ? "Rejected. The email goes to the candidate at 18:00 today." : "Rejected. The email is on its way to the candidate."} To change it, ask Kevin.`;
+
 const phoneReader = "(width < 720px)";
 function subscribeToPhoneReader(change: () => void) {
   const query = window.matchMedia(phoneReader);
@@ -49,7 +68,7 @@ function subscribeToPhoneReader(change: () => void) {
 export function FinalReview({ id, signing = false, autoLoad = false, hideHeading = false, inline = false, signed, approveBlock, rejectBlock, pausedStatus, onChanged }: {
   id: string;
   /** Gift's Hiring screen: on a wide screen the packet opens at once beside her decision, so she reads and writes together
-   * (Kevin, 24 Nov 2026). Opening it is still what unlocks sign-off. A phone keeps the full-screen reader. */
+   * (Kevin, 24 Nov 2026). Opening it is still what unlocks the decision. A phone keeps the full-screen reader. */
   inline?: boolean;
   signing?: boolean;
   autoLoad?: boolean;
@@ -65,6 +84,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
   const controlId = useId();
   const readButton = useRef<HTMLButtonElement>(null);
   const approveButton = useRef<HTMLButtonElement>(null);
+  const decision = useRef<HTMLDivElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const packetDialog = useRef<HTMLDialogElement>(null);
@@ -75,9 +95,17 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
   const [offerType, setOfferType] = useState<OfferType | "">("");
   const [draftHtml, setDraftHtml] = useState<string>();
   const [reason, setReason] = useState("");
+  // "Other" is her choice until a reason button takes its place: the note then holds only her own words.
+  const [other, setOther] = useState(false);
   // Reject mode belongs to one packet: a new packet opens with Approve again.
   const [rejectFor, setRejectFor] = useState<string>();
   const rejectResult = useRef<HTMLParagraphElement>(null);
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  const rejectButton = useRef<HTMLButtonElement>(null);
+  const refocusReject = useRef(false);
+  // The name from the packet title, kept after the reader closes: the two pop-ups name the candidate.
+  const [tutorName, setTutorName] = useState<string>();
+  const [emailWaits, setEmailWaits] = useState(() => rejectionWaits());
   const [packetPage, setPacketPage] = useState<{ id: string; html: string; name: string }>();
   const [viewedId, setViewedId] = useState<string>();
   const [busy, setBusy] = useState<"review" | "packet" | "sign" | null>(null);
@@ -90,13 +118,19 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
   const rejecting = !!packet && rejectFor === packet.id;
   // Keep the confirm step in view once Reject opens it (once, not on every keystroke).
   useEffect(() => { if (rejecting) rejectResult.current?.scrollIntoView({ block: "nearest" }); }, [rejecting]);
+  // Cancel and Escape leave the reject step: the note stays for her next try, and the focus goes back to Reject.
+  const cancelReject = () => { refocusReject.current = true; setRejectFor(undefined); };
+  useEffect(() => {
+    if (rejecting || !refocusReject.current) return;
+    refocusReject.current = false;
+    rejectButton.current?.focus();
+  }, [rejecting]);
   const letter = packet?.offerType && packet.offerType in OFFER_LETTERS ? OFFER_LETTERS[packet.offerType] : null;
   const offerTerms = packet?.offerType && packet.offerType in OFFER_LETTERS ? packet.offer.split(/\n\s*\n/)[2]?.trim() || null : null;
   // A signed or closed review never shows the stale alert; the contract-signing card neither.
   const stale = !!packet && !signing && !["hired", "rejected", "stopped"].includes(review?.stage ?? "") && review?.packetValid !== true;
   const viewed = !!packet && !stale && packet.id === viewedId;
   const instruction = `${controlId}-instruction`;
-  const pauseReason = !stale && pausedStatus ? `${controlId}-paused` : undefined;
   const sharedBlock = approveBlock === rejectBlock ? approveBlock : undefined;
   const approveReason = !sharedBlock && approveBlock ? `${controlId}-approve` : undefined;
 
@@ -121,7 +155,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
     loadStarted.current = true;
     void load();
   }, [autoLoad, load, signing]);
-  // Also after a load, so a review that mounts again after sign-off puts focus on its receipt once it shows.
+  // Also after a load, so a review that mounts again after her decision puts focus on its receipt once it shows.
   useEffect(() => {
     if (signedStage) outcome.current?.focus();
   }, [signedStage, review]);
@@ -146,6 +180,8 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
   useEffect(() => {
     if (openPage || !refocus.current) return;
     refocus.current = false;
+    // A decision made in the phone reader closes it; the receipt keeps the focus.
+    if (signedStage) return void outcome.current?.focus();
     const approve = approveButton.current;
     if (viewed && approve && !approve.disabled) {
       approve.focus();
@@ -155,7 +191,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       // A stale packet disables Read. Check again is the way on.
       retryButton.current?.focus();
     }
-  }, [openPage, viewed, refocusTick]);
+  }, [openPage, viewed, refocusTick, signedStage]);
 
   // An open reader leaves no stray history entry when the card unmounts.
   useEffect(() => () => {
@@ -239,7 +275,10 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
         }
         setSaved(true);
         setDraftHtml(undefined);
-        if (body.action === "sign") setSignedStage(body.decision === "hire" ? "hired" : "rejected");
+        if (body.action === "sign") {
+          setEmailWaits(rejectionWaits());
+          setSignedStage(body.decision === "hire" ? "hired" : "rejected");
+        }
       }
       await load(!!body);
       if (body) await onChanged?.(body.action === "sign" && (body.decision === "hire" ? "hired" : "rejected")).catch(() => {
@@ -270,8 +309,9 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       const base = '<base target="_blank">';
       // In a srcdoc frame "#…" resolves against the outer page and empties the frame; about:srcdoc keeps it inside.
       // Beside Gift's decision the packet gets a shorter masthead (data-inline), so the score tiles fit on a laptop.
-      // Beside the decision, a standard offer's terms already show by Approve, so the packet hides its copy (data-terms).
-      const inFrame = html.replaceAll('href="#', 'href="about:srcdoc#').replace("<html ", remember ? "<html " : offerTerms ? "<html data-inline data-terms " : "<html data-inline ");
+      // Beside the decision, a standard offer's terms already show by Hire, so the packet hides its copy (data-terms).
+      // Only Gift reads the packet here, and who sent it is no use to her (data-reviewer). HR's link and the zip keep that line.
+      const inFrame = html.replaceAll('href="#', 'href="about:srcdoc#').replace("<html ", remember ? "<html data-reviewer " : offerTerms ? "<html data-reviewer data-inline data-terms " : "<html data-reviewer data-inline ");
       const source = head.test(inFrame) ? inFrame.replace(head, `$&${base}`) : inFrame.replace(/<html\b[^>]*>/i, `$&<head>${base}`);
       if (source === inFrame) throw new Error();
       const titleTag = html.match(/<title>[^<]*<\/title>/i)?.[0] ?? "";
@@ -279,6 +319,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       // The Back button closes a reader the head opened; the packet that opens by itself in Gift's screen has no reader to close.
       if (remember) window.history.pushState({ hiringReviewPacket: controlId }, "");
       setPacketPage({ id: packetId, html: source, name: name || "candidate" });
+      setTutorName(name || undefined);
     } catch (error) {
       setError({ text: (error instanceof Error && error.message) || "Could not open the packet. Try again.", packetLoad: true });
     } finally {
@@ -317,6 +358,35 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
     setBusy(null);
   }
 
+  /**
+   * A decision made in the phone reader closes the reader first: Saving…, an error and the receipt all show on the page.
+   * It waits for the reader's step back in history, so a row that mounts again after the decision does not step back twice.
+   */
+  async function sign(decision: "hire" | "reject") {
+    if (!packet || busy) return;
+    if (phone && openPage) {
+      // Busy before the reader closes: in the second it takes to close, the panel's own Hire must not sign again.
+      setBusy("sign");
+      const back = window.history.state?.hiringReviewPacket === controlId && new Promise<void>((resolve) => {
+        window.addEventListener("popstate", () => resolve(), { once: true });
+        window.setTimeout(resolve, 1000);
+      });
+      closePacket();
+      await back;
+    }
+    // The note belongs to Reject. A note left from a cancelled Reject does not go out with a Hire.
+    await act({ action: "sign", packetId: packet.id, decision, reason: decision === "reject" ? sentNote(reason) : "" });
+  }
+  // The pop-ups use the buttons' words and name the candidate. They stay as pop-ups (owner decision, 30 Nov 2026).
+  const who = tutorName ?? "this tutor";
+  const rejectWhen = rejectionWaits() ? "at 18:00 today" : "now";
+  const hire = () => {
+    if (window.confirm(`Hire ${who}? The offer email goes to the candidate now.`)) void sign("hire");
+  };
+  const reject = () => {
+    if (window.confirm(`Reject ${who}? The rejection email goes to the candidate ${rejectWhen}.`)) void sign("reject");
+  };
+
   const stage = signedStage ?? review?.stage;
   const closed = stage === "hired" || stage === "rejected" || stage === "stopped";
   const rejectReason = !sharedBlock && rejectBlock ? `${controlId}-reject` : undefined;
@@ -325,8 +395,9 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
   const signOffDisabled = !!busy || !viewed || !!error?.retry;
   const awaitingSignOff = !signing && review?.access.gift && !closed;
   const senderWaiting = !signing && !!review?.access.hr && !review.access.gift && !!packet && !stale && !closed;
+  const inReader = phone && !!openPage;
   // Announce readiness when the phone dialog closes and the page is no longer inert.
-  const ready = viewed && !sharedBlock && !error?.retry && !(phone && openPage);
+  const ready = viewed && !sharedBlock && !error?.retry && !inReader;
   const packetTitle = openPage && `Review packet for ${openPage.name}`;
   const besideDecision = inline && !phone;
   useEffect(() => {
@@ -342,94 +413,139 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       sandbox="allow-popups allow-popups-to-escape-sandbox"
       onLoad={() => void checkPacket(openPage.id)} />
   );
+  const described = (...ids: (string | undefined)[]) => ids.filter(Boolean).join(" ") || undefined;
+  /**
+   * Hire and Reject: in Gift's panel, in the bar of the phone reader (Reject first, Hire by the thumb), and as the sender's
+   * view-only preview. Reject asks for its reason only once chosen (Kevin, 30 Nov 2026).
+   */
+  const actions = (where: "panel" | "bar" | "preview") => {
+    const preview = where === "preview";
+    // Both blocked for one reason: the reason shows in their place (blockedCard), not two dead buttons.
+    if (!packet || (sharedBlock && !preview)) return null;
+    const hireGroup = (!rejecting || preview) && <div key="hire">
+      <button type="button" ref={preview ? undefined : approveButton} className={css.primary} disabled={preview || signOffDisabled || !!approveBlock}
+        aria-describedby={preview ? undefined : described(instruction, approveReason, `${controlId}-approve-result`)} onClick={hire}>Hire</button>
+      <p id={`${controlId}-approve-result`} className={where === "bar" ? "sr-only" : css.consequence}>Emails the offer and a signing link to the candidate now. You cannot undo it.</p>
+      {approveReason && <p id={approveReason} className={css.inspectorMeta}>{approveBlock}</p>}
+    </div>;
+    const rejectGroup = <div key="reject" className={css.rejectGroup}
+      onKeyDown={rejecting && !preview ? (event) => {
+        if (event.key !== "Escape" || busy === "sign") return;
+        // Escape leaves the reject step only: not the phone reader, not the packet.
+        event.preventDefault();
+        cancelReject();
+      } : undefined}>
+      {!rejecting || preview ? (
+        <button type="button" ref={preview ? undefined : rejectButton} className={css.secondary} disabled={preview || signOffDisabled || !!rejectBlock} aria-describedby={preview ? undefined : described(instruction, rejectReason)}
+          onClick={() => setRejectFor(packet.id)}>Reject</button>
+      ) : <>
+        {/* One tap gives the reason, so a rejection needs no typing. The note still needs 5 characters and is sent as before. */}
+        <div role="group" aria-label="Reason" className={css.reasons}>
+          {REJECT_REASONS.map((label, index) => (
+            <button key={label} type="button" autoFocus={index === 0} aria-pressed={reasonOf(reason) === label} disabled={busy === "sign"}
+              onClick={() => { setOther(false); setReason((note) => pickReason(note, label)); }}>{label}</button>
+          ))}
+          {/* Other takes a chosen reason off the note and waits for her words: five characters, as for any note. */}
+          <button type="button" aria-pressed={other && !reasonOf(reason)} disabled={busy === "sign"}
+            onClick={() => { setOther(true); setReason(withoutReason); noteField.current?.focus(); }}>Other</button>
+        </div>
+        <label className={css.fieldLabel}>
+          <span id={rejectHint}>Note (5+ characters)</span>
+          <textarea ref={noteField} className={css.textarea} rows={2} maxLength={2000} value={reason} readOnly={busy === "sign"} disabled={!viewed}
+            onChange={(event) => setReason(event.target.value)} />
+        </label>
+        <button type="button" className={`${css.secondary} ${css.rejectConfirm}`} disabled={signOffDisabled || reason.trim().length < 5 || !!rejectBlock}
+          aria-describedby={described(instruction, rejectReason, rejectHint, `${controlId}-reject-result`)} onClick={reject}>Reject</button>
+        <p id={`${controlId}-reject-result`} className={css.consequence} ref={rejectResult}>Emails a rejection to the candidate {rejectWhen}. You cannot undo it.</p>
+        <button type="button" className={css.textButton} disabled={busy === "sign"} onClick={cancelReject}>Cancel</button>
+      </>}
+      {rejectReason && <p id={rejectReason} className={css.inspectorMeta}>{rejectBlock}</p>}
+    </div>;
+    return where === "bar" ? [rejectGroup, hireGroup] : [hireGroup, rejectGroup];
+  };
   // Gift's panel; the sender (Kevin) sees the same panel as a preview with nothing to press (Kevin, 30 Nov 2026).
   const decisionPanel = (preview: boolean) => packet && (
-    <div className={css.decisionPanel} data-preview={preview ? "" : undefined}>
+    <div className={css.decisionPanel} data-preview={preview ? "" : undefined} ref={preview ? undefined : decision} tabIndex={preview ? undefined : -1}>
       <p className={css.decisionEyebrow}>Your decision</p>
       <h4 className={css.decisionQuestion}>Hire this tutor?</h4>
-      {letter && (offerTerms ? (
-        <details className={css.offerTerms}>
-          <summary><span className={css.offerTag}>{letter.label} offer</span> <span className={css.offerLink}>Terms</span></summary>
-          <p>{offerTerms}</p>
-        </details>
-      ) : <p><span className={css.offerTag}>{letter.label} offer</span></p>)}
-      <div className={css.signOffActions}>
-        {(!rejecting || preview) && <div>
-          <button type="button" ref={preview ? undefined : approveButton} className={css.primary} disabled={preview || signOffDisabled || !!approveBlock} aria-describedby={preview ? undefined : [pauseReason, instruction, approveReason, `${controlId}-approve-result`].filter(Boolean).join(" ")} onClick={() => {
-            if (window.confirm("Approve this offer letter and send it to the candidate?"))
-              void act({ action: "sign", packetId: packet.id, decision: "hire", reason });
-          }}>Approve and send offer</button>
-          <p id={`${controlId}-approve-result`} className={css.consequence}>Emails the offer and a signing link.</p>
-          {approveReason && <p id={approveReason} className={css.inspectorMeta}>{approveBlock}</p>}
-        </div>}
-        {/* The note belongs to Reject, so it shows only after Reject is chosen. */}
-        <div className={css.rejectGroup}>
-          {!rejecting || preview ? (
-            <button type="button" className={css.secondary} disabled={preview || signOffDisabled || !!rejectBlock} aria-describedby={preview ? undefined : [pauseReason, instruction, rejectReason].filter(Boolean).join(" ")}
-              onClick={() => { setReason(""); setRejectFor(packet.id); }}>Reject</button>
-          ) : <>
-            <label className={css.fieldLabel}>
-              <span id={rejectHint}>Rejection note (5+ characters)</span>
-              <textarea className={css.textarea} rows={2} maxLength={2000} value={reason} readOnly={busy === "sign"} disabled={!viewed} autoFocus
-                onChange={(event) => setReason(event.target.value)} />
-            </label>
-            <p className={css.consequence} aria-live="polite">{reason.trim().length < 5 ? `${5 - reason.trim().length} more characters` : ""}</p>
-            <button type="button" className={css.secondary} disabled={signOffDisabled || reason.trim().length < 5 || !!rejectBlock} aria-describedby={[pauseReason, instruction, rejectReason, rejectHint, `${controlId}-reject-result`].filter(Boolean).join(" ")} onClick={() => {
-              if (window.confirm("Reject this application and inform the candidate?"))
-                void act({ action: "sign", packetId: packet.id, decision: "reject", reason });
-            }}>Reject and inform candidate</button>
-            <p id={`${controlId}-reject-result`} className={css.consequence} ref={rejectResult}>Emails a rejection and closes the application.</p>
-            <button type="button" className={css.textButton} disabled={busy === "sign"} onClick={() => { setRejectFor(undefined); setReason(""); }}>Cancel</button>
-          </>}
-          {rejectReason && <p id={rejectReason} className={css.inspectorMeta}>{rejectBlock}</p>}
+      {/* She approves these terms, so they show in full under the offer's name. */}
+      {letter && <p className={css.offerName}><span className={css.offerTag}>{letter.label} offer</span></p>}
+      {letter && offerTerms && <p className={css.offerTerms}>{offerTerms}</p>}
+      <div className={css.signOffActions}>{actions(preview ? "preview" : "panel")}</div>
+      {!preview && busy === "sign" && <p role="status" className={css.inspectorMeta}>Saving…</p>}
+    </div>
+  );
+  const blockedWords = [pausedStatus && `${pausedStatus}.`, sharedBlock].filter(Boolean).join(" ");
+  // What Hire sends, in the phone reader's bar: there the line under Hire has no room.
+  const barNote = error && !error.packetLoad ? error.text : blockedWords || (rejecting ? "" : `Hire emails the ${letter ? `${letter.label} offer` : "offer"} now. You cannot undo it.`);
+  // An old packet, or hiring paused: the reason and the one thing to do, in the place of the decision. No dead buttons.
+  const staleWords = review?.packetValid === null ? "Could not check the packet just now."
+    : review?.access.hr ? "The evidence changed. Send a new packet to Gift." : "The evidence changed. Ask Kevin to send a new packet.";
+  const blockedCard = packet && (stale || sharedBlock) && (
+    <div className={css.decisionPanel} data-blocked="">
+      {awaitingSignOff && <p className={css.decisionEyebrow}>{stale && review?.packetValid !== null ? "Old packet" : "You cannot decide now"}</p>}
+      <p id={instruction} role="status" className={css.blockedWords}>{stale ? staleWords : blockedWords}</p>
+      {stale && <button type="button" ref={retryButton} className={`${css.primary} min-h-11 min-w-11`} disabled={!!busy} onClick={() => void act()}>Check again</button>}
+    </div>
+  );
+  const packetLinks = !signing && review && packet && (
+    <div className={`${css.decisionActions} ${css.packetActions}`}>
+      {(besideDecision && openPage) || (stale && awaitingSignOff) ? null : review.access.gift ? (
+        <button type="button" className={viewed || closed ? css.textButton : css.primary} ref={readButton} aria-expanded={!!openPage} aria-disabled={!!busy || !!openPage}
+          aria-controls={openPage ? `${controlId}-packet` : undefined}
+          onClick={() => { if (!busy && !openPage) void readPacket(packet.id); }}>{viewed ? "Read packet again" : "Read review packet"}</button>
+      ) : <a className={css.secondary} href={`${url}?file=html`} target="_blank" rel="noreferrer">Read review packet</a>}
+      {busy === "packet" && <p role="status" className={css.inspectorMeta}>Opening packet…</p>}
+      {error?.packetLoad && <p role="alert" className={css.errorText}>{error.text}</p>}
+      {openPage && !besideDecision && (phone ? (
+        <dialog ref={packetDialog} id={`${controlId}-packet`} aria-label={packetTitle}
+          className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-0 bg-white p-0 open:grid"
+          onCancel={(event) => { event.preventDefault(); closePacket(); }}>
+          <div className="flex justify-end border-b px-3 py-2">
+            <button type="button" ref={closeButton} className={`${css.secondary} min-h-11 min-w-11 shrink-0`} onClick={closePacket}>Close packet</button>
+          </div>
+          {packetFrame}
+          {/* She decides without leaving the reader (Kevin, 30 Nov 2026). Reject opens its reason step in this bar. */}
+          {awaitingSignOff && !stale && (
+            <div className={css.readerBar}>
+              {barNote && <p className={css.barNote}>{barNote}</p>}
+              <div className={css.signOffActions} data-rejecting={rejecting ? "" : undefined}>{actions("bar")}</div>
+            </div>
+          )}
+        </dialog>
+      ) : (
+        <div className={css.packetPanel} id={`${controlId}-packet`}>
+          <button type="button" className={css.secondary} onClick={closePacket}>Close packet</button>
+          {packetFrame}
         </div>
-      </div>
-      {!preview && busy === "sign" && <p role="status" className={css.inspectorMeta}>Saving sign-off…</p>}
+      ))}
+      {/* The files of an old packet are not served, so the link is not drawn. */}
+      {!stale && <a className={css.secondary} href={`${url}?file=zip`} aria-label="Download files (packet and attachments)">Download files</a>}
     </div>
   );
   return (
     <section className={signing ? css.finalReview : `${css.inspectorSection} ${css.finalReview}`} id={`review-${id}`} aria-label={signing ? "Contract signing" : "Final hiring review"}
-      data-inline={besideDecision ? "" : undefined}>
+      data-inline={besideDecision ? (openPage || (awaitingSignOff && !stale && !error?.packetLoad) ? "" : "alone") : undefined}>
       {!signing && !hideHeading && <h3 className={css.inspectorHeading}>Final hiring review</h3>}
+      {/* The evidence comes first in the reading and tab order; CSS puts it on the left and her decision in a narrow right column. */}
+      {/* The packet holds nine tab stops. A keyboard user goes past them to Hire with one key. */}
+      {besideDecision && openPage && awaitingSignOff && !blockedCard && (
+        <a className={css.skipDecision} href={`#review-${id}`} onClick={(event) => {
+          event.preventDefault();
+          const hireButton = approveButton.current;
+          (hireButton && !hireButton.disabled ? hireButton : decision.current)?.focus();
+        }}>Skip to the decision</a>
+      )}
+      {besideDecision && openPage && <div className={css.inlinePacket} id={`${controlId}-packet`}>{packetFrame}</div>}
       {!review && !error && (autoLoad || busy
         ? <p className={css.inspectorMeta} role="status">Loading the review…</p>
         : <button type="button" className={css.secondary} onClick={() => void act()}>{signing ? "Check contract signing" : "Open final review"}</button>)}
-      {(awaitingSignOff || stale) && packet && <>
-        {pauseReason && <p id={pauseReason} className={css.reviewStatus}>{pausedStatus}</p>}
-        <p id={ready ? undefined : instruction} className={ready ? `${css.reviewStatus} ${css.reviewReady}` : css.inspectorMeta} role="status">{stale ? (review?.packetValid === null ? "Could not check the packet just now." : "Evidence changed. Ask Kevin for a new packet.")
-          : ready ? "Ready for sign-off." : sharedBlock ?? (viewed && error?.retry ? "Retry the review check to unlock sign-off." : "Read the packet to unlock sign-off.")}</p>
-        {ready && <p id={instruction} className="sr-only">Approve, or write a note and reject.</p>}
-        {stale && <button type="button" ref={retryButton} className={`${css.primary} mt-2.5 min-h-11 min-w-11`} disabled={!!busy} onClick={() => void act()}>Check again</button>}
-      </>}
-      {!signing && review && packet && (
-        <div className={`${css.decisionActions} ${css.packetActions}`}>
-          {besideDecision && openPage ? null : review.access.gift ? (
-            <button type="button" className={viewed || closed ? css.textButton : css.primary} ref={readButton} disabled={stale && awaitingSignOff} aria-expanded={!!openPage} aria-disabled={!!busy || !!openPage || (stale && awaitingSignOff)}
-              aria-controls={openPage ? `${controlId}-packet` : undefined}
-              onClick={() => { if (!busy && !openPage) void readPacket(packet.id); }}>{viewed ? "Read packet again" : "Read review packet"}</button>
-          ) : <a className={css.secondary} href={`${url}?file=html`} target="_blank" rel="noreferrer">Read review packet</a>}
-          {busy === "packet" && <p role="status" className={css.inspectorMeta}>Opening packet…</p>}
-          {error?.packetLoad && <p role="alert" className={css.errorText}>{error.text}</p>}
-          {openPage && !besideDecision && (phone ? (
-            <dialog ref={packetDialog} id={`${controlId}-packet`} aria-label={packetTitle}
-              className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none grid-rows-[auto_minmax(0,1fr)] overflow-hidden border-0 bg-white p-0 open:grid"
-              onCancel={(event) => { event.preventDefault(); closePacket(); }}>
-              <div className="flex justify-end border-b px-3 py-2">
-                <button type="button" ref={closeButton} className={`${css.secondary} min-h-11 min-w-11 shrink-0`} onClick={closePacket}>Close packet</button>
-              </div>
-              {packetFrame}
-            </dialog>
-          ) : (
-            <div className={css.packetPanel} id={`${controlId}-packet`}>
-              <button type="button" className={css.secondary} onClick={closePacket}>Close packet</button>
-              {packetFrame}
-            </div>
-          ))}
-          {stale ? (
-            <button type="button" className={css.secondary} disabled aria-disabled="true" aria-label="Download files (packet and attachments)" aria-describedby={instruction}>Download files</button>
-          ) : <a className={css.secondary} href={`${url}?file=zip`} aria-label="Download files (packet and attachments)">Download files</a>}
-        </div>
-      )}
+      {(awaitingSignOff || stale) && packet && (blockedCard || <>
+        {/* Once she can decide, the buttons say so; the status stays for a screen reader. */}
+        <p id={instruction} className={ready ? "sr-only" : css.inspectorMeta} role="status">{ready ? "Packet read. Hire, or choose a reason and reject."
+          : viewed && error?.retry ? "Retry the check first." : "Read the packet first."}</p>
+      </>)}
+      {!besideDecision && packetLinks}
       {senderWaiting && <>
         <p className={css.reviewStatus} role="status">Sent to Gift. Waiting for her decision.</p>
         <details className={css.giftPreview}>
@@ -464,20 +580,20 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       )}
       {awaitingSignOff && (packet ? (
         // One decision panel (Mobbin: Deel, Aboard approval panels): the question, the offer, one primary button.
-        // Reject asks for its note only once chosen (Kevin, 30 Nov 2026: "make it more obvious", then "hill climb the UX").
-        decisionPanel(false)
+        // While the phone reader is open its bar holds the same buttons, so the panel behind it is not drawn twice.
+        !inReader && !blockedCard && decisionPanel(false)
       ) : <p>Waiting for the packet. <button type="button" className={css.secondary} disabled={!!busy} onClick={() => void act()}>Check again</button></p>)}
       <p ref={outcome} role="status" tabIndex={-1} className={css.receipt}>{closed && (stage === "hired" ? (review?.appointment
         ? `Contract signing booked for ${new Date(review.appointment).toLocaleString("en-GB", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" })} (Bangkok).`
-        : packet || signedStage ? (signedStage ? "Offer approved. The offer email is queued." : "Offer approved.") : "There is no contract booking on record.")
-        : stage === "rejected" ? (signedStage ? "Application rejected. The email is queued." : "Application rejected.") : "Application stopped.")}</p>
+        : packet || signedStage ? (signedStage ? signedReceipt("hired", emailWaits) : "Offer approved.") : "There is no contract booking on record.")
+        : stage === "rejected" ? (signedStage ? signedReceipt("rejected", emailWaits) : "Application rejected.") : "Application stopped.")}</p>
       {saved && !signedStage && <p role="status">Saved.</p>}
       {error && !error.packetLoad && <div role="alert" className={css.errorText}>
         <p>{error.text}</p>
         {error.retry && <button type="button" className={css.secondary} disabled={!!busy} onClick={() => void act()}>Retry</button>}
       </div>}
-      {/* After the decision in the reading and tab order; CSS puts it in the right column (critic review, round 13). */}
-      {besideDecision && openPage && <div className={css.inlinePacket} id={`${controlId}-packet`}>{packetFrame}</div>}
+      {/* Beside the packet, her decision comes before the file link. */}
+      {besideDecision && packetLinks}
     </section>
   );
 }
