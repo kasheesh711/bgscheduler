@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { AlertTriangle, Check, Clock, Search, X } from "lucide-react";
 import { arrivals, assessmentPaperResults, assessmentRows, bangkokDay, hireBlockers, LANES, laneOf, mockScore, paperCheckIsStale, paperScore, todayPaperTests, type AssessmentRow, type Lane, type PaperScore, type Verdict } from "@/lib/hiring/assessment-view";
@@ -945,7 +946,6 @@ export function AssessmentScreen({
   command,
   reload,
   busy,
-  active = true,
   now: fixedNow,
 }: {
   data: HiringData;
@@ -955,16 +955,15 @@ export function AssessmentScreen({
   command: Command;
   reload: Reload;
   busy: boolean;
-  active?: boolean;
   now?: Date;
 }) {
-  const [mode, setMode] = useState<"list" | "calendar">("list");
-  const [head, setHead] = useState("");
-  const [query, setQuery] = useState("");
-  const [lookup, setLookup] = useState<{ search: string; candidates: SearchCandidate[]; failed?: boolean } | null>(null);
-  const [resultView, setResultView] = useState<"recent" | "final" | "pending">("recent");
+  const [mode, setMode] = useKeptState<"list" | "calendar">("assessment.mode", "list");
+  const [head, setHead] = useKeptState("assessment.head", "");
+  const [query, setQuery] = useKeptState("assessment.query", "");
+  const [lookup, setLookup] = useKeptState<{ search: string; candidates: SearchCandidate[]; failed?: boolean } | null>("assessment.lookup", null);
+  const [resultView, setResultView] = useKeptState<"recent" | "final" | "pending">("assessment.resultView", "recent");
   const resultHeading = useRef<HTMLHeadingElement>(null);
-  const [openPaper, setOpenPaper] = useState<{ key: string; id: string } | null>(null);
+  const [openPaper, setOpenPaper] = useKeptState<{ key: string; id: string } | null>("assessment.openPaper", null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const minute = useMinute();
   const now = useMemo(() => fixedNow ?? new Date(minute * 60000), [fixedNow, minute]);
@@ -999,7 +998,7 @@ export function AssessmentScreen({
   const search = query.trim().normalize().toLowerCase();
   const demo = demoFetchInstalled();
   useEffect(() => {
-    if (!active || mode !== "list" || !search || demo) return;
+    if (mode !== "list" || !search || demo) return;
     const request = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
@@ -1015,7 +1014,7 @@ export function AssessmentScreen({
       window.clearTimeout(timer);
       request.abort();
     };
-  }, [active, demo, mode, search]);
+  }, [demo, mode, search, setLookup]);
   const searchResponse = lookup?.search === search ? lookup : null;
   const localMatches = search ? [...names.values()].filter((person) =>
     [person.name, person.email].some((value) => value?.normalize().toLowerCase().includes(search)),
@@ -1042,7 +1041,9 @@ export function AssessmentScreen({
   function closeVisit() {
     onSelectVisit(null);
     setOpenPaper(null);
-    if (opener.current?.isConnected) opener.current.focus();
+    // After a tab change the opener is gone: the visit's row button stands in for it.
+    const row = selectedVisit ? document.querySelector<HTMLElement>(`li[data-visit-key="${CSS.escape(selectedVisit)}"] button`) : null;
+    (opener.current?.isConnected ? opener.current : row)?.focus();
     opener.current = null;
   }
 
@@ -1108,7 +1109,7 @@ export function AssessmentScreen({
     const c = names.get(row.candidateId);
     const h = headName(row.headKey);
     return (
-      <li key={row.key} className={a.row} data-lane={lane === "late_scan" ? "scan" : lane} data-selected={selectedVisit === row.key ? "" : undefined}>
+      <li key={row.key} data-visit-key={row.key} className={a.row} data-lane={lane === "late_scan" ? "scan" : lane} data-selected={selectedVisit === row.key ? "" : undefined}>
         <span className={a.who}>
           <button type="button" className={a.name} onClick={(event) => openVisit(event.currentTarget, row.key)}>{c?.name ?? "Unknown candidate"}</button>
           <span className={a.sub} title={h ?? undefined}>{[row.subject, h && nick(h)].filter(Boolean).join(" · ")}</span>
@@ -1373,7 +1374,7 @@ export function AssessmentScreen({
           )}
         </section>
       </div>
-      {active && open && candidate && (
+      {open && candidate && (
         <AssessmentPanel
           key={open.key}
           candidate={candidate}

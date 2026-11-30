@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { KeptState, useKeptState } from "./kept-state";
 import { RESUME_TYPES } from "@/lib/hiring/model";
 import { universityName } from "@/lib/hiring/seek-view";
 import type { Command, HiringCandidate, HiringData } from "./dashboard";
@@ -77,19 +78,25 @@ export function ResumeDeck({
   command,
   busy,
   onClose,
+  keptKey = "deck",
 }: {
   data: HiringData;
   rows: HiringCandidate[];
   command: Command;
   busy: boolean;
   onClose: () => void;
+  /** Where the dashboard keeps this deck's choices over a tab change. */
+  keptKey?: string;
 }) {
   // The deck opens from a click, so it never renders on the server and can read the browser's kept marks at once.
-  const [choices, setChoices] = useState<Map<string, DeckChoice>>(() => new Map(readKept().map((id) => [id, "keep" as const])));
-  const [sending, setSending] = useState(false);
+  const [choices, setChoices] = useKeptState<Map<string, DeckChoice>>(`${keptKey}.choices`, () => new Map(readKept().map((id) => [id, "keep" as const])));
+  // A Confirm still running when the tab changed: the deck shows it as sending and takes its result when it ends.
+  const tabStore = useContext(KeptState);
+  const runKey = `${keptKey}.run`;
+  const [sending, setSending] = useState(() => !!tabStore?.get(runKey));
   const [failed, setFailed] = useState(0);
   // The revision of each card when HR rejected it. A record that changed since then is refused by the server.
-  const [seen, setSeen] = useState<Map<string, number>>(new Map());
+  const [seen, setSeen] = useKeptState<Map<string, number>>(`${keptKey}.seen`, () => new Map());
   const deck = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   // Two marks, about 60 ms apart, of where the pointer was: the speed at release is not one noisy sample.
@@ -132,15 +139,37 @@ export function ResumeDeck({
   const confirm = async () => {
     const list = rejected;
     if (!window.confirm(`Stop ${list.length} candidate${list.length === 1 ? "" : "s"}? Nothing is sent to them, they leave every queue, and a booked call is cancelled. This cannot be undone here.`)) return;
+    const run = (async () => {
+      const done = new Set<string>();
+      for (const candidate of list)
+        if (await command(rejectCommand({ ...candidate, revision: seen.get(candidate.id) ?? candidate.revision }))) done.add(candidate.id);
+      // A refused Stop goes back to the cards, so HR sees the record as it is now before a new choice.
+      const current = (tabStore?.get(`${keptKey}.choices`) as Map<string, DeckChoice> | undefined) ?? choices;
+      const next = new Map([...current].filter(([id, choice]) => choice === "keep" && !done.has(id)));
+      tabStore?.set(`${keptKey}.choices`, next);
+      tabStore?.delete(runKey);
+      return { next, failed: list.length - done.size };
+    })();
+    tabStore?.set(runKey, run);
     setSending(true);
-    const done = new Set<string>();
-    for (const candidate of list)
-      if (await command(rejectCommand({ ...candidate, revision: seen.get(candidate.id) ?? candidate.revision }))) done.add(candidate.id);
-    // A refused Stop goes back to the cards, so HR sees the record as it is now before a new choice.
-    setChoices((current) => new Map([...current].filter(([id, choice]) => choice === "keep" && !done.has(id))));
-    setFailed(list.length - done.size);
+    const result = await run;
+    setChoices(result.next);
+    setFailed(result.failed);
     setSending(false);
   };
+  useEffect(() => {
+    const run = tabStore?.get(runKey) as Promise<{ next: Map<string, DeckChoice>; failed: number }> | undefined;
+    if (!run || !sending) return;
+    let live = true;
+    void run.then((result) => {
+      if (!live) return;
+      setChoices(result.next);
+      setFailed(result.failed);
+      setSending(false);
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a run that was going when this deck mounted
+  }, []);
   const locked = busy || sending || flying;
 
   /** The card follows the pointer through two CSS numbers, so a drag draws no React frame and no PDF again. */

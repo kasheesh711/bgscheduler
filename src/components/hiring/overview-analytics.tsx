@@ -1,13 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, type ReactNode } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
-import { bookingKnownAt, buildFunnel, cohortWindow, CLOSED_STAGES, FUNNEL_STEPS, roundTo, STEP_TIMING, type FunnelReport, type FunnelStep, type GroupFunnel } from "@/lib/hiring/funnel";
+import { bookingKnownAt, cohortWindow, CLOSED_STAGES, FUNNEL_STEPS, roundTo, STEP_TIMING, type FunnelReport, type FunnelStep, type GroupFunnel } from "@/lib/hiring/funnel";
 import { buildGems, schoolStrength, type Gem, type GemKind } from "@/lib/hiring/gems";
 import { buildNextEmails, type EmailKind, type NextEmail } from "@/lib/hiring/next-emails";
 import { currentStageRows, OverviewPriorities } from "./overview-priorities";
 import type { CapacityReport } from "@/lib/hiring/capacity";
 import { ZONE } from "@/lib/hiring/model";
+import { campaignNames } from "@/lib/hiring/seek-view";
 import { groupOptions, pickGroup } from "./funnel-panel";
 import type { HiringData } from "./dashboard";
 import css from "./overview-analytics.module.css";
@@ -25,19 +27,27 @@ const dateLabel = (date: string) => formatInTimeZone(new Date(date), ZONE, "d MM
 export function OverviewAnalytics({
   data,
   now,
+  funnel: report,
   capacity,
   onShow,
   onOpen,
+  onPaperTest,
+  children,
 }: {
   data: HiringData;
   now: Date;
+  /** buildFunnel(data, now), built once by the dashboard for the Overview. */
+  funnel: FunnelReport;
   capacity: CapacityReport | null;
   onShow: Show;
   onOpen: (id: string) => void;
+  onPaperTest?: () => void;
+  /** The candidate table, drawn right under the pipeline chart. */
+  children?: ReactNode;
 }) {
-  const report = useMemo(() => buildFunnel(data, now), [data, now]);
   const stages = useMemo(() => currentStageRows(data, report, now), [data, report, now]);
-  const [group, setGroup] = useState("all");
+  const [more, setMore] = useKeptState("overview.more", false);
+  const [group, setGroup] = useKeptState("overview.group", "all");
   const value = pickGroup(report, group);
   const g = report.groups[value];
   const cohort = cohortWindow(report, value);
@@ -66,11 +76,12 @@ export function OverviewAnalytics({
   const paused = !data.config.enabled || !data.config.deliveryEnabled;
   const scoreOf = useMemo(() => new Map(data.candidates.map((c) => [c.id, c.profileScore])), [data]);
   return (
-    <div className={css.board}>
-      <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} />
-      <details className={css.moreDetails}>
+    <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} frame={css.board}
+      onOpen={onOpen} onShow={onShow} onPaperTest={onPaperTest} after={
+      <details className={css.moreDetails} open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
       <summary>Pipeline details, send queues and candidate groups</summary>
-      <div className={css.detailGrid}>
+      {/* Drawn when opened, so the closed section holds no nodes. */}
+      {more && <div className={css.detailGrid}>
       <Pulse data={data} report={report} stages={stages} now={now} onShow={onShow} />
       <div className={`${css.col} ${css.colA}`}>
       <section className={`${css.card} ${css.stages}`} aria-labelledby="ov-stage-detail">
@@ -128,9 +139,9 @@ export function OverviewAnalytics({
         <Emails rows={emails} scoreOf={scoreOf} pass={data.config.profileThreshold} now={now} workerLate={workerLate} onOpen={onOpen} onShow={onShow} />
       </section>
       </div>
-      </div>
+      </div>}
       </details>
-    </div>
+    }>{children}</OverviewPriorities>
   );
 }
 
@@ -178,7 +189,7 @@ function Pulse({ data, report, stages, now, onShow }: { data: HiringData; report
   return (
     <div className={css.pulse}>
       <div className={css.total}>
-        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns{report.capped ? " · newest only, counts can be low" : ""}</span>
+        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns: SEEK {campaignNames(data.config.seekJobs)} · Threshold {data.config.profileThreshold}/100{report.capped ? " · latest updated only, counts can be low" : ""}</span>
       </div>
       <p className={css.basis}>Counts use all loaded candidates at {dateLabel(report.now)}. Open and Offer stage use all candidates as the denominator. Score uses scored candidates. Score left counts open candidates out of those who met the threshold. Confirmed overdue uses candidates with a dated event and an active wait limit. {undated} have no dated event for that limit.</p>
       {items.map((item) => (
@@ -342,8 +353,8 @@ const LIMIT: Record<string, string> = { perDay: "daily limit", perWeek: "weekly 
 
 /** Bars per day (stacked by email kind, one scale) over the send list. A day bar filters the list. */
 function Emails({ rows, scoreOf, pass, now, workerLate, onOpen, onShow }: { rows: NextEmail[]; scoreOf: Map<string, number | null>; pass: number; now: Date; workerLate: boolean; onOpen: (id: string) => void; onShow: Show }) {
-  const [day, setDay] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
+  const [day, setDay] = useKeptState<string | null>("overview.emails.day", null);
+  const [all, setAll] = useKeptState("overview.emails.all", false);
   const key = (d: Date) => formatInTimeZone(d, ZONE, "yyyy-MM-dd");
   const days = Array.from({ length: 7 }, (_, i) => key(new Date(now.getTime() + i * DAY)));
   const colOf = (r: NextEmail) => (!r.at ? "wait" : days.includes(key(r.at)) ? key(r.at) : "later");
@@ -500,7 +511,7 @@ const GEM_KINDS = Object.keys(GEM) as GemKind[];
 /** Profile score against school strength. Gems are coloured by group; the shaded box is "strong school, under pass". */
 function Gems({ data, observedAt, gems, onShow, onOpen }: { data: HiringData; observedAt: string; gems: Record<GemKind, Gem[]>; onShow: Show; onOpen: (id: string) => void }) {
   const pass = data.config.profileThreshold;
-  const [showPoints, setShowPoints] = useState(false);
+  const [showPoints, setShowPoints] = useKeptState("overview.gems.points", false);
   const kindOf = new Map<string, GemKind>();
   for (const kind of GEM_KINDS) for (const gem of gems[kind]) kindOf.set(gem.id, kind);
   const dots = useMemo(

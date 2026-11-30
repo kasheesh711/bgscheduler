@@ -2,6 +2,7 @@ import { parseISO } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { profileGate } from "./insights";
 import type { LimitName, QueueHold } from "./limits";
+import type { ListAssessment } from "./list-candidate";
 import { ZONE, type HiringConfig, type PreScreen, type Stage } from "./model";
 import { supportedVisitSubjects, topHiringSubject, visitSubject, type PreScreenAssessment } from "./scoring";
 
@@ -186,7 +187,7 @@ function limitText(hold: QueueHold, config: HiringConfig) {
 type HoldCandidate = Parameters<typeof profileGate>[0] & {
   stage: Stage;
   preScreen: PreScreen | null;
-  preScreenAssessment: Pick<PreScreenAssessment, "subjects"> | null;
+  preScreenAssessment: Pick<ListAssessment<PreScreenAssessment>, "subjects"> | null;
 };
 /**
  * Why a candidate has not been sent anything yet, from data the dashboard already has. `short` fits a table cell,

@@ -41,7 +41,7 @@ const data = (patch = {}) =>
     ...patch,
   }) as unknown as HiringData;
 const screen = (d = data()) =>
-  renderToStaticMarkup(<CallsScreen data={d} extras={new Map()} holds={new Map()} onOpenRecord={() => {}} command={async () => true} busy={false} />);
+  renderToStaticMarkup(<CallsScreen data={d} extras={new Map()} holds={new Map()} onOpenRecord={() => {}} command={async () => true} busy={false} loadedAt={Date.now()} />);
 
 describe("CallsScreen", () => {
   it("shows the first-use hint only when there is a row to call", () => {
