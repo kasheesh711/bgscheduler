@@ -154,6 +154,12 @@ export async function saveSettings(
       409,
       "Connect the organizer's Google Calendar before enabling messages.",
     );
+  // An office ad in the tutor list would be imported, scored and emailed as tutors (staff hiring design, 30 Nov 2026).
+  const jobIds = config.seekJobs.map((job) => job.jobId);
+  const [office] = jobIds.length
+    ? await db.select({ id: s.hiringStaffRoles.seekJobId }).from(s.hiringStaffRoles).where(inArray(s.hiringStaffRoles.seekJobId, jobIds))
+    : [];
+  if (office) throw new HiringError(409, `SEEK job ${office.id} is an office role in Staff hiring. A tutor ad cannot use it.`);
   return withDatabaseTransaction(db, async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext('hiring-settings'))`,

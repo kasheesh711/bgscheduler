@@ -355,7 +355,7 @@ describe("hiring decision boundaries", () => {
     expect(token).toHaveLength(50);
     expect(() => bookingToken("not-a-uuid", "mock", expiry, "test-secret")).toThrow();
     // Short links store the kind's position, so links already sent need this order (append only).
-    expect(tokenKindSchema.options).toEqual(["paper", "mock", "visit", "paper-visit", "two-day", "brief", "call", "contract", "onboarding", "paper-check", "retest"]);
+    expect(tokenKindSchema.options).toEqual(["paper", "mock", "visit", "paper-visit", "two-day", "brief", "call", "contract", "onboarding", "paper-check", "retest", "staff-interview"]);
     expect(readBookingToken(token, now, "test-secret")).toEqual({
       id: "00000000-0000-4000-8000-000000000001", kind: "mock", exp: expiry.getTime() / 1000,
     });
