@@ -1130,7 +1130,7 @@ const KNOWN_FAILURES = {
     reason: "HR screen reduced to the final review list on 24 Nov 2026 (no HR team); its résumé toggle and call queue changed.",
     error: /^locator\.click: Timeout[\s\S]*name: 'Show the résumé of Sample Kim'/ },
   "the hiring steps open the correct workspaces on desktop and phone": {
-    reason: "Steps part updated 30 Nov 2026 (5 short steps, one Menu) and passes; the offer part still expects the free-text offer screen replaced by standard letters on 24 Nov 2026 (#352) and needs an owner-confirmed rewrite.",
+    reason: "Steps part updated 30 Nov 2026 (5 short steps, one phone menu named after the open tab) and passes; the offer part still expects the free-text offer screen replaced by standard letters on 24 Nov 2026 (#352) and needs an owner-confirmed rewrite.",
     error: /waiting for getByText\(\/Sent Thu 19 Nov, 09:00\/\)/ },
   "the head and Gift screens render on phone and desktop": {
     reason: "Since 8c451f8a (24 Nov 2026) the wait state shows the score sheet first, so 'Check recommendation' is below the fold at 390 px. Owner to say if that is intended.",
@@ -1683,7 +1683,7 @@ try {
       await shot(page, `hiring-workflow-${width}`);
       if (width === 390) {
         assert.equal(await workflow.isVisible(), false);
-        assert.equal(await menu.textContent(), "Menu: step 1, Pre-screen form");
+        assert.equal(await menu.textContent(), "1 Pre-screen, hiring menu");
         await menu.press("Enter");
       }
       assert.ok(await workflow.evaluate((nav) => nav.scrollWidth <= nav.clientWidth));

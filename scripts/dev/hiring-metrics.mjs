@@ -496,9 +496,9 @@ async function findAction(page, kind, surface, content) {
       const target = kind === "tabChange" ? NEIGHBOUR[surface] : "Overview";
       const direct = await visible(page, `nav[aria-label="Hiring steps"] button, nav[aria-label="Hiring tools"] :is(a, button)`, target);
       if (direct) return { el: direct, label: target };
-      const menu = await visible(page, "summary", "Menu");
+      const menu = await visible(page, "summary", "hiring menu");
       if (!menu) return { reason: `No ${target} tab on screen.` };
-      return { el: page.locator(`details[open] :is(button, a)`).filter({ hasText: target }).first(), before: () => menu.click(), label: `${target} (from the Menu)` };
+      return { el: page.locator(`details[open] :is(button, a)`).filter({ hasText: target }).first(), before: () => menu.click(), label: `${target} (from the phone menu)` };
     }
     const tab = await visible(page, `${content} :is([role=tab], button[aria-pressed=false], [role=radio]):not(nav *)`);
     return tab ? { el: tab, label: (await tab.innerText()).slice(0, 40) } : { reason: "No tab, chip or mode button on this surface." };

@@ -56,8 +56,9 @@ function shortName(name: string): [string, string?] {
 const FLOW = ["#968aff", "#898af6", "#b998ee", "#cb84dd"]; // chart-palette
 
 /**
- * Hand-drawn flow in the style of the Hiring journey funnel (funnel-chart.tsx): one band per stage, its thickness the
- * real open count (never tapered), ribbons joining neighbours in pipeline order. Overdue fills the band's base in amber,
+ * Hand-drawn flow in the style of the Hiring journey funnel (funnel-chart.tsx): one band per stage, its thickness in
+ * proportion to the open count (never tapered) with a floor of 3 units of 100, so a stage of 1 to 3 candidates still shows;
+ * the numeral above each band is the exact count. Ribbons join neighbours in pipeline order. Overdue fills the band's base in amber,
  * undated sits above it in grey. Desktop draws stages left to right, the phone top to bottom.
  */
 function PipelineFlow({ stages, max, stalled }: { stages: ReturnType<typeof currentStageRows>; max: number; stalled?: ReturnType<typeof currentStageRows>[number] }) {
@@ -80,7 +81,7 @@ function PipelineFlow({ stages, max, stalled }: { stages: ReturnType<typeof curr
       {stages.map((s, i) => (s.overdue.length > 0 || (s.unknown > 0 && s.unknown < s.ids.length)) &&
         <span key={s.name} style={{ left: `${(i + .5) * 100 / n}%`, top: `${50 + size(s.ids.length) / 2}%` }}>
           {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
-          {s.unknown > 0 && s.unknown < s.ids.length && <small>{s.unknown}</small>}
+          {s.unknown > 0 && s.unknown < s.ids.length && <small><i className={css.undatedMark} />{s.unknown}</small>}
         </span>)}
     </div>
     <svg className={`${css.flow} ${css.wideOnly}`} viewBox={`0 0 ${n * 100} 100`} preserveAspectRatio="none" aria-hidden>
@@ -186,7 +187,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
     <div className={css.hero}>
       <header className={css.heroHead}>
         <h2 id="ov-now">Pipeline</h2>
-        {report.capped && <span className={css.tag}>First {PAYLOAD_ROW_CAP}</span>}
+        {report.capped && <span className={css.tag} title={`Only the ${PAYLOAD_ROW_CAP} most recently updated candidates are loaded; counts can be low.`}>Latest {PAYLOAD_ROW_CAP} updated</span>}
         <p className={css.legend} aria-hidden><span><i className={css.late} />Overdue</span>{undated > 0 && <span><i className={css.undated} />Undated</span>}</p>
         {!stalled && (gap
           ? <button type="button" className={css.heroButton} aria-label={`Check ${gap.name} staffing: ${count(gap.hire!, "tutor")} needed, ${gap.booked.length} booked`} onClick={event => inspectSubject(gap, event.currentTarget)}>Check {gap.name} <span aria-hidden>→</span></button>
@@ -204,7 +205,7 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
               <b className={css.num}>{s.ids.length}</b>
               <span className={css.sub} aria-hidden>
                 {s.overdue.length > 0 && <em>{s.overdue.length}</em>}
-                {s.unknown > 0 && s.unknown < s.ids.length && <small>{s.unknown}</small>}
+                {s.unknown > 0 && s.unknown < s.ids.length && <small><i className={css.undatedMark} />{s.unknown}</small>}
               </span>
             </button>
             {s === stalled && focus(css.wideOnly)}
@@ -219,12 +220,12 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
     <div className={css.panels}>
       <section className={css.panel} aria-labelledby="subject-coverage">
         <h3 id="subject-coverage">Staffing by subject</h3>
-        {capacity && <p className={css.note}>Need · {dateLabel(instant(capacity.from,0))}–{dateLabel(instant(capacity.to,0))}{capacity.stale && " · stale"}</p>}
+        <p className={css.note}>{capacity ? <>Need · {dateLabel(instant(capacity.from,0))}–{dateLabel(instant(capacity.to,0))}{capacity.stale && " · capacity stale"}</> : "Capacity unavailable"}</p>
         <StaffingChart rows={subjects.map(s => ({ subject: s.name, need: s.hire, booked: s.booked.length }))} />
         <table><thead><tr><th>Subject</th><th>Need</th><th>Applicants</th><th>Booked</th><th>Gap</th></tr></thead><tbody>
           {subjects.map(s => <tr key={s.name} data-gap={s === gap ? "" : undefined}>
             <th scope="row"><button type="button" onClick={event => inspectSubject(s, event.currentTarget)}>{s.name}</button></th>
-            <td>{s.hire ?? "Unknown"}</td>
+            <td title={s.hire === null ? (!capacity ? "Capacity unavailable" : capacity.stale ? "Capacity is stale" : "No measured need for this subject") : undefined}>{s.hire ?? "Unknown"}</td>
             <td><button type="button" aria-label={`${s.name}: ${s.applicants.length} applicants`} onClick={event => inspect({ title: `${s.name} applicants`, description: "Loaded candidates who list this subject, across all stages.", ids: s.applicants }, event.currentTarget)}>{s.applicants.length}</button></td>
             <td><button type="button" aria-label={`${s.name}: ${s.booked.length} booked candidates`} onClick={event => inspectSubject(s, event.currentTarget)}>{s.booked.length}</button></td>
             <td>{s.gap ?? "–"}</td>

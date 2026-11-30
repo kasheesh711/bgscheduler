@@ -184,7 +184,7 @@ function Pulse({ data, report, stages, now, onShow }: { data: HiringData; report
   return (
     <div className={css.pulse}>
       <div className={css.total}>
-        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns: SEEK {campaignNames(data.config.seekJobs)} · Threshold {data.config.profileThreshold}/100{report.capped ? " · newest only, counts can be low" : ""}</span>
+        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns: SEEK {campaignNames(data.config.seekJobs)} · Threshold {data.config.profileThreshold}/100{report.capped ? " · latest updated only, counts can be low" : ""}</span>
       </div>
       <p className={css.basis}>Counts use all loaded candidates at {dateLabel(report.now)}. Open and Offer stage use all candidates as the denominator. Score uses scored candidates. Score left counts open candidates out of those who met the threshold. Confirmed overdue uses candidates with a dated event and an active wait limit. {undated} have no dated event for that limit.</p>
       {items.map((item) => (

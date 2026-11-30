@@ -18,13 +18,14 @@
 .calm { color: var(--ink-soft); font-size: .85rem; }
 /* Desktop: one column per stage. Each column's button spans the label, numeral and count rows (subgrid); the flow is
    drawn across row 3 under the buttons, and the lit stage's action sits in row 5. */
-.stages { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); grid-template-rows: 2.5em auto clamp(96px, calc(100dvh - 500px), 410px) 0 auto; margin: 0; padding: 14px 0 0; list-style: none; }
+.stages { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); grid-template-rows: 2.5em auto clamp(96px, calc(100dvh - 660px), 250px) 0 auto; margin: 0; padding: 14px 0 0; list-style: none; }
 .stages > li { display: grid; grid-column: var(--i); grid-row: 1 / 6; grid-template-rows: subgrid; min-width: 0; }
 .stages > li[data-focus] { border-radius: 8px; background: #ffb86612; }
 .stages > .flowItem { position: relative; grid-column: 1 / -1; grid-row: 3; z-index: 1; pointer-events: none; }
 .flowLabels span { position: absolute; display: flex; gap: 6px; align-items: baseline; padding-top: 4px; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
 .flowLabels em, .sub em { color: var(--late); font-style: normal; font-weight: 650; font-size: 1rem; }
-.flowLabels small, .sub small { color: #c3bad3; font-size: .8rem; }
+.flowLabels small, .sub small { display: inline-flex; align-items: center; gap: 3px; color: #c3bad3; font-size: .8rem; }
+.undatedMark { width: 7px; height: 7px; border-radius: 1px; background: var(--undated); }
 .stage { display: grid; grid-row: 1 / 5; grid-template-rows: subgrid; justify-items: center; width: 100%; border-radius: 6px; color: inherit; text-align: center; }
 .stage:hover { background: #ffffff0f; }
 .stageName { grid-row: 1; align-self: end; padding: 0 4px; color: var(--ink-soft); font-size: .84rem; line-height: 1.15; overflow-wrap: anywhere; }
@@ -34,8 +35,8 @@
 .sub { grid-row: 4; display: none; gap: 8px; align-items: baseline; font-variant-numeric: tabular-nums; }
 .flow { display: block; width: 100%; height: 100%; }
 .focus { display: grid; justify-items: center; gap: 6px; padding: 2px 0 8px; }
-.wideOnly.focus { grid-row: 5; width: max-content; justify-self: center; padding-top: 10px; }
-.wideOnly.focus .heroButton { gap: 6px; padding: 6px 10px; font-size: .875rem; }
+.wideOnly.focus { grid-row: 5; justify-self: stretch; padding: 10px 4px 8px; }
+.wideOnly.focus .heroButton { justify-content: center; gap: 6px; width: 100%; padding: 6px 8px; font-size: .875rem; white-space: normal; text-align: center; line-height: 1.15; }
 .focus p { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; margin: 0; color: var(--ink-soft); font-size: .8rem; font-variant-numeric: tabular-nums; }
 .wideOnly .focusName { display: none; }
 .focusName { color: #ffd097; font-weight: 600; }
@@ -87,16 +88,16 @@
   .phoneOnly { display: block; }
   .focus.phoneOnly { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-top: 10px; padding: 6px 8px; border-radius: 8px; background: #ffb86612; }
   .focus p { justify-content: start; }
-  .stages { grid-template-columns: minmax(0, 7.4em) minmax(0, 1fr) auto 2.2em; grid-template-rows: none; grid-auto-rows: 44px; column-gap: 8px; padding-top: 6px; }
+  .stages { grid-template-columns: max-content minmax(40px, 1fr) auto 2.2em; grid-template-rows: none; grid-auto-rows: 44px; column-gap: 8px; padding-top: 6px; }
   .stages > li { grid-row: var(--i); grid-column: 1 / -1; grid-template-rows: none; grid-template-columns: subgrid; }
   .stages > .flowItem { grid-column: 2; grid-row: 1 / span var(--n); }
   .stage { grid-row: auto; grid-column: 1 / -1; grid-template-rows: none; grid-template-columns: subgrid; align-items: center; justify-items: start; text-align: left; }
-  .stageName { grid-row: 1; grid-column: 1; align-self: center; padding: 0; }
+  .stageName { grid-row: 1; grid-column: 1; align-self: center; padding: 0; white-space: nowrap; }
   .num { grid-row: 1; grid-column: 3; padding: 0; font-size: 1.6rem; justify-self: end; }
   .sub { display: flex; grid-row: 1; grid-column: 4; flex-direction: column; gap: 0; line-height: 1.1; }
   .stageName small { display: inline; margin-left: 4px; }
 }
-@media(max-width:400px) { .panel th,.panel td{padding:4px 3px;} .panel thead th{font-size:11px;} .panel tbody{font-size:12px;} .stages { grid-template-columns: minmax(0, 6.6em) minmax(0, 1fr) auto 2em; column-gap: 6px; } .stageName { font-size: .8rem; } }
+@media(max-width:400px) { .panel th,.panel td{padding:4px 3px;} .panel thead th{font-size:11px;} .panel tbody{font-size:12px;} .stages { grid-template-columns: max-content minmax(32px, 1fr) auto 2em; column-gap: 6px; } .stageName { font-size: .78rem; } }
 /* Chart colours for the light panels: the same lavender and amber as the dark pipeline, dark enough for a light card. */
 .priorities { --chart-1: oklch(0.58 0.15 285); --chart-2: oklch(0.72 0.15 65); --chart-3: oklch(0.6 0.03 300); }
 .chartSlot { min-height: 190px; }

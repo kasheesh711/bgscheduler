@@ -147,6 +147,8 @@ const TOOL_HINTS = { setup: "Scores, limits and messages", admin: "Prepare rooms
 /** Short labels for the one-row nav (Kevin, 30 Nov 2026). Each link and step keeps its full name as its accessible name. */
 const SHORT: Partial<Record<HiringView, string>> = { visitday: "Visits", prescreen: "Pre-screen", assessment: "Paper", mock: "Mock", review: "Review", offer: "Offer" };
 const REPORT_SHORT = { "current-funnel": "Funnel", "paper-results": "Papers", "ats-outcomes": "ATS" } as const;
+/** The accessible name holds the visible short label (WCAG 2.5.3): the full name alone when it contains it. */
+const nameFor = (short: string, full: string) => full.toLowerCase().includes(short.toLowerCase()) ? full : `${short}: ${full}`;
 
 function closeToolsMenu(menu: HTMLDetailsElement) {
   menu.open = false;
@@ -558,7 +560,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     switchView(name);
   };
   const workspaceLink = (name: HiringView, label: string, hint?: string, descriptionId?: string, short?: string) => (
-    <a key={name} href={`/hiring?view=${name}${demo ? "&demo=1" : ""}`} aria-label={label} title={short ? label : undefined}
+    <a key={name} href={`/hiring?view=${name}${demo ? "&demo=1" : ""}`} aria-label={short ? nameFor(short, label) : label} title={short ? label : undefined}
       aria-current={view === name ? "page" : undefined} aria-describedby={descriptionId} onClick={(event) => chooseWorkspace(event, name)}>
       {view === name && <span className={nav.activeMark} aria-hidden="true">✓</span>}
       <span>{short ?? label}{hint && <small id={descriptionId}>{hint}</small>}</span>
@@ -571,7 +573,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     <div className={`${nav.toolGroup} ${nav.reportGroup}`} role="group" aria-label="Hiring reports">
       {(["current-funnel", "paper-results", "ats-outcomes"] as const).map((report) =>
         <Link key={report} href={hiringReportHref(report, reportFrom)} prefetch={false} scroll={false}
-          aria-label={HIRING_REPORTS[report]} title={HIRING_REPORTS[report]}
+          aria-label={nameFor(REPORT_SHORT[report], HIRING_REPORTS[report])} title={HIRING_REPORTS[report]}
           target={newReportTab ? "_blank" : undefined} rel={newReportTab ? "noopener" : undefined}
           onNavigate={() => saveHiringScroll(scrollKey, surface.current)}>
           <span>{REPORT_SHORT[report]}</span>
@@ -601,7 +603,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               if (menu) closeToolsMenu(menu);
               switchView(name);
             }}
-              aria-label={VIEWS[name]} title={VIEWS[name]}>
+              aria-label={nameFor(SHORT[name] ?? VIEWS[name], VIEWS[name])} title={VIEWS[name]}>
               <span aria-hidden="true">{index + 1}</span>
               {SHORT[name] ?? VIEWS[name]}
             </button>
@@ -615,7 +617,6 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     <nav className={nav.tools} aria-label="Hiring tools">
       {workspace}
       {!demo && reportLinks}
-      {workflow}
       <ToolsMenu className={nav.moreTools} panelClass={nav.moreItems}
         label={view === "setup" ? <>More tools <span className={nav.activeTool}>· {VIEWS.setup}</span></> : "More tools"}>
         {staffTools(false)}
@@ -638,8 +639,10 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           <h1 className={css.title}>
             {giftReview ? VIEWS[view] : <>Tutor <em>hiring</em></>}
           </h1>
-          {/* Always one line, so the tabs below do not move down when the data arrives. */}
-          {!giftReview && !compactQueue && !(view === "overview" && data) && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
+          {/* Always one line, so the tabs below do not move down when the data arrives. The Overview's line holds only what
+              is paused (or a blank), drawn before and after the data arrives. */}
+          {view === "overview" && !role ? <p className={`${css.subtitle} ${css.pausedLine}`}>{paused || "\u00a0"}</p>
+          : !giftReview && !compactQueue && <p className={role ? css.subtitle : `${css.subtitle} ${css.statusSubtitle}`}>
             {role ? (
               view === "heads" && data?.viewerHead ? nickname(headName(data.viewerHead, data.tutors)) : view === "heads" && head ? "My list" : VIEWS[view]
             ) : data ? (
@@ -652,7 +655,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
               "\u00a0"
             )}
           </p>}
-          {!role && !giftReview && paused && <p className={view === "overview" ? `${css.subtitle} ${css.pausedLine}` : compactQueue ? css.subtitle : css.mobileStatus}>{paused}</p>}
+          {!role && !giftReview && paused && view !== "overview" && <p className={compactQueue ? css.subtitle : css.mobileStatus}>{paused}</p>}
           {view !== "heads" && !compactQueue && data?.reviewAccess?.hr && <Link className="mt-2 inline-block text-sm underline underline-offset-4" href="/hiring/onboarding">Tutor onboarding and Experts access</Link>}
         </div>
         {view === "overview" && data && <button type="button" className={css.findCandidate} aria-label="Find candidate" title="Find candidate" onClick={() => {
@@ -660,21 +663,6 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           input?.focus({ preventScroll: true });
           input?.scrollIntoView({ block: "center", inline: "nearest" });
         }}><Search aria-hidden size={18} /></button>}
-        {/* The phone menu sits in the title row: one control for tabs, reports and steps (Kevin, 30 Nov 2026). */}
-        {!role && !giftReview && (view !== "review" || loaded) && <div className={nav.mobileBar}>
-          <ToolsMenu className={`${nav.mobile} ${css.stepMenu}`} panelClass={nav.phonePanel} review={view === "review"}
-            label={<span className={nav.mobileLabel}>Menu<span className="sr-only">: {step ? `step ${step}, ` : ""}{VIEWS[view]}</span></span>}>
-            <nav className={nav.tools} aria-label="Hiring tools">
-              {workspace}
-              {!demo && reportLinks}
-              <div className={nav.phoneStaff} role="group" aria-label="More tools">
-                <span className={nav.groupLabel} aria-hidden="true">More tools</span>
-                {staffTools(true)}
-              </div>
-            </nav>
-            {workflow}
-          </ToolsMenu>
-        </div>}
         <div role="status" className={css.notice}>
           {/* Rules and setup shows these beside its Save button, where they are in view. */}
           {view === "setup" || prescreen ? "" : notice}
@@ -698,8 +686,23 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           </>
         )}
       </header>
-      {!role && <header className={`${nav.toolsBar} ${demo || view === "setup" ? "" : nav.stickyTools}`} data-layout={toolsLayout} data-empty-mobile="">
-        <div className={nav.desktop}>{tools}</div>
+      {!role && <header className={`${nav.toolsBar} ${demo || view === "setup" ? "" : nav.stickyTools}`} data-layout={toolsLayout} data-empty-mobile={giftReview || (view === "review" && !loaded) ? "" : undefined}>
+        <div className={nav.desktop}>{tools}{workflow}</div>
+        {/* Phone: one sticky control, named after the open tab, holds the tabs, reports and steps (Kevin, 30 Nov 2026). */}
+        {!giftReview && (view !== "review" || loaded) && <div className={nav.mobileBar}>
+          <ToolsMenu className={`${nav.mobile} ${css.stepMenu}`} panelClass={nav.phonePanel} review={view === "review"}
+            label={<span className={nav.mobileLabel}>{step ? `${step} ` : ""}{SHORT[view] ?? VIEWS[view]}<span className="sr-only">, hiring menu</span></span>}>
+            <nav className={nav.tools} aria-label="Hiring tools">
+              {workspace}
+              {!demo && reportLinks}
+              <div className={nav.phoneStaff} role="group" aria-label="More tools">
+                <span className={nav.groupLabel} aria-hidden="true">More tools</span>
+                {staffTools(true)}
+              </div>
+            </nav>
+            {workflow}
+          </ToolsMenu>
+        </div>}
       </header>}
       {view !== "hr" && view !== "heads" && view !== "offer" && view !== "prescreen" && !giftReview && PURPOSE[view] && (
         <p className={css.purpose}>{PURPOSE[view]}</p>

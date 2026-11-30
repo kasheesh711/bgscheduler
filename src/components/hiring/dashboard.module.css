@@ -874,10 +874,10 @@
   .alertRow { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 24px 0; }
   .alertRow > .alert { display: flex; flex: 1 1 280px; flex-wrap: wrap; align-items: center; column-gap: .3em; margin: 0; }
 }
-/* Phone: the title, the find button and the one Menu control share the title row. */
+/* Phone: the Overview's title and find button share one row; other tabs keep their wrapping header. */
 @media (max-width: 719px) {
-  .topbar { position: relative; z-index: 7; flex-wrap: nowrap; padding-inline: 16px; }
-  .topbar > div:first-child { flex: 1 1 0; }
+  .topbar:has(> .findCandidate) { flex-wrap: nowrap; padding-inline: 16px; }
+  .topbar:has(> .findCandidate) > div:first-child { flex: 1 1 0; }
 }
 @media (max-width: 359px) { .topbar .title { font-size: 26px; } .topbar { gap: 8px; } }
 @media (max-width: 760px) { .surface .alertLink { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0; } }
