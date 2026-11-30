@@ -1287,3 +1287,6 @@
 @media (max-width: 780px) { .queueTop .searchBox { max-width: none; } }
 /* 320: the three chart modes are icons (each keeps its name), so the title and modes share one row. */
 @media (max-width: 360px) { .modeWord { display: none; } .modeBar button { min-width: 44px; justify-content: center; padding: 0 10px; } .panelTitle { flex-wrap: nowrap; } }
+/* Filtered at intake is a fact, not an alert: paper, not orange. */
+.intakeStats button:first-child b, .scoreTag { color: var(--panel-text); }
+.mobileReview { color: var(--panel-text); }

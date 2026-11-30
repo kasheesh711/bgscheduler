@@ -10,15 +10,17 @@ import {
 } from "@/lib/hiring/funnel-journey";
 import styles from "./current-funnel.module.css";
 
+// Stages: one warm sand hue, light to deep in pipeline order (every step at least 3:1 on the ink ground).
+// Orange is kept for flags only, so no stage is orange.
 export const stageColors = [
-  "#968aff",
-  "#898af6",
-  "#b998ee",
-  "#cb84dd",
-  "#ffbc75",
-  "#ed89b2",
-  "#f79b93",
-  "#f6bb81",
+  "#f3efe8",
+  "#e0d6c6",
+  "#cdbea6",
+  "#b9a787",
+  "#a5916c",
+  "#917c57",
+  "#80704f",
+  "#74664f",
 ];
 export type ChartMode = "Funnel" | "Sankey" | "Mix";
 export function chartSubjects(person: FunnelPerson): string[] {
@@ -193,26 +195,30 @@ export function FunnelChart({ stages, highlight, onHighlight, onSelect, onDrop, 
 }
 
 // Keep each subject's color when candidate counts reorder the subjects.
+// Subjects: sixteen distinct hues, no purple and no orange (orange marks flags), handed out in legend order (largest
+// first) so neighbours alternate light and deep and never share a hue family; only one teal pair (Mathematics light,
+// English Literature deep) and one red (Physics). Greens, olives and browns sit far apart in lightness: lime and green,
+// deep olive; caramel and deep brown; gold. Every colour is at least 3:1 on the ink ground.
 const subjectColors: Record<string, string> = {
-  Mathematics: "#a092ff",
-  Physics: "#f3929e",
-  Chemistry: "#cc93e5",
-  Biology: "#efb87e",
-  "Computer Science": "#a9c5ff",
-  ICT: "#858bd9",
-  "EFL/ESL": "#d1b2ff",
-  "English Language": "#7fa8ff",
-  "English Literature": "#a5b9ed",
-  IELTS: "#ebabbf",
-  Economics: "#d5ce84",
-  "Business Studies": "#efac84",
-  Psychology: "#e7a6e0",
-  Geography: "#d3d8ab",
-  History: "#e7c1a4",
-  Thai: "#c3b3e8",
-  French: "#f5cab8",
-  "Art & Design Technology": "#f29fc6",
-  "Subject unknown": "#aaa4b6",
+  Mathematics: "#8fd3c7",
+  "EFL/ESL": "#c4925e",
+  "English Language": "#8fb4e8",
+  Physics: "#c04f4f",
+  Chemistry: "#dcef9a",
+  Economics: "#4d78b8",
+  "Computer Science": "#f2ecdf",
+  "English Literature": "#2f8a78",
+  Biology: "#f2b8c6",
+  "Business Studies": "#62762a",
+  Psychology: "#cfcfcf",
+  History: "#7a6449",
+  ICT: "#6ec0e8",
+  Thai: "#5f6f8f",
+  Geography: "#5fae6a",
+  French: "#e3c15a",
+  IELTS: "#9a9a9a",
+  "Art & Design Technology": "#d9c9a3",
+  "Subject unknown": "#7a7a7a",
 };
 const dropStages: Partial<Record<Milestone, FunnelStage>> = {
   Prescreen: "Pre-screen",
