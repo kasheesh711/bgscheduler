@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { requireHiringAdmin } from "@/lib/hiring/access";
 import { currentFunnel } from "@/lib/hiring/current-funnel";
+import { funnelView } from "@/lib/hiring/funnel-view";
 import { HiringError } from "@/lib/hiring/model";
 import { HiringReportNav } from "@/components/hiring/hiring-report-nav";
 import { CurrentFunnelWorkspace } from "@/components/hiring/current-funnel";
@@ -22,7 +23,7 @@ async function Workspace() {
     throw error;
   }
   const report = await currentFunnel(getDb());
-  return <CurrentFunnelWorkspace initial={report} fullAccess={(await auth())?.user?.allowedPages === null} />;
+  return <CurrentFunnelWorkspace initial={funnelView(report)} fullAccess={(await auth())?.user?.allowedPages === null} />;
 }
 export default function Page() {
   return (
