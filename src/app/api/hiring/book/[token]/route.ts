@@ -1,10 +1,13 @@
 import { after, NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
 import { subjectSchema } from "@/lib/hiring/model";
 import { hiringError, requireSameOrigin } from "@/lib/hiring/http";
 import { answerPreScreen, questionsOpen, bookCall, bookContract, contractView, bookInterview, bookingView, bookVisit, callView, visitView } from "@/lib/hiring/service";
 import { portfolioUploadHandler } from "@/lib/hiring/portfolio";
 import { readBookingToken } from "@/lib/hiring/tokens";
 import { deliverBookingMessages } from "@/lib/hiring/worker";
+import { bookStaff, staffView } from "@/lib/hiring/staff/booking";
+import { deliverStaffBooking } from "@/lib/hiring/staff/service";
 export const maxDuration = 120;
 const headers = {
   "Cache-Control": "private, no-store",
@@ -18,8 +21,13 @@ export async function GET(
   try {
     const { token } = await params;
     const kind = readBookingToken(token).kind;
-    if ((kind === "visit" || kind === "paper-visit" || kind === "two-day"))
-      return NextResponse.json(await visitView(token), { headers });
+    // Staff (office) interviews have their own tables and never reach the tutor flow.
+    if (kind === "staff-interview") return NextResponse.json(await staffView(token), { headers });
+    if (kind === "visit" || kind === "paper-visit" || kind === "two-day" || kind === "retest") {
+      // A retest link names its chosen subject in the query.
+      const pick = new URL(request.url).searchParams.get("subject");
+      return NextResponse.json(await visitView(token, undefined, undefined, pick ? subjectSchema.parse(pick) : undefined), { headers });
+    }
     if (kind === "contract")
       return NextResponse.json(await contractView(token), { headers });
     if (kind === "call")
@@ -41,8 +49,14 @@ export async function POST(
     requireSameOrigin(request);
     const { token } = await params;
     const kind = readBookingToken(token).kind;
-    const visit = kind === "visit" || kind === "paper-visit" || kind === "two-day";
+    const visit = kind === "visit" || kind === "paper-visit" || kind === "two-day" || kind === "retest";
     const body = await request.json();
+    if (kind === "staff-interview") {
+      const saved = await bookStaff(token, body);
+      after(() => deliverStaffBooking(getDb(), saved.id).catch((error) =>
+        console.error("Staff interview delivery failed", error instanceof Error ? error.name : "UnknownError")));
+      return NextResponse.json({ id: saved.id, start: saved.interviewStart?.toISOString(), end: saved.interviewEnd?.toISOString() }, { headers });
+    }
     // The token step of the portfolio upload, from the browser to private storage, while the questions are open.
     if (visit && body?.type === "blob.generate-client-token")
       return NextResponse.json(await portfolioUploadHandler(request, body, await questionsOpen(token)), { headers });

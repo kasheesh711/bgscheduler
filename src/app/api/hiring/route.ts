@@ -119,7 +119,7 @@ const command = z.discriminatedUnion("action", [
     .strict(),
   z
     .object({
-      action: z.enum(["advance", "paper_pass", "stop", "invite_onsite", "send_new_link", "cancel_visit", "mark_no_show", "bring_back"]),
+      action: z.enum(["advance", "paper_pass", "stop", "invite_onsite", "send_new_link", "cancel_visit", "mark_no_show", "bring_back", "send_retest_link", "withdraw_retest_link"]),
       id: z.uuid(),
       revision: z.number().int().nonnegative(),
       subjects: z.array(subjectSchema).max(18),

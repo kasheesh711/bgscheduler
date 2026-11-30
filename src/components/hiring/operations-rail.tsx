@@ -27,11 +27,12 @@ function Status({ label, value, good }: { label: string; value: string; good: bo
 }
 
 /** Shows on every view when automation is on and the Mac worker has gone quiet. */
-export function WorkerBanner({ enabled, workerAt, now }: { enabled: boolean; workerAt: Date | string | null; now?: Date }) {
+export function WorkerBanner({ enabled, workerAt, now, short }: { enabled: boolean; workerAt: Date | string | null; now?: Date; short?: boolean }) {
   const text = workerWarning(enabled, workerAt, now);
   return text ? (
     <p role="alert" className={css.alert}>
-      {text}
+      {/* Short form: the first sentence without "Automation is on, but the". */}
+      {short ? text.split(". ")[0].replace(/^Automation is on, but the worker/, "Worker").replace(/\.$/, "") : text}
     </p>
   ) : null;
 }

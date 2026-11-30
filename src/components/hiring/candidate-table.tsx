@@ -1,7 +1,8 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
-import { buildFunnel, STUCK_RULES, type FunnelInput } from "@/lib/hiring/funnel";
+import { memo, useDeferredValue, useEffect, useMemo, useRef } from "react";
+import { useKeptState } from "./kept-state";
+import { STUCK_RULES, type FunnelReport } from "@/lib/hiring/funnel";
 import { ACTIVE_STAGES, CRITERIA, RESULTS, STAGE_LABELS } from "@/lib/hiring/insights";
 import type { HiringConfig, Stage } from "@/lib/hiring/model";
 import { preScreenNote, visitText, type CandidateExtras } from "@/lib/hiring/status";
@@ -56,6 +57,166 @@ export function focusCandidateResults() {
   });
 }
 
+// About two screens of rows; the next batch draws long before the reader reaches the end.
+const ROWS_PER_DRAW = 50;
+
+type RowProps = {
+  /** aria-rowindex: the header is row 1. */
+  index: number;
+  c: HiringCandidate;
+  extra: CandidateExtras | undefined;
+  step: FunnelReport["byCandidate"][string] | undefined;
+  hold: { short: string; long: string[] } | undefined;
+  timing: string | undefined;
+  isReady: boolean;
+  clash: boolean;
+  isSelected: boolean;
+  threshold: number;
+  weights: HiringConfig["profileWeights"];
+  onSelect: (id: string) => void;
+  onOpenResume: (id: string) => void;
+};
+
+/** One row. Memoised, so opening a candidate or typing a search redraws only the rows that change. */
+const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, timing, isReady, clash, isSelected, threshold, weights, onSelect, onOpenResume }: RowProps) {
+  const rule = step && STUCK_RULES.find((r) => r.key === step.stageKey);
+  const flags = [
+    c.previouslyContacted && "Contacted",
+    !c.email && "No email",
+    !c.workRightsAnswer ? "Rights unknown" : !c.workRightsAccepted && "Rights not accepted",
+  ].filter(Boolean);
+  return (
+    <tr aria-rowindex={index} data-candidate-id={c.id} data-selected={isSelected ? "" : undefined} onClick={() => onSelect(c.id)}>
+      <td className={css.candidateCell}>
+        <button
+          type="button"
+          className={css.nameButton}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect(c.id);
+          }}
+        >
+          {c.name}
+        </button>
+        <span className={css.email}>{c.email || "Email needs review"}</span>
+        {timing && <small className={css.timingEvidence}>{timing}</small>}
+        <button
+          type="button"
+          className={css.inlineLink}
+          aria-label={`Résumé for ${c.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenResume(c.id);
+          }}
+        >Résumé</button>
+      </td>
+      <td className={c.stage === "stopped" ? css.mutedCell : undefined}>
+        {STAGE_LABELS[c.stage]}
+        {isReady && <span className={css.readyWord}>Ready</span>}
+        {step?.stuck && !step.importDateOnly && (
+          <span className={css.clashWord} title={`Over the ${rule?.days}-day rule for ${rule?.label}. ${rule?.why ?? ""}`}>
+            Stuck
+          </span>
+        )}
+        {/* The Visit column is hidden on a phone, so the marker sits here with the stage. */}
+        {clash && (
+          <span className={css.clashWord} title="The booked mock overlaps a Wise class, leave or sit-in. The app did not move the visit.">
+            Visit clash
+          </span>
+        )}
+        {/* The Pre-screen column is hidden on a phone, so its pill sits here. */}
+        {extra && (
+          <span className={`${css.pill} ${css.stagePill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>
+        )}
+        {hold && <span className={`${css.holdNote} ${css.stageHold}`}>{hold!.short}</span>}
+      </td>
+      <td>
+        {c.profileScore === null ? (
+          <span className={css.mutedCell}>Not scored</span>
+        ) : (
+          <span className={css.scoreCell}>
+            <span className={css.num}>{Math.round(c.profileScore * 10) / 10}</span>
+            <span className={css.scoreTrack} aria-hidden="true">
+              <span
+                className={c.profileScore >= threshold ? css.barPass : css.barBelow}
+                style={{ width: `${c.profileScore}%` }}
+              />
+              <i style={{ left: `${threshold}%` }} />
+            </span>
+          </span>
+        )}
+      </td>
+      <td className={`${css.wideOnly} ${css.num}`}>
+        {step && !step.importDateOnly ? `${Math.round(step.daysInStage * 10) / 10} d` : <span className={css.mutedCell}>Unknown</span>}
+      </td>
+      <td className={css.widestOnly} title={rule?.next}>{rule?.next ?? <span className={css.mutedCell}>–</span>}</td>
+      <td className={css.widestOnly} title={rule?.owner}>{rule?.owner ?? <span className={css.mutedCell}>–</span>}</td>
+      <td className={`${css.wideOnly} ${css.preCell}`}>
+        {extra && (
+          <>
+            <span className={`${css.pill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>
+            <span className={css.pillNote}>{preScreenNote(extra.pre)}</span>
+          </>
+        )}
+        {hold && (
+          <span className={css.holdNote} title={hold!.long.join(" ")}>
+            {hold!.short}
+          </span>
+        )}
+      </td>
+      <td className={`${css.wideOnly} ${css.xwide}`}>
+        {c.preScreenScore === null ? (
+          <span className={css.mutedCell}>–</span>
+        ) : (
+          <span className={css.num}>{Math.round(c.preScreenScore * 10) / 10}</span>
+        )}
+      </td>
+      <td className={`${css.wideOnly} ${extra?.visit ? "" : css.mutedCell}`}>
+        {extra?.visit ? visitText(extra.visit) : "–"}
+      </td>
+      <td className={css.wideOnly}>
+        {c.profileAssessment ? (
+          <span className={css.dots}>
+            {CRITERIA.map((id) => {
+              const result =
+                c.profileAssessment?.criteria.find((row) => row.id === id)?.result ?? RESULTS[3];
+              return (
+                <i
+                  key={id}
+                  className={RESULT_CLASS[result]}
+                  role="img"
+                  aria-label={`${CRITERION_LABELS[id]}: ${RESULT_LABELS[result]}`}
+                  title={`${CRITERION_LABELS[id]}: ${RESULT_LABELS[result]}`}
+                />
+              );
+            })}
+          </span>
+        ) : (
+          <span className={css.mutedCell}>–</span>
+        )}
+      </td>
+      <td className={`${css.wideOnly} ${css.xwide} ${css.truncate}`} title={c.universityAssessment?.name ?? undefined}>
+        {c.universityAssessment ? (
+          <>
+            {c.universityAssessment.name ?? "Not confirmed"}
+            <span className={css.points}>
+              {Math.round(c.universityAssessment.fraction * weights.prestige * 10) / 10}/{weights.prestige}
+            </span>
+          </>
+        ) : (
+          <span className={css.mutedCell}>–</span>
+        )}
+      </td>
+      <td className={`${css.wideOnly} ${css.truncate}`} title={c.subjects.join(", ")}>
+        {c.subjects.slice(0, 2).join(", ") || <span className={css.mutedCell}>–</span>}
+        {c.subjects.length > 2 && <span className={css.points}>+{c.subjects.length - 2}</span>}
+      </td>
+      <td className={`${css.wideOnly} ${css.xwide} ${css.mutedCell} ${css.truncate}`}>{flags.join(", ")}</td>
+      <td className={`${css.wideOnly} ${css.xwide} ${css.mutedCell}`}>{shortDate(c.updatedAt)}</td>
+    </tr>
+  );
+});
+
 export function CandidateTable({
   candidates,
   insights,
@@ -71,7 +232,7 @@ export function CandidateTable({
   selected,
   onSelect,
   onOpenResume = onSelect,
-  funnelData,
+  funnel,
 }: {
   candidates: HiringCandidate[];
   insights: Insights;
@@ -90,23 +251,19 @@ export function CandidateTable({
   onSelect: (id: string) => void;
   /** Opens the panel with the résumé viewer open. */
   onOpenResume?: (id: string) => void;
-  /** The /api/hiring payload: gives each row its days in stage and stuck mark, by the funnel board's rules. */
-  funnelData?: FunnelInput;
+  /** The funnel the dashboard built once from this data: each row's days in stage and stuck mark, by the board's rules. */
+  funnel?: FunnelReport;
 }) {
-  // "now" moves with each load of the data, as on the funnel board.
-  const pipeline = useMemo(
-    () => {
-      if (!funnelData) return {};
-      const now = insights.observedAt ? new Date(insights.observedAt) : new Date();
-      return buildFunnel(funnelData, now).byCandidate;
-    },
-    [funnelData, insights.observedAt],
-  );
-  const [tableTools, setTableTools] = useState({
+  const pipeline = useMemo(() => funnel?.byCandidate ?? {}, [funnel]);
+  // Rows drawn so far. Search, filters, sort and counts use every row; more rows draw as the list nears its end.
+  const [drawn, setDrawn] = useKeptState("overview.drawnRows", ROWS_PER_DRAW);
+  const scroller = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLTableRowElement>(null);
+  const [tableTools, setTableTools] = useKeptState("overview.tableTools", {
     query: "",
     sort: { key: "score" as SortKey, descending: true },
   });
-  const [findingTools, setFindingTools] = useState<{ ids: string[]; tools: typeof tableTools } | null>(null);
+  const [findingTools, setFindingTools] = useKeptState<{ ids: string[]; tools: typeof tableTools } | null>("overview.findingTools", null);
   const findingIds = onReturnFromFinding ? filter.ids : undefined;
   const tools = findingIds
     ? findingTools?.ids === findingIds ? findingTools.tools : { query: "", sort: tableTools.sort }
@@ -148,6 +305,24 @@ export function CandidateTable({
       return (x < y ? -1 : x > y ? 1 : 0) * (sort.descending ? -1 : 1);
     });
   }, [candidates, ready, extras, filter, deferred, sort, pipeline]);
+  const hasMore = rows.length > drawn;
+  useEffect(() => {
+    if (!hasMore || !more.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setDrawn((n) => n + ROWS_PER_DRAW);
+    }, { root: scroller.current, rootMargin: "0px 0px 600px 0px" });
+    observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [hasMore, drawn, setDrawn]);
+  // A new search, sort or filter starts again at the top. A data refresh or a return to the tab does not.
+  const shape = JSON.stringify([query, sort, filter]);
+  const drawnFor = useRef(shape);
+  useEffect(() => {
+    if (drawnFor.current === shape) return;
+    drawnFor.current = shape;
+    setDrawn(ROWS_PER_DRAW);
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [shape, setDrawn]);
 
   const tabs: [CandidateFilter["stage"], string, number][] = [
     ["all", "All", insights.total],
@@ -225,10 +400,10 @@ export function CandidateTable({
           </>
         )}
       </p>
-      <div className={css.tableScroll}>
-        <table className={css.table}>
+      <div ref={scroller} className={css.tableScroll}>
+        <table className={css.table} aria-rowcount={rows.length + 1}>
           <thead>
-            <tr>
+            <tr aria-rowindex={1}>
               {COLUMNS.map(([key, label]) => (
                 <th
                   key={key}
@@ -281,146 +456,16 @@ export function CandidateTable({
             </tr>
           </thead>
           <tbody>
-            {rows.map((c) => {
-              const extra = extras.get(c.id);
-              const step = pipeline[c.id];
-              const rule = step && STUCK_RULES.find((r) => r.key === step.stageKey);
-              const flags = [
-                c.previouslyContacted && "Contacted",
-                !c.email && "No email",
-                !c.workRightsAnswer ? "Rights unknown" : !c.workRightsAccepted && "Rights not accepted",
-              ].filter(Boolean);
-              return (
-                <tr key={c.id} data-selected={selected === c.id ? "" : undefined} onClick={() => onSelect(c.id)}>
-                  <td className={css.candidateCell}>
-                    <button
-                      type="button"
-                      className={css.nameButton}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelect(c.id);
-                      }}
-                    >
-                      {c.name}
-                    </button>
-                    <span className={css.email}>{c.email || "Email needs review"}</span>
-                    {filter.timingEvidence?.[c.id] && <small className={css.timingEvidence}>{filter.timingEvidence[c.id]}</small>}
-                    <button
-                      type="button"
-                      className={css.inlineLink}
-                      aria-label={`Résumé for ${c.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenResume(c.id);
-                      }}
-                    >Résumé</button>
-                  </td>
-                  <td className={c.stage === "stopped" ? css.mutedCell : undefined}>
-                    {STAGE_LABELS[c.stage]}
-                    {ready.has(c.id) && <span className={css.readyWord}>Ready</span>}
-                    {step?.stuck && !step.importDateOnly && (
-                      <span className={css.clashWord} title={`Over the ${rule?.days}-day rule for ${rule?.label}. ${rule?.why ?? ""}`}>
-                        Stuck
-                      </span>
-                    )}
-                    {/* The Visit column is hidden on a phone, so the marker sits here with the stage. */}
-                    {clashes.has(c.id) && (
-                      <span className={css.clashWord} title="The booked mock overlaps a Wise class, leave or sit-in. The app did not move the visit.">
-                        Visit clash
-                      </span>
-                    )}
-                    {/* The Pre-screen column is hidden on a phone, so its pill sits here. */}
-                    {extra && (
-                      <span className={`${css.pill} ${css.stagePill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>
-                    )}
-                    {holds.get(c.id) && <span className={`${css.holdNote} ${css.stageHold}`}>{holds.get(c.id)!.short}</span>}
-                  </td>
-                  <td>
-                    {c.profileScore === null ? (
-                      <span className={css.mutedCell}>Not scored</span>
-                    ) : (
-                      <span className={css.scoreCell}>
-                        <span className={css.num}>{Math.round(c.profileScore * 10) / 10}</span>
-                        <span className={css.scoreTrack} aria-hidden="true">
-                          <span
-                            className={c.profileScore >= threshold ? css.barPass : css.barBelow}
-                            style={{ width: `${c.profileScore}%` }}
-                          />
-                          <i style={{ left: `${threshold}%` }} />
-                        </span>
-                      </span>
-                    )}
-                  </td>
-                  <td className={`${css.wideOnly} ${css.num}`}>
-                    {step && !step.importDateOnly ? `${Math.round(step.daysInStage * 10) / 10} d` : <span className={css.mutedCell}>Unknown</span>}
-                  </td>
-                  <td className={css.widestOnly} title={rule?.next}>{rule?.next ?? <span className={css.mutedCell}>–</span>}</td>
-                  <td className={css.widestOnly} title={rule?.owner}>{rule?.owner ?? <span className={css.mutedCell}>–</span>}</td>
-                  <td className={`${css.wideOnly} ${css.preCell}`}>
-                    {extra && (
-                      <>
-                        <span className={`${css.pill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>
-                        <span className={css.pillNote}>{preScreenNote(extra.pre)}</span>
-                      </>
-                    )}
-                    {holds.get(c.id) && (
-                      <span className={css.holdNote} title={holds.get(c.id)!.long.join(" ")}>
-                        {holds.get(c.id)!.short}
-                      </span>
-                    )}
-                  </td>
-                  <td className={`${css.wideOnly} ${css.xwide}`}>
-                    {c.preScreenScore === null ? (
-                      <span className={css.mutedCell}>–</span>
-                    ) : (
-                      <span className={css.num}>{Math.round(c.preScreenScore * 10) / 10}</span>
-                    )}
-                  </td>
-                  <td className={`${css.wideOnly} ${extra?.visit ? "" : css.mutedCell}`}>
-                    {extra?.visit ? visitText(extra.visit) : "–"}
-                  </td>
-                  <td className={css.wideOnly}>
-                    {c.profileAssessment ? (
-                      <span className={css.dots}>
-                        {CRITERIA.map((id) => {
-                          const result =
-                            c.profileAssessment?.criteria.find((row) => row.id === id)?.result ?? RESULTS[3];
-                          return (
-                            <i
-                              key={id}
-                              className={RESULT_CLASS[result]}
-                              role="img"
-                              aria-label={`${CRITERION_LABELS[id]}: ${RESULT_LABELS[result]}`}
-                              title={`${CRITERION_LABELS[id]}: ${RESULT_LABELS[result]}`}
-                            />
-                          );
-                        })}
-                      </span>
-                    ) : (
-                      <span className={css.mutedCell}>–</span>
-                    )}
-                  </td>
-                  <td className={`${css.wideOnly} ${css.xwide} ${css.truncate}`} title={c.universityAssessment?.name ?? undefined}>
-                    {c.universityAssessment ? (
-                      <>
-                        {c.universityAssessment.name ?? "Not confirmed"}
-                        <span className={css.points}>
-                          {Math.round(c.universityAssessment.fraction * weights.prestige * 10) / 10}/{weights.prestige}
-                        </span>
-                      </>
-                    ) : (
-                      <span className={css.mutedCell}>–</span>
-                    )}
-                  </td>
-                  <td className={`${css.wideOnly} ${css.truncate}`} title={c.subjects.join(", ")}>
-                    {c.subjects.slice(0, 2).join(", ") || <span className={css.mutedCell}>–</span>}
-                    {c.subjects.length > 2 && <span className={css.points}>+{c.subjects.length - 2}</span>}
-                  </td>
-                  <td className={`${css.wideOnly} ${css.xwide} ${css.mutedCell} ${css.truncate}`}>{flags.join(", ")}</td>
-                  <td className={`${css.wideOnly} ${css.xwide} ${css.mutedCell}`}>{shortDate(c.updatedAt)}</td>
-                </tr>
-              );
-            })}
+            {rows.slice(0, drawn).map((c, i) => (
+              <CandidateRow key={c.id} index={i + 2} c={c} extra={extras.get(c.id)} step={pipeline[c.id]} hold={holds.get(c.id)}
+                timing={filter.timingEvidence?.[c.id]} isReady={ready.has(c.id)} clash={clashes.has(c.id)}
+                isSelected={selected === c.id} threshold={threshold} weights={weights} onSelect={onSelect} onOpenResume={onOpenResume} />
+            ))}
+            {hasMore && <tr ref={more} data-more-rows=""><td colSpan={14}>
+              <button type="button" className={`${css.secondary} ${css.moreRows}`} onClick={() => setDrawn((n) => n + ROWS_PER_DRAW)}>
+                Show more rows ({rows.length - drawn} left)
+              </button>
+            </td></tr>}
           </tbody>
         </table>
         {!rows.length && <p className={css.empty}>No candidates match these filters.</p>}

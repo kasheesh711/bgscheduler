@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { paperCheckView } from "@/lib/hiring/paper-check";
+import { bestPassMark, bestPercent, computeSheet } from "@/lib/hiring/marking-sheet";
 import { OVERRIDE_REASON_MIN } from "@/lib/hiring/model";
 import { tellHiringList } from "./brief";
 import { PdfPages } from "./pdf-pages";
@@ -10,17 +11,6 @@ import k from "./paper-check.module.css";
 
 type View = Awaited<ReturnType<typeof paperCheckView>>;
 type Outcome = "passed" | "rejected" | "held" | "none" | "check";
-
-/** The best level's percent, the same rule the server uses: one passed level is a pass. */
-function bestPercent(questions: View["questions"], marks: Record<string, string>) {
-  const levels = new Map<string, { scored: number; max: number; tried: boolean }>();
-  for (const q of questions) {
-    const level = levels.get(q.level) ?? { scored: 0, max: 0, tried: false };
-    const value = Number(marks[q.id]);
-    levels.set(q.level, { scored: level.scored + (Number.isFinite(value) ? value : 0), max: level.max + q.max, tried: level.tried || marks[q.id] !== "" });
-  }
-  return Math.max(0, ...[...levels.values()].filter((l) => l.tried && l.max > 0).map((l) => (l.scored / l.max) * 100));
-}
 
 const RESULT: Record<Outcome, string> = {
   passed: "Pass. The candidate goes on to mock teaching. Admin is told in LINE.",
@@ -96,9 +86,14 @@ export function PaperCheck({ view, token }: { view: View; token: string }) {
     const value = Number(marks[q.id]);
     return marks[q.id] === "" || !Number.isFinite(value) || value < 0 || value > q.max;
   });
-  const percent = Math.round(bestPercent(view.questions, marks) * 10) / 10;
-  const passes = view.passMark !== null && percent >= view.passMark;
-  const canOverride = view.passMark !== null && !passes && percent >= view.overrideFrom;
+  // The same sheet the server works out, so a required level (Mathematics: KS3 and IGCSE) counts here too.
+  const sheet = computeSheet({
+    questions: view.questions.map((q) => ({ ...q, marks: Number(marks[q.id]) || 0, attempted: marks[q.id] !== "", readable: true })),
+  }, new Map(view.rules), view.required);
+  const percent = Math.round(bestPercent(sheet) * 10) / 10;
+  const passMark = bestPassMark(sheet);
+  const passes = sheet.result === "passed";
+  const canOverride = passMark !== null && sheet.result === "not_passed" && percent >= view.overrideFrom;
   const overriding = canOverride && override;
   const reasonShort = overriding && reason.trim().length < OVERRIDE_REASON_MIN;
 
@@ -215,7 +210,7 @@ export function PaperCheck({ view, token }: { view: View; token: string }) {
         <div className={k.submit}>
           <p className={k.total} role="status">
             Score with these marks: <strong>{percent}%</strong>
-            {view.passMark !== null && <> — {passes ? "pass: goes on to mock teaching" : overriding ? "pass by your override: goes on to mock teaching" : "not passed: the candidate gets the rejection email"}</>}
+            {passMark !== null && <> — {passes ? "pass: goes on to mock teaching" : overriding ? "pass by your override: goes on to mock teaching" : "not passed: the candidate gets the rejection email"}</>}
           </p>
           {canOverride && (
             <div className={c.field}>
