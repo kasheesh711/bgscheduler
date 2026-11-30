@@ -159,8 +159,6 @@ Offline accuracy and latency work is generated into `docs/` by scripts, which ov
 
 - [docs/ai-scheduler-eval-latest.md](../ai-scheduler-eval-latest.md) — latest eval run, written by `scripts/evaluate-ai-scheduler.ts` (`npm run ai-scheduler:evaluate`, `package.json:23`). Cases come from the static fixture set [docs/ai-scheduler-eval-cases.json](../ai-scheduler-eval-cases.json) plus up to 100 regression cases mined from `edit` / `reject` feedback rows (`loadFeedbackCases`, `:216-272`; merged in `loadCases`, `:274-279`); each case is scored out of 10 and a parent-ready result with an unresolved ledger row or a forbidden tutor is flagged as a concern (`:210-211`).
 - [docs/ai-scheduler-model-comparison.md](../ai-scheduler-model-comparison.md) — model / reasoning-effort bake-off, written by `scripts/compare-ai-scheduler-models.ts` (`npm run ai-scheduler:compare-models`, `package.json:24`, output at `:170`).
-- [docs/ai-scheduler-audit-2026-05-20.md](../ai-scheduler-audit-2026-05-20.md), [docs/ai-scheduler-audit-2026-05-21.md](../ai-scheduler-audit-2026-05-21.md) — production accuracy audits of real runs against a 10-point rubric (the 05-21 pair is produced by `scripts/evaluate-ai-scheduler-2026-05-21.ts:944-949`).
-- [docs/ai-scheduler-replay-eval-2026-05-20.md](../ai-scheduler-replay-eval-2026-05-20.md), [docs/ai-scheduler-replay-eval-2026-05-21.md](../ai-scheduler-replay-eval-2026-05-21.md) — read-only replays of production runs against the current solver (`scripts/replay-ai-scheduler-runs.ts:644-653`).
 
 ## Open questions
 

@@ -2,8 +2,7 @@
 
 **Status: PR 2 removal controls are deployed in manual mode; live mode remains disabled pending owner verification (2026-10-01).**
 Wise removal remains manual until a labelled dummy-teacher probe succeeds and the owner enables
-`WISE_TEACHER_REMOVAL_VERIFIED` in Vercel production. Design:
-[spec](../superpowers/specs/2026-10-01-tutor-offboarding-design.md).
+`WISE_TEACHER_REMOVAL_VERIFIED` in Vercel production.
 
 ## Purpose
 
