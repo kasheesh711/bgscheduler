@@ -26,13 +26,15 @@ if (OUT === "--metrics") {
 const CLIMB_TIME = "2026-11-25T05:00:00Z";
 // The acceptance checks run on this clock (noon in Bangkok), so fixtures dated from "now" give the same screens at any hour.
 const ACCEPT_TIME = new Date("2026-11-29T05:00:00Z");
+// Each state: the page query, the line the head reads, and the main button that must be on the first screen of a phone.
 const BRIEF_STATES = [
-  // Heads can score during the mock since 24 Nov 2026 (8c451f8a); only the recommendation waits for the end.
-  ["wait", "Recommend after the mock ends.", "Check recommendation"],
+  // Heads score during the mock (&started=1 opens the sheet); only the decision waits for the end. The page looks again
+  // each minute, so the small "Check now" is no main action and has no first-screen rule (30 Nov 2026).
+  ["wait&started=1", "Decide after the mock ends.", null],
   ["checking", "Scores are being checked.", "Check again"],
   ["admin", "Ask BeGifted admin to check the scores.", null],
-  // The Yes button names final review since 24 Nov 2026 (no HR team, 22989bc6).
-  ["closed", "Scores are recorded. Ask admin to edit scores.", "Yes, send for final review"],
+  // One pair of words for every head since 30 Nov 2026: Hire and Reject.
+  ["closed", "Scores are recorded. Ask admin to edit scores.", "Hire"],
 ];
 
 const ENTRY = `
@@ -49,7 +51,7 @@ import { profileScore as scoreOf } from "@/lib/hiring/scoring";
 import { HiringDashboard } from "@/components/hiring/dashboard";
 import { HiringStaffPreview } from "@/components/hiring/staff-preview";
 import { BookingShell } from "@/components/hiring/booking";
-import { BriefShell, InterviewerBrief, ScheduleLink } from "@/components/hiring/brief";
+import { BriefGone, BriefShell, InterviewerBrief, ScheduleLink } from "@/components/hiring/brief";
 import { PaperCheck } from "@/components/hiring/paper-check";
 import { OFFER_LETTERS } from "@/lib/hiring/offer-letters";
 import type { OfferRow } from "@/lib/hiring/offer-rows";
@@ -371,10 +373,16 @@ if (me === "Gift") {
     { id: "gift-later", candidateId: "gift-later", kind: "mock", status: "confirmed", startTime: at(6, 13), endTime: at(6, 14), visitId: null, interviewerKey: "Gift", subjects: ["English Literature"] },
   );
   Object.assign(payload.briefPaths, { "gift-mock": "/hiring/brief/sample-token", "gift-later": "/hiring/brief/sample-token" });
+  // &giftPaper=1: a near-miss English Literature paper (Sample Mai) waits for Gift's own marks. Its row opens her paper check.
+  if (location.search.includes("giftPaper=1")) {
+    candidates.push(person("gift-paper", "Sample Mai", { seekApplicationId: null, stage: "onsite_booked", subjects: ["English Literature"] }));
+    (payload.paperChecks as unknown[]).push({ resultId: "pc-gift", candidateId: "gift-paper", subject: "English Literature", percent: 77.5, head: "Gift", done: false, path: "/hiring/paper-check/sample-token?me=Gift" });
+  }
 }
 // ?mockNow=1: Ek's mock (Reply Low) started ten minutes ago.
 if (location.search.includes("mockNow=1")) {
-  const live = (payload.bookings as { id: string; startTime: string; endTime: string }[]).find(({ id }) => id === "v2m");
+  // With ?me=Gift it is her own mock (Sample Vin) that is under way.
+  const live = (payload.bookings as { id: string; startTime: string; endTime: string }[]).find(({ id }) => id === (me === "Gift" ? "gift-mock" : "v2m"));
   if (live) Object.assign(live, { startTime: new Date(Date.now() - 600000).toISOString(), endTime: new Date(Date.now() + 3000000).toISOString() });
 }
 // Each row's brief shows that row's candidate: the fixture link carries the name, subject and mock time.
@@ -385,7 +393,8 @@ if (/roles=1/.test(location.search)) {
     const name = candidates.find((c) => c.id === booking?.candidateId)?.name;
     if (!booking || !name) continue;
     const when = new Date(booking.startTime).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
-    (payload.briefPaths as Record<string, string>)[id] = path + "?" + new URLSearchParams({ name, subject: booking.subjects[0] ?? "Mathematics", mock: when });
+    const started = new Date(booking.startTime).getTime() <= Date.now() && new Date(booking.endTime).getTime() > Date.now();
+    (payload.briefPaths as Record<string, string>)[id] = path + "?" + new URLSearchParams({ name, subject: booking.subjects[0] ?? "Mathematics", mock: when, ...(started ? { started: "1" } : {}), ...(me === "Gift" && booking.id.startsWith("gift-") ? { owner: "1" } : {}) });
   }
 }
 payload.config.paperPassRules = [{ subject: "Mathematics", level: "Key Stage 3", percent: 50 }, { subject: "Mathematics", level: "AS / A-Level", percent: 50 }, { subject: "Mathematics", level: "IB SL / HL", percent: 60 }];
@@ -487,9 +496,15 @@ if (GIFT && location.hash === "#review-r1") {
   (payload.headDecisions as unknown[]).unshift({ candidateId: "r2", decision: "reject", reason: "Other application.", head: "Kru Ek", draftProblem: null });
 }
 // ?live=1: Automation and Messages on, so sign-off is not blocked by a switch.
+// Without &live=1 both are off (the schema default): that is the "writes paused" state of Gift's final review
+// ("Hiring is paused (Automation and Messages off). Ask Kevin to turn both on."), for example ?roles=1&me=Gift&gift=1.
 if (location.search.includes("live=1")) Object.assign(payload.config, { enabled: true, deliveryEnabled: true });
 // An older application outside the dashboard window is still searchable.
 const archivedCandidate = person("a32378e9-4df7-48bb-9f1d-2e637e3ad3a2", "Sample Oraya", { email: "oraya@example.test" });
+// A switch on this page or, for a page in the Heads screen's frame, on the list round it.
+const sampleSwitch = (name: string) => (location.search + (window.parent !== window ? window.parent.location.search : "")).includes(name + "=1");
+// &failSend=1: the brief's scores and decision and the paper check's marks are refused (HTTP 503), for the error states.
+const failSend = () => new Response(JSON.stringify({ error: "Service unavailable" }), { status: 503 });
 const realFetch = window.fetch;
 (window as unknown as { posted: unknown[] }).posted = [];
 (window as unknown as { uploaded: unknown[] }).uploaded = [];
@@ -497,6 +512,8 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   // The Capacity tab reads its own payload, which this fixture does not hold.
   if (String(input).includes("capacity=1")) return capacityFixture ? new Response(JSON.stringify(capacityFixture)) : new Response(JSON.stringify({ error: "Not in this fixture." }), { status: 503 });
   const url = new URL(String(input), location.origin);
+  // &pdfFail=1: the résumé and the graded paper do not load (HTTP 500 from the server below), so the viewer shows its failure text.
+  if (sampleSwitch("pdfFail") && url.pathname.startsWith("/api/hiring/") && (url.pathname.endsWith("/resume") || url.pathname.endsWith("/paper"))) return realFetch(url.pathname + "?fail=1", init);
   if (url.pathname === "/api/hiring/contracts" && !url.searchParams.has("type")) {
     const templates = offerFixture.get("templates");
     if (templates === "retry") await new Promise((resolve) => setTimeout(resolve, 700));
@@ -533,8 +550,9 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   // The brief's files (résumé, paper, pdf.js runtime) come from the server; only the brief's sends are answered here.
   if (url.pathname.startsWith("/api/hiring/brief/sample-token/") && init?.method === "POST") {
+    if (sampleSwitch("failSend")) return failSend();
     if (url.pathname.endsWith("/rubric") && location.search.includes("sendFailed=1"))
-      return new Response(JSON.stringify({ error: "The scores were not saved. Try again." }), { status: 503 });
+      return new Response(JSON.stringify({ error: "The database did not answer." }), { status: 503 });
     const body = JSON.parse(String(init?.body ?? "{}"));
     (window as unknown as { posted: unknown[] }).posted.push(body);
     if (url.pathname.endsWith("/rubric")) {
@@ -546,11 +564,13 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   // The head's re-marked paper: pass at the fixture's 70% mark (four questions of 10).
   if (url.pathname === "/api/hiring/paper-check/sample-token" && init?.method === "POST") {
+    if (sampleSwitch("failSend")) return failSend();
     const body = JSON.parse(String(init.body));
     (window as unknown as { posted: unknown[] }).posted.push(body);
     const total = Object.values(body.marks as Record<string, number>).reduce((a, b) => a + b, 0);
     try { localStorage.setItem("fixture:paper-sent", "1"); } catch {}
-    return new Response(JSON.stringify({ outcome: total >= 28 ? "passed" : "rejected" }));
+    // Gift's paper: the pass mark is 80% (32 of 40), or her written override passes it.
+    return new Response(JSON.stringify({ outcome: total >= (GIFT_PAPER ? 32 : 28) || (GIFT_PAPER && body.override) ? "passed" : "rejected" }));
   }
   if (url.pathname === "/api/hiring/review/offer") {
     return new Response(JSON.stringify({ access: { hr: true, gift: false }, stage: "hired",
@@ -707,7 +727,7 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   return realFetch(input, init);
 }) as typeof fetch;
-// ?brief=open|wait|closed|checking|admin: the interviewer's public page from the LINE link, with synthetic data. &owner=1: Gift's own mock.
+// ?brief=open|wait|ended|closed|checking|admin: the interviewer's public page from the LINE link, with synthetic data. &owner=1: Gift's own mock.
 // The Heads screen opens the brief and the paper check in a frame, at their real paths.
 const briefState = new URLSearchParams(location.search).get("brief") ?? (location.pathname.startsWith("/hiring/brief/") ? "open" : null);
 const paperCheck = location.pathname.startsWith("/hiring/paper-check/");
@@ -716,15 +736,33 @@ const embed = location.search.includes("embed=1");
 if (!embed) { try { localStorage.removeItem("fixture:paper-sent"); localStorage.removeItem("fixture:rubric"); } catch {} }
 const PAPER_VIEW = { id: "pc1", name: "Sample Joy", subject: "Physics", head: "Kru Ek", aiPercent: 67.5, passMark: 70, mock: null, updatedAt: "2026-11-24T03:00:00.000Z", done: null, open: true,
   comment: "Good mechanics. Lost marks on units.", questions: [1, 2, 3, 4].map((n) => ({ id: String(n), level: "IGCSE / GCSE", max: 10, marks: n === 4 ? 6 : 7, reason: n === 4 ? "Wrong units in the final answer." : "Method and answer correct." })) };
+// /hiring/paper-check/sample-token?me=Gift: Gift's own paper check (the link of her &giftPaper=1 row): 77.5% against a pass mark of 80%, inside the 70% override window.
+const GIFT_PAPER = paperCheck && new URLSearchParams(location.search).get("me") === "Gift";
+if (GIFT_PAPER) Object.assign(PAPER_VIEW, { id: "pc-gift", name: "Sample Mai", subject: "English Literature", head: "Wanwisa (Gift) Montrikittiphant", aiPercent: 77.5, passMark: 80, overrideFrom: 70,
+  comment: "Clear reading of the poem. The essay has no close analysis.", questions: PAPER_VIEW.questions.map((q) => ({ ...q, marks: q.id === "4" ? 7 : 8, reason: q.id === "4" ? "No quotation to support the argument." : "Clear point with evidence." })) });
+// /hiring/brief/sample-token?brief=gone and /hiring/paper-check/sample-token?paper=gone: the link has ended (a HiringError on the server page).
+const gone = paperCheck ? new URLSearchParams(location.search).get("paper") === "gone" : briefState === "gone";
+// &brief=scored|hired|rejected: the mock has ended and the head's 14 scores are sent. scored: no decision yet (form open,
+// recommendation ready). hired and rejected: the decision is recorded, which closes the form; with &owner=1 Gift's Hire sent the offer.
+const briefDecision = briefState === "hired" ? "hire" : briefState === "rejected" ? "reject" : null;
+const briefScored = briefState === "scored" || !!briefDecision;
+// &brief=ended: the mock has ended and no scores are sent yet, so the head scores and then decides on one page.
+const briefEnded = briefState === "ended";
+const SENT_RUBRIC = { comments: "Clear and warm lesson. Checked understanding often.", stressTest: { listens: true, explains: true, plan: false },
+  items: { accuracy: 9, concepts: 8, clarity: 8, presentation: 7, interaction: 9, pace: 7, organization: 8, materials: 7, formative: 8, feedback: 8, hygiene: 9, stress: 7, safeguarding: 9, curiosity: 8 } };
 const recommendationBlock = briefState === "checking" || briefState === "admin" ? briefState : null;
 const briefFor = new URLSearchParams(location.search);
 const ATS = { score: 78, penalty: 0, parts: [["Degree", 10, 10], ["Subject", 10, 10], ["Curriculum", 7.5, 15], ["Teaching", 20, 20], ["English", 20, 20], ["University", 10.5, 15], ["High school", 0, 10]].map(([name, earned, max]) => ({ name, earned, max })) };
-const BRIEF = { ats: ATS, decision: null, name: briefFor.get("name") ?? "Sample Dao", subject: briefFor.get("subject") ?? "Mathematics", gradedPaper: true, exam: briefFor.get("mock") ? null : "Sat 28 Nov, 10:00–11:30", mock: briefFor.get("mock") ?? "Sat 28 Nov, 12:00–12:45",
+const BRIEF = { ats: ATS, decision: briefDecision, offerSent: briefState === "hired" && location.search.includes("owner=1"), name: briefFor.get("name") ?? "Sample Dao", subject: briefFor.get("subject") ?? "Mathematics", gradedPaper: true, exam: briefFor.get("mock") ? null : "Sat 28 Nov, 10:00–11:30", mock: briefFor.get("mock") ?? "Sat 28 Nov, 12:00–12:45",
   interviewer: "Kru Peat", location: "BeGifted, 2nd floor, Siam Square One", answers, resume: "pdf" as const,
-  rubric: (() => { try { return JSON.parse(localStorage.getItem("fixture:rubric") ?? "null"); } catch { return null; } })(), form: recommendationBlock ? "closed" : briefState ?? "open", recommendationReady: briefState === "closed", recommendationBlock,
+  rubric: (() => { try { return JSON.parse(localStorage.getItem("fixture:rubric") ?? "null"); } catch { return null; } })() ?? (briefScored ? SENT_RUBRIC : null), form: recommendationBlock || briefDecision ? "closed" : briefScored || briefEnded ? "open" : briefState ?? "open", recommendationReady: briefState === "closed" || briefScored || briefEnded, recommendationBlock,
   // A blocked or closed brief is after the mock, as on the server.
-  mockEnded: ["checking", "admin", "closed"].includes(briefState ?? "") };
-createRoot(document.getElementById("root")!).render(<Suspense fallback="Loading">{paperCheck ? <BookingShell kind="paper-check" bare={embed}>{!embed && <ScheduleLink />}<PaperCheck view={PAPER_VIEW as never} token="sample-token" /></BookingShell> : briefState ? location.pathname.startsWith("/hiring/brief/") ? <BriefShell bare={embed}>{!embed && <ScheduleLink />}<InterviewerBrief compact={embed} owner={location.search.includes("owner=1")} brief={BRIEF as never} resumeUrl="/api/hiring/brief/sample-token/resume" rubricUrl="/api/hiring/brief/sample-token/rubric" decisionUrl="/api/hiring/brief/sample-token/decision" /></BriefShell> : <BookingShell kind="brief"><InterviewerBrief owner={location.search.includes("owner=1")} brief={BRIEF as never} resumeUrl="/api/hiring/brief/sample-token/resume" rubricUrl="/api/hiring/brief/sample-token/rubric" decisionUrl="/api/hiring/brief/sample-token/decision" /></BookingShell> : location.search.includes("preview=1") ? <div className="flex min-h-0 flex-1 flex-col overflow-auto"><HiringStaffPreview role="hr" /></div> : <HiringDashboard />}</Suspense>);
+  mockEnded: briefScored || briefEnded || ["checking", "admin", "closed"].includes(briefState ?? ""),
+  // &started=1: the mock is under way, so the page opens on the score sheet.
+  mockStarted: briefScored || briefEnded || briefFor.has("started") || ["checking", "admin", "closed"].includes(briefState ?? "") };
+// The brief and the paper check are public pages with no app frame round them: no gutter, as on the real site.
+if (location.pathname.startsWith("/hiring/brief/") || paperCheck) document.getElementById("root")!.style.padding = "0";
+createRoot(document.getElementById("root")!).render(<Suspense fallback="Loading">{paperCheck ? <BookingShell kind="paper-check" bare={embed}>{!embed && <ScheduleLink />}{gone ? <><h1 className="sr-only">Mark paper</h1><BriefGone /></> : <PaperCheck view={PAPER_VIEW as never} token="sample-token" />}</BookingShell> : briefState ? location.pathname.startsWith("/hiring/brief/") ? <BriefShell bare={embed}>{!embed && <ScheduleLink />}{gone ? <BriefGone /> : <InterviewerBrief compact={embed} owner={location.search.includes("owner=1")} brief={BRIEF as never} resumeUrl="/api/hiring/brief/sample-token/resume" rubricUrl="/api/hiring/brief/sample-token/rubric" decisionUrl="/api/hiring/brief/sample-token/decision" />}</BriefShell> : <BookingShell kind="brief"><InterviewerBrief owner={location.search.includes("owner=1")} brief={BRIEF as never} resumeUrl="/api/hiring/brief/sample-token/resume" rubricUrl="/api/hiring/brief/sample-token/rubric" decisionUrl="/api/hiring/brief/sample-token/decision" /></BookingShell> : location.search.includes("preview=1") ? <div className="flex min-h-0 flex-1 flex-col overflow-auto"><HiringStaffPreview role="hr" /></div> : <HiringDashboard />}</Suspense>);
 `;
 
 // Only the framework parts that need a Next.js server are replaced. The components stay real.
@@ -845,6 +883,8 @@ const server = createServer((request, response) => {
     return;
   }
   if (/^\/api\/hiring\/(?:brief|paper-check)\/[^/]+\/(?:resume|paper)$/.test(url.pathname)) {
+    // &pdfFail=1 on the page: its fixture asks for the file with ?fail=1.
+    if (url.searchParams.has("fail")) { response.writeHead(500); response.end(); return; }
     response.writeHead(200, { "Content-Type": "application/pdf" });
     response.end(url.pathname.endsWith("paper") ? samplePdf("Marked paper - made-up data", 5) : samplePdf("Sample resume - made-up data"));
     return;
@@ -1132,18 +1172,12 @@ const KNOWN_FAILURES = {
   "the hiring steps open the correct workspaces on desktop and phone": {
     reason: "Steps part updated 30 Nov 2026 (5 short steps, one phone menu named after the open tab) and passes; the offer part still expects the free-text offer screen replaced by standard letters on 24 Nov 2026 (#352) and needs an owner-confirmed rewrite.",
     error: /waiting for getByText\(\/Sent Thu 19 Nov, 09:00\/\)/ },
-  "the head and Gift screens render on phone and desktop": {
-    reason: "Since 8c451f8a (24 Nov 2026) the wait state shows the score sheet first, so 'Check recommendation' is below the fold at 390 px. Owner to say if that is intended.",
-    error: /^Check recommendation is not on the first screen at 390 px/ },
   "the pre-screen queue keeps 30 words or fewer above the first Review at 390 px": {
     reason: "At 390 px more than 30 words stand above the first Review on main (the word budget, not a stale step); a UX finding for the climb.",
     error: /^Expected values to be strictly deep-equal/ },
   "a mock that starts takes an untouched pane, work in the pane keeps it, and the list never says nothing to do under it": {
     reason: "Passes alone on the fixed clock, fails after the earlier checks of the full run even with empty storage: the touched Sample Joy pane gives way to the live mock. Not a wall-clock flake; cause not found.",
     error: /did not match the regular expression \/Sample Joy\// },
-  walkthrough: {
-    reason: "Measures task H1 through the 'Go to mock scores' link, removed by the one-screen score sheet (218078e0, 24 Nov 2026).",
-    error: /^locator\.evaluate: Timeout[\s\S]*name: 'Go to mock scores'/ },
 };
 // ONLY=<words> runs the checks whose name holds those words, such as ONLY="screen shows" for the role screens.
 const check = async (name, action) => {
@@ -1177,6 +1211,44 @@ try {
     process.stderr.write(`PAGE ERROR ${error.message}\n`);
   });
   const names = () => page.locator("[data-candidate]").allInnerTexts();
+  // The brief's score sheet since 30 Nov 2026: one text box per item, no sliders. A box selects its number on focus,
+  // so a digit key replaces the score: 2 to 9 score and move to the next box, 0 is 10.
+  const scoreBoxes = (scope) => scope.locator("[data-score-box]");
+  // Focus, then a real key press. Not box.press(): Playwright puts the caret in front of a number the box holds, as a
+  // click at its left edge does, and the digit then joins the old score instead of replacing it.
+  const typeScore = async (box, key) => {
+    await box.focus();
+    await page.keyboard.press(key);
+  };
+  const typeScores = async (scope, key, skip = -1) => {
+    await scoreBoxes(scope).first().waitFor();
+    for (let i = 0, n = await scoreBoxes(scope).count(); i < n; i += 1) if (i !== skip) await typeScore(scoreBoxes(scope).nth(i), key);
+  };
+  // The paper check's save names its result: "Save: Pass" or "Save: Not passed" ("Submit my marks" before 30 Nov 2026).
+  // A save that does not pass asks once in a browser pop-up before the rejection email goes: saveMarks accepts it.
+  const saveButton = (scope) => scope.getByRole("button", { name: /^Save: (Pass|Not passed)$/ });
+  const saveMarks = async (scope) => {
+    const accept = (dialog) => void dialog.accept();
+    page.on("dialog", accept);
+    try {
+      await saveButton(scope).click();
+    } finally {
+      page.off("dialog", accept);
+    }
+  };
+  // Noon in Bangkok again. Time runs on during the run and some checks jump a day ahead, so a check that reads a clock
+  // time, an age ("Waiting 3 h") or "at 18:00 today" starts from the same time.
+  const atNoon = () => page.clock.install({ time: ACCEPT_TIME });
+  // A role screen saved by an earlier check (localStorage) would open in place of a head's list: start without it.
+  const freshStorage = async () => {
+    await page.goto(`${origin}/?view=overview`);
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+  };
+  // Before the mock starts the brief opens in the Prepare view, where the sheet is hidden: "Score" shows it.
+  const openSheet = async (scope) => {
+    await scope.getByRole("button", { name: "Score", exact: true }).click();
+    await scoreBoxes(scope).first().waitFor();
+  };
   const seekRows = () => page.getByRole("region", { name: "Candidates from SEEK" }).locator("tbody tr");
 
   await check("assessment search opens an older candidate outside the dashboard window", async () => {
@@ -1631,6 +1703,7 @@ try {
     await shot(page, "role-admin");
   });
   await check("the Heads screen opens the signed-in head's list with the most urgent page open", async () => {
+    await atNoon();
     // /hiring alone opens a head's own screen. There is no name to choose. Storage is cleared from a page that never
     // saves a role screen (?view=overview), so a role screen left by an earlier check cannot be saved again after the clear.
     await page.goto(`${origin}/?view=overview`);
@@ -1639,10 +1712,14 @@ try {
     await page.getByRole("navigation", { name: "Kru Ek's hiring list" }).waitFor();
     assert.equal(await page.getByRole("combobox", { name: "Head" }).count(), 0);
     assert.equal(await page.getByRole("heading", { level: 1 }).locator("xpath=following-sibling::p").first().textContent(), "Kru Ek");
-    // The paper to re-mark comes first and is already open beside the list.
+    // The paper to mark comes first and is already open beside the list.
     await page.frameLocator("iframe").getByText("Sample Joy").first().waitFor();
     assert.equal(await page.locator("iframe").getAttribute("src"), "/hiring/paper-check/sample-token?embed=1");
-    assert.equal(await page.getByRole("link", { name: /^Re-mark paper: .*Sample Joy/ }).getAttribute("aria-current"), "true");
+    assert.equal(await page.getByRole("link", { name: /^Mark paper: .*Sample Joy/ }).getAttribute("aria-current"), "true");
+    // One row pattern (30 Nov 2026): when, who, the subject, and one verb at the right.
+    const rowWords = async (name) => (await page.getByRole("navigation", { name: /hiring list/ }).getByRole("link", { name }).innerText()).replace(/\s+/g, " ");
+    assert.equal(await rowWords(/Sample Joy/), "Mark paper: AI score 67.5% Sample Joy Physics Mark paper");
+    assert.equal(await rowWords(/Reply Low/), "Interview brief: Mon 30 Nov · 14:00–15:00 Reply Low Physics Prepare");
     await shot(page, "role-heads");
     // One click on the next mock opens its brief in the same place.
     await page.getByRole("link", { name: /^Interview brief: .*Reply Low/ }).click();
@@ -1653,9 +1730,9 @@ try {
     // On a phone the list is the page: a tap opens the paper check or the brief itself, which links back.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${origin}/?view=heads&roles=1&me=Ek`);
-    await page.getByRole("link", { name: /^Re-mark paper: .*Sample Joy/ }).waitFor();
+    await page.getByRole("link", { name: /^Mark paper: .*Sample Joy/ }).waitFor();
     assert.equal(await page.locator("iframe").count(), 0);
-    assert.equal(await page.getByRole("link", { name: /^Re-mark paper: .*Sample Joy/ }).getAttribute("href"), "/hiring/paper-check/sample-token");
+    assert.equal(await page.getByRole("link", { name: /^Mark paper: .*Sample Joy/ }).getAttribute("href"), "/hiring/paper-check/sample-token");
     await shot(page, "role-heads-phone");
     await page.goto(`${origin}/hiring/brief/sample-token`);
     assert.equal(await page.getByRole("link", { name: "← My hiring list" }).getAttribute("href"), "/hiring?view=heads");
@@ -1740,7 +1817,7 @@ try {
     });
     await at(1440, 900, "view=heads&roles=1", "heads-ws-staff-desktop", async () => {
       await page.getByRole("combobox", { name: "Head" }).selectOption({ label: "Kru Peat" });
-      await page.getByRole("link", { name: /Record recommendation/ }).first().waitFor();
+      await page.getByRole("link", { name: /^Decide: / }).first().waitFor();
     });
     await at(1440, 900, "roles=1&me=Gift&gift=1&live=1&headNext=1", "heads-ws-gift-mock-desktop", async () => {
       await page.getByRole("link", { name: /^Interview brief: .*Sample Vin/ }).click();
@@ -1748,7 +1825,7 @@ try {
     });
     await at(1024, 768, "roles=1&me=Ek", "heads-ws-ek-1024", frameReady("Sample Joy"));
     for (const [width, height, size] of [[390, 844, "phone"], [320, 700, "320"]]) {
-      await at(width, height, "roles=1&me=Ek", `heads-ws-ek-${size}`, () => page.getByRole("link", { name: /^Re-mark paper: .*Sample Joy/ }).waitFor());
+      await at(width, height, "roles=1&me=Ek", `heads-ws-ek-${size}`, () => page.getByRole("link", { name: /^Mark paper: .*Sample Joy/ }).waitFor());
       await at(width, height, "roles=1&me=Gift&gift=1&live=1", `heads-ws-gift-${size}`, () => page.getByRole("button", { name: /^Final review: .*Reply Passed/ }).waitFor());
     }
     await at(390, 844, "roles=1&me=Gift&gift=1&live=1", "heads-ws-gift-review-phone", async () => {
@@ -1762,6 +1839,7 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
   await check("the Heads screen states on phone and desktop", async () => {
+    await atNoon();
     const assertLeftEdge = async (...locators) => {
       const edges = await Promise.all(locators.map((locator) => locator.evaluate((node) => node.getBoundingClientRect().x)));
       assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, `Uneven left edges: ${edges.join(", ")}`);
@@ -1789,7 +1867,10 @@ try {
     // A paper test needs nothing from the head: it sits in a closed group of its own.
     const papers = page.locator("details").filter({ hasText: "Paper tests, no action" });
     await papers.locator("summary").click();
-    assert.match(await papers.getByRole("listitem").filter({ hasText: "Sample Paper" }).innerText(), /Physics\s· Paper test/);
+    // The group's name says the kind; the row has the subject and no verb (one row pattern, 30 Nov 2026).
+    const paperRow = (await papers.getByRole("listitem").filter({ hasText: "Sample Paper" }).innerText()).replace(/\s+/g, " ");
+    assert.match(paperRow, /Sample Paper Physics ›$/);
+    assert.doesNotMatch(paperRow, /Decide|Score|Mark paper|Prepare/);
     assert.equal(await page.getByRole("link", { name: "Tutor onboarding and Experts access" }).count(), 0);
     await shot(page, "heads-next-phone");
     // Kru Peat's ended mocks: each line names its next step. Staff choose the head from the menu.
@@ -1797,8 +1878,18 @@ try {
       await page.setViewportSize({ width, height });
       await page.goto(`${origin}/?view=heads&roles=1`);
       await head.selectOption({ label: "Kru Peat" });
-      await page.getByRole("link", { name: /Record recommendation/ }).first().waitFor();
-      const decided = page.getByRole("listitem").filter({ hasText: "Recommendation: Yes" });
+      // One row pattern: the day and the whole time, how long ago it ended, who, the subject, then one verb at the right.
+      // The name of the row starts with the task, so the verb is not said twice.
+      const rows = page.getByRole("navigation", { name: /hiring list/ }).getByRole("link");
+      const flat = async (row) => (await row.innerText()).replace(/\s+/g, " ");
+      assert.equal(await flat(rows.filter({ hasText: "Sample Pim" })), "Decide: Sat 28 Nov · 11:00–12:00 · ended 1 day ago Sample Pim Mathematics Decide");
+      assert.equal(await flat(rows.filter({ hasText: "Sample Noi" })), "Score and decide: Fri 27 Nov · 11:00–12:00 · ended 2 days ago Sample Noi Mathematics Score");
+      // "Selected" on the open row is gone: aria-current marks it.
+      assert.equal(await page.getByRole("navigation", { name: /hiring list/ }).getByText("Selected", { exact: true }).count(), 0);
+      // A decided mock (under Past mocks) shows the head's word as its tag, Hire or Reject, and not "Scores sent".
+      await page.locator("nav details").filter({ hasText: "Past mocks" }).locator("summary").click();
+      const decided = page.getByRole("listitem").filter({ hasText: "Reply Passed" });
+      assert.equal(await flat(decided), "View brief: Wed 25 Nov · 11:00–12:00 Reply Passed Mathematics Hire ›");
       assert.equal(await decided.getByText("Scores sent", { exact: true }).count(), 0);
       await shot(page, `heads-peat-${size}`, size === "phone");
     }
@@ -1807,11 +1898,11 @@ try {
     assert.equal(await head.inputValue(), "Peat", "the browser remembers the head staff chose");
     const group = (title) => page.getByRole("navigation", { name: /hiring list/ }).locator("section").filter({ has: page.getByRole("heading", { name: new RegExp(`^${title}`) }) });
     for (const [title, name, note] of [
-      ["Waiting", "Sample Lek", "Admin checking scores"],
-      ...["Sample Fah", "Sample Nan", "Sample Wan"].map((name) => ["To do", name, /^Ask admin: /]),
+      ["Waiting", "Sample Lek", "Admin is checking the scores"],
+      ...["Sample Fah", "Sample Nan", "Sample Wan"].map((name) => ["To do", name, "Scores need a check: ask admin"]),
     ]) {
       const line = group(title).getByRole("listitem").filter({ hasText: name });
-      await line.getByText(note, typeof note === "string" ? { exact: true } : undefined).waitFor();
+      await line.getByText(note, { exact: true }).waitFor();
       const link = line.getByRole("link", { name: new RegExp(`^Interview brief: .*${name}`) });
       assert.match(await link.getAttribute("href"), /^\/hiring\/brief\/sample-token\?name=/);
       const target = await link.boundingBox();
@@ -1829,31 +1920,42 @@ try {
     const fits = () => page.evaluate(() => [document.documentElement.scrollHeight <= innerHeight, scrollY, document.querySelector("#root")?.scrollTop ?? 0]);
     assert.deepEqual(await fits(), [true, 0, 0]);
     await page.getByRole("navigation", { name: /hiring list/ }).getByRole("link", { name: /Sample Noi/ }).click();
-    await page.frameLocator("iframe").first().getByRole("heading", { name: "Mock scores" }).waitFor();
+    // The brief opens in its Prepare view (this fixture mock is not under way); the sheet comes with "Score".
+    await page.frameLocator("iframe").first().getByRole("heading", { name: "Sample Noi" }).waitFor();
+    assert.deepEqual(await fits(), [true, 0, 0]);
+    await openSheet(page.frameLocator("iframe").first());
     assert.deepEqual(await fits(), [true, 0, 0]);
     // Every group open, tags included: the list never scrolls sideways (critic review, round 15).
     for (const group of await page.locator("nav details").all()) await group.evaluate((element) => { element.open = true; });
     assert.ok(await page.getByRole("navigation", { name: /hiring list/ }).evaluate((nav) => nav.scrollWidth <= nav.clientWidth), "the list scrolls sideways");
   });
-  await check("the brief's Next unscored button lands on the first unscored slider, clear of the send bar", async () => {
+  // "Next unscored" became the "N left" button and the sliders became score boxes (30 Nov 2026).
+  await check("the brief's N left button puts focus in the first empty score box, clear of the send bar", async () => {
     // Inside the Heads workspace at 1280, where the form is narrowest on a laptop (critic review, round 17).
     await page.setViewportSize({ width: 1280, height: 800 });
+    // Start with no score drafts: an earlier check can leave an unsent draft (localStorage) for Reply Low.
+    await page.goto(`${origin}/?view=overview`);
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
     await page.goto(`${origin}/?roles=1&me=Ek`);
     await page.getByRole("navigation", { name: /hiring list/ }).getByRole("link", { name: /Reply Low/ }).click();
     const frame = page.frameLocator("#open-item iframe");
-    await frame.getByRole("heading", { name: "Mock scores" }).waitFor();
-    for (const i of [0, 1, 2]) await frame.getByRole("slider").nth(i).fill("7");
-    await frame.getByRole("button", { name: "Next unscored" }).click();
+    await openSheet(frame);
+    for (const i of [0, 1, 2]) await typeScore(scoreBoxes(frame).nth(i), "7");
+    // Focus leaves the sheet first, so the button alone decides where it lands.
+    await frame.getByRole("button", { name: "Résumé", exact: true }).focus();
+    await frame.getByRole("button", { name: "11 left", exact: true }).click();
     const brief = page.frames().find((candidate) => candidate.url().includes("/hiring/brief/"));
     const landed = await brief.evaluate(() => {
       const active = document.activeElement;
-      const ranges = [...document.querySelectorAll('input[type="range"]')];
-      const bar = document.querySelector("[data-sticky]").getBoundingClientRect();
-      return { index: ranges.indexOf(active), value: active?.value, clear: active.getBoundingClientRect().bottom <= bar.top };
+      const boxes = [...document.querySelectorAll("[data-score-box]")];
+      // The send bar is the sticky box round Send scores.
+      let bar = document.querySelector('form button[type="submit"]');
+      while (bar && getComputedStyle(bar).position !== "sticky") bar = bar.parentElement;
+      return { index: boxes.indexOf(active), value: active?.value, bar: !!bar, clear: !!bar && active.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top };
     });
-    assert.deepEqual(landed, { index: 3, value: "0", clear: true });
+    assert.deepEqual(landed, { index: 3, value: "", bar: true, clear: true });
   });
-  await check("the brief keeps Next unscored at the end of the form and keeps an edit made after a send", async () => {
+  await check("the brief keeps N left at the end of the form and keeps an edit made after a send", async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     // Start with no score drafts: the check before this one leaves an unsent draft (localStorage) for Reply Low.
     await page.goto(`${origin}/?view=overview`);
@@ -1862,52 +1964,364 @@ try {
     const list = page.getByRole("navigation", { name: /hiring list/ });
     await list.getByRole("link", { name: /Reply Low/ }).click();
     const frame = page.frameLocator("#open-item iframe");
-    await frame.getByRole("heading", { name: "Mock scores" }).waitFor();
-    const sliders = frame.getByRole("slider");
-    const count = await sliders.count();
+    await openSheet(frame);
+    const boxes = scoreBoxes(frame);
     // A score skipped above the view: the cue stays at the end of the form (critic review, round 18).
-    for (let i = 0; i < count; i += 1) if (i !== 2) await sliders.nth(i).fill("7");
-    await sliders.nth(count - 1).scrollIntoViewIfNeeded();
-    await frame.getByRole("button", { name: "Next unscored" }).waitFor();
-    await sliders.nth(2).fill("7");
+    await typeScores(frame, "7", 2);
+    await boxes.last().scrollIntoViewIfNeeded();
+    const left = frame.getByRole("button", { name: "1 left", exact: true });
+    await left.waitFor();
+    assert.equal(await frame.getByRole("button", { name: "Send scores" }).isDisabled(), true);
+    // The cue leads to the skipped item.
+    await left.click();
+    assert.equal(await boxes.nth(2).evaluate((box) => document.activeElement === box), true, "1 left does not put focus in the skipped box");
+    await typeScore(boxes.nth(2), "7");
     // The school-checks Yes/No question left the form on 25 Nov 2026 (7c629fe2): nothing else to answer.
     await frame.getByRole("button", { name: "Send scores" }).click();
     await frame.getByRole("button", { name: "Edit scores" }).click();
-    await sliders.nth(0).fill("9");
+    await typeScore(boxes.nth(0), "9");
     // Another row and back: the changed score is still there (sessionStorage for this tab).
     await list.getByRole("link", { name: /Sample Joy/ }).click();
     await page.frameLocator("#open-item iframe").getByRole("heading", { name: "Your marks", exact: false }).first().waitFor();
     await list.getByRole("link", { name: /Reply Low/ }).click();
-    await frame.getByRole("heading", { name: "Mock scores" }).waitFor();
-    assert.equal(await frame.getByRole("slider").nth(0).inputValue(), "9");
+    // Sent scores open the sheet's view by themselves.
+    await boxes.first().waitFor();
+    assert.equal(await boxes.nth(0).inputValue(), "9");
     // Discard puts the sent scores back (critic review, round 19).
     await frame.getByRole("button", { name: "Discard changes" }).click();
     await frame.getByRole("button", { name: "Edit scores" }).click();
-    assert.equal(await frame.getByRole("slider").nth(0).inputValue(), "7");
+    assert.equal(await boxes.nth(0).inputValue(), "7");
   });
-  await check("Check recommendation keeps focus while it checks and says when it is not open yet", async () => {
+  // "Check recommendation" became the small "Check now" beside "Decide after the mock ends." (30 Nov 2026).
+  await check("Check now keeps focus while it checks and says when the decision is not open yet", async () => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${origin}/hiring/brief/sample-token?brief=open&embed=1`);
-    const button = page.getByRole("button", { name: "Check recommendation" });
+    await page.goto(`${origin}/hiring/brief/sample-token?brief=open&embed=1&started=1`);
+    await page.getByText("Decide after the mock ends.", { exact: true }).waitFor();
+    const button = page.getByRole("button", { name: "Check now" });
     await button.focus();
     await page.keyboard.press("Enter");
     await page.getByText("Checking…", { exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Check recommendation");
-    await page.getByText("Not open yet. Recommend after the mock ends.").waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Check recommendation");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Check now");
+    await page.getByText("Not open yet. Decide after the mock ends.").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Check now");
   });
   await check("Discard changes shows on a phone with a full touch target", async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${origin}/hiring/brief/sample-token?brief=open`);
-    const sliders = page.getByRole("slider");
-    await sliders.first().waitFor();
-    for (let i = 0, n = await sliders.count(); i < n; i += 1) await sliders.nth(i).fill("7");
+    await page.goto(`${origin}/hiring/brief/sample-token?brief=open&started=1`);
+    await typeScores(page, "7");
     await page.getByRole("button", { name: "Send scores" }).click();
     await page.getByRole("button", { name: "Edit scores" }).click();
-    await sliders.nth(0).fill("9");
+    await typeScore(scoreBoxes(page).nth(0), "9");
     const discard = page.getByRole("button", { name: "Discard changes" });
     await discard.waitFor();
     assert.ok((await discard.boundingBox()).height >= 44, "Discard changes is smaller than 44 px");
+  });
+  // New with the typed score sheet (30 Nov 2026).
+  await check("fourteen digit keys right after a started brief loads fill the sheet, focus lands on Send scores and Enter sends", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${origin}/hiring/brief/sample-token?started=1`);
+    await scoreBoxes(page).first().waitFor();
+    // At 1440x900 the whole sheet is on the first screen: all 14 boxes, with no scroll.
+    assert.deepEqual(await page.evaluate(() => [scrollY, document.querySelector("main").scrollTop, [...document.querySelectorAll("[data-score-box]")].filter((box) => {
+      const at = box.getBoundingClientRect();
+      return at.top >= 0 && at.left >= 0 && at.bottom <= innerHeight && at.right <= innerWidth;
+    }).length]), [0, 0, 14]);
+    // With a keyboard and a mouse (a fine pointer) the cursor starts in the first empty box, so the first key is a score.
+    // The keys then go down the sheet. 0 is 10.
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-score-box") === "accuracy");
+    assert.equal(await page.locator("form").getByText("Type 1–9. 0 is 10. N: notes. Esc: back.", { exact: true }).count(), 1);
+    for (const key of "78907890789078") await page.keyboard.press(key);
+    assert.equal(await scoreBoxes(page).evaluateAll((boxes) => boxes.map((box) => box.value).join(" ")), "7 8 9 10 7 8 9 10 7 8 9 10 7 8");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Send scores");
+    await page.keyboard.press("Enter");
+    // 117 of 140 is 84% as a whole percent.
+    await page.locator('[role="group"][aria-label="Scores sent. 84%."]').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.posted.map((sent) => Object.values(sent.items).join(" "))), ["7 8 9 10 7 8 9 10 7 8 9 10 7 8"]);
+  });
+  await check("in a brief score box 1 then 0 gives 10, 0 alone gives 10, and 1 alone moves on after a short wait", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${origin}/hiring/brief/sample-token?started=1`);
+    const boxes = scoreBoxes(page);
+    const inFocus = () => page.evaluate(() => document.activeElement?.getAttribute("data-score-box"));
+    await boxes.first().focus();
+    await page.keyboard.press("1");
+    // The box waits for a 0: the 1 shows and focus stays.
+    assert.deepEqual([await boxes.nth(0).inputValue(), await inFocus()], ["1", "accuracy"]);
+    await page.keyboard.press("0");
+    assert.deepEqual([await boxes.nth(0).inputValue(), await inFocus()], ["10", "concepts"]);
+    await page.keyboard.press("0");
+    assert.deepEqual([await boxes.nth(1).inputValue(), await inFocus()], ["10", "clarity"]);
+    // A 1 with no 0 after it is a score of 1: focus moves on by itself after about 0.8 s.
+    await page.keyboard.press("1");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-score-box") === "presentation", null, { timeout: 3000 });
+    assert.equal(await boxes.nth(2).inputValue(), "1");
+    // An emptied box clears the score: the box selects its number on focus, so one Delete empties it.
+    await boxes.nth(1).focus();
+    await page.keyboard.press("Delete");
+    assert.equal(await boxes.nth(1).inputValue(), "");
+    await page.getByRole("status").getByRole("button", { name: "12 left", exact: true }).waitFor();
+  });
+  // Fixed in 9a80718d (30 Nov 2026): both digits go in one update. This check was pinned as a known failure before.
+  await check("two digits typed in one brief score box score that item and the next", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    await page.goto(`${origin}/hiring/brief/sample-token?started=1`);
+    const boxes = scoreBoxes(page);
+    const inFocus = () => page.evaluate(() => document.activeElement?.getAttribute("data-score-box"));
+    // Both digits arrive in one change, as two fast keys do.
+    await boxes.first().fill("78");
+    assert.deepEqual([await boxes.nth(0).inputValue(), await boxes.nth(1).inputValue(), await inFocus()], ["7", "8", "clarity"], "two digits in one box");
+    // A digit typed in front of a score that was not selected first replaces it, and the next item keeps its score.
+    await boxes.nth(0).focus();
+    await boxes.nth(0).evaluate((box) => box.setSelectionRange(0, 0));
+    await page.keyboard.press("5");
+    assert.deepEqual([await boxes.nth(0).inputValue(), await boxes.nth(1).inputValue(), await inFocus()], ["5", "8", "concepts"], "a digit in front of a score");
+    // The same for a digit typed after it.
+    await boxes.nth(0).focus();
+    await boxes.nth(0).evaluate((box) => box.setSelectionRange(1, 1));
+    await page.keyboard.press("6");
+    assert.deepEqual([await boxes.nth(0).inputValue(), await boxes.nth(1).inputValue()], ["6", "8"], "a digit after a score");
+  });
+  await check("a paste into a brief score box gives one score for that box only, and a letter keeps the score", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    // A real paste (Ctrl or Cmd + V) needs the clipboard.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await page.goto(`${origin}/hiring/brief/sample-token?started=1`);
+    const boxes = scoreBoxes(page);
+    const scores = () => boxes.evaluateAll((all) => all.map((box) => box.value || "-").join(" "));
+    const inFocus = () => page.evaluate(() => document.activeElement?.getAttribute("data-score-box"));
+    await boxes.first().focus();
+    await page.evaluate(() => navigator.clipboard.writeText("78"));
+    await page.keyboard.press("ControlOrMeta+V");
+    // The first digit is the score. The 8 does not spill into the next item; focus moves on as after a typed score.
+    assert.deepEqual([await scores(), await inFocus()], ["7 - - - - - - - - - - - - -", "concepts"]);
+    await page.evaluate(() => navigator.clipboard.writeText("10"));
+    await page.keyboard.press("ControlOrMeta+V");
+    assert.deepEqual([await scores(), await inFocus()], ["7 10 - - - - - - - - - - - -", "clarity"]);
+    // A letter is not a score: the box keeps what it had and the cursor stays.
+    await boxes.first().focus();
+    await page.keyboard.press("x");
+    assert.deepEqual([await scores(), await boxes.first().inputValue(), await inFocus()], ["7 10 - - - - - - - - - - - -", "7", "accuracy"]);
+    // Backspace on a 10 leaves 1 and keeps the cursor: an edit in progress, with no move after the short wait.
+    await boxes.nth(1).focus();
+    await boxes.nth(1).evaluate((box) => box.setSelectionRange(2, 2));
+    await page.keyboard.press("Backspace");
+    await page.waitForTimeout(1200);
+    assert.deepEqual([await scores(), await inFocus()], ["7 1 - - - - - - - - - - - -", "concepts"]);
+    await context.clearPermissions();
+  });
+  await check("a failed first send of the brief's scores says why in the send bar and keeps the scores", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    // &failSend=1: the server refuses the send (HTTP 503, "Service unavailable").
+    await page.goto(`${origin}/hiring/brief/sample-token?started=1&failSend=1`);
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-score-box") === "accuracy");
+    for (const key of "88888888888888") await page.keyboard.press(key);
+    await page.keyboard.press("Enter");
+    // What happened, the server's reason, and what to do: in the send bar, beside the button she presses again.
+    const failure = page.getByRole("alert").filter({ hasText: /^The scores were not saved\. Service unavailable\. Try again\.$/ });
+    await failure.waitFor();
+    assert.equal(await failure.evaluate((el) => { let bar = el; while (bar && getComputedStyle(bar).position !== "sticky") bar = bar.parentElement; return !!bar && bar.contains(document.querySelector('form button[type="submit"]')); }), true, "the failed send is not in the send bar");
+    // The draft line gives way to the one thing she needs to know.
+    await page.getByText("Your scores are still here.").waitFor();
+    assert.equal(await page.getByText(/Saved on this device/).count(), 0);
+    assert.equal(await scoreBoxes(page).evaluateAll((boxes) => boxes.map((box) => box.value).join("")), "8".repeat(14));
+    assert.equal(await page.getByRole("button", { name: "Send scores" }).isEnabled(), true);
+    assert.deepEqual(await page.evaluate(() => window.posted), []);
+  });
+  await check("in a brief score box N goes to the notes and Esc in the notes goes back to the first empty box", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    await page.goto(`${origin}/hiring/brief/sample-token?started=1`);
+    const boxes = scoreBoxes(page);
+    const notes = page.getByRole("textbox", { name: "Notes" });
+    await boxes.nth(3).focus();
+    await page.keyboard.press("n");
+    assert.equal(await notes.evaluate((box) => document.activeElement === box), true, "N did not go to the notes");
+    // The N is a key, not a score and not a letter in the notes.
+    assert.deepEqual([await boxes.nth(3).inputValue(), await notes.inputValue()], ["", ""]);
+    await page.keyboard.type("Good pace");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-score-box")), "accuracy");
+    assert.equal(await notes.inputValue(), "Good pace");
+  });
+  await check("a digit key in the brief's Prepare view scores nothing and gives no page error", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // No draft from an earlier check.
+    await page.goto(`${origin}/?view=overview`);
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    const before = errors.length;
+    await page.goto(`${origin}/hiring/brief/sample-token`);
+    await page.getByRole("button", { name: "Prepare" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Prepare" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await scoreBoxes(page).first().isVisible(), false);
+    for (const key of "705") await page.keyboard.press(key);
+    assert.deepEqual(errors.slice(before), []);
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true, "a key in the Prepare view moved focus");
+    await openSheet(page);
+    assert.equal(await scoreBoxes(page).evaluateAll((boxes) => boxes.map((box) => box.value).join("")), "");
+    await page.getByRole("status").getByRole("button", { name: "14 left", exact: true }).waitFor();
+  });
+  await check("after the mock a head's brief takes one click to Hire and three to Reject, with no typing", async () => {
+    await atNoon();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const decide = async () => {
+      await page.goto(`${origin}/hiring/brief/sample-token?brief=scored`);
+      await page.getByRole("heading", { name: "Your decision" }).waitFor();
+    };
+    await decide();
+    assert.equal(await page.getByText("Goes to Gift for final review.", { exact: true }).count(), 1);
+    assert.equal(await page.getByRole("radio").count(), 0, "an ordinary head is asked for an offer letter");
+    await page.getByRole("button", { name: "Hire", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: /^Hire\. Kevin prepares the review for Gift\. To change it, ask Kevin\.$/ }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ decision: "hire", reason: "" }]);
+    await decide();
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    await page.getByRole("button", { name: "Delivery", exact: true }).click();
+    // Noon in Bangkok on the check's clock: the rejection email waits for 18:00, and the line under Reject says so.
+    assert.equal(await page.getByText("Emails a rejection to the candidate at 18:00 today. To change it, ask Kevin before then.", { exact: true }).count(), 1);
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: /^Rejected\. The rejection email goes to the candidate at 18:00 today\. To change it, ask Kevin\.$/ }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ decision: "reject", reason: "Delivery" }]);
+  });
+  await check("the brief's Hire and Reject are off while changed scores are not sent", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    await page.goto(`${origin}/hiring/brief/sample-token?brief=scored`);
+    const panel = page.locator("#recommendation");
+    const hire = panel.getByRole("button", { name: "Hire", exact: true });
+    const reject = panel.getByRole("button", { name: "Reject", exact: true });
+    await hire.waitFor();
+    assert.deepEqual([await hire.isEnabled(), await reject.isEnabled(), await panel.getByRole("status").count()], [true, true, 0]);
+    // A changed score that is not sent would be lost at the decision: both buttons go off and one line says why.
+    await page.getByRole("button", { name: "Edit scores" }).click();
+    await page.waitForFunction(() => document.activeElement === document.querySelector("[data-score-box]"));
+    await page.keyboard.press("5");
+    await panel.getByRole("status").filter({ hasText: /^Send or discard your score changes first\.$/ }).waitFor();
+    assert.deepEqual([await hire.isDisabled(), await reject.isDisabled()], [true, true]);
+    assert.deepEqual(await page.evaluate(() => window.posted), []);
+    // Discard opens them again; so does a send of the changed scores.
+    await page.getByRole("button", { name: "Discard changes" }).click();
+    await panel.getByRole("status").waitFor({ state: "detached" });
+    assert.deepEqual([await hire.isEnabled(), await reject.isEnabled()], [true, true]);
+    await page.getByRole("button", { name: "Edit scores" }).click();
+    await page.waitForFunction(() => document.activeElement === document.querySelector("[data-score-box]"));
+    await page.keyboard.press("5");
+    assert.equal(await hire.isDisabled(), true);
+    await page.getByRole("button", { name: "Send scores" }).click();
+    await page.getByRole("button", { name: "Edit scores" }).waitFor();
+    assert.deepEqual([await hire.isEnabled(), await reject.isEnabled(), await panel.getByRole("status").count()], [true, true, 0]);
+  });
+  await check("a note with the brief's Hire goes to Gift, and a reject note never goes out with a Hire", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    await page.goto(`${origin}/hiring/brief/sample-token?brief=scored`);
+    const hireNote = page.getByRole("textbox", { name: "Note for Gift (optional)" });
+    await hireNote.fill("Strong on proofs.");
+    // Reject carries her words over to its note; a reason button goes in front; "Other" takes the reason off again.
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    const reason = page.getByRole("textbox", { name: "Reason (at least 5 letters)" });
+    assert.equal(await reason.inputValue(), "Strong on proofs.");
+    await page.getByRole("button", { name: "Delivery", exact: true }).click();
+    assert.equal(await reason.inputValue(), "Delivery: Strong on proofs.");
+    await page.getByRole("button", { name: "Other", exact: true }).click();
+    assert.equal(await reason.inputValue(), "Strong on proofs.");
+    assert.equal(await reason.evaluate((box) => document.activeElement === box), true);
+    // She backs out of the Reject with other words in its note: the Hire sends the Hire note only.
+    await reason.fill("Too slow for Year 12.");
+    await page.getByRole("button", { name: "Back" }).click();
+    assert.equal(await hireNote.inputValue(), "Strong on proofs.");
+    await page.getByRole("button", { name: "Hire", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: /^Hire\. / }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ decision: "hire", reason: "Strong on proofs." }]);
+  });
+  await check("on Gift's own mock the brief's Hire asks for an offer letter first and sends nothing without one", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${origin}/hiring/brief/sample-token?brief=scored&owner=1`);
+    const hire = page.getByRole("button", { name: "Hire", exact: true });
+    await hire.waitFor();
+    const told = async () => page.locator(`[id="${await hire.getAttribute("aria-describedby")}"]`).innerText();
+    // With no letter the button looks off (aria-disabled) and the line under it says why. It is not locked: a tap
+    // repeats the line as an alert. force: Playwright does not click a button that says it is disabled.
+    assert.deepEqual([await hire.getAttribute("aria-disabled"), await told()], ["true", "Choose an offer letter first."]);
+    assert.equal(await page.getByRole("textbox", { name: "Note (optional)", exact: true }).count(), 1);
+    await hire.click({ force: true });
+    await page.getByRole("alert").filter({ hasText: /^Choose an offer letter first\.$/ }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.posted), []);
+    // With a letter chosen the alert goes, the line under Hire says what it sends, and Hire sends the offer.
+    await page.getByRole("radio", { name: "Part-time tutor" }).check();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.deepEqual([await hire.getAttribute("aria-disabled"), await told()], [null, "Emails the offer and a signing link to the candidate now. You cannot undo it."]);
+    await hire.click();
+    await page.getByRole("status").filter({ hasText: /^Hired\. The Part-time tutor offer email and the signing link are on their way to the candidate\. To change it, ask Kevin\.$/ }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ decision: "hire", reason: "", offerType: "part_time" }]);
+  });
+  await check("Gift's final review on a laptop has the packet left and the decision right, and a reason button keeps her typed note", async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    await page.goto(`${origin}/?roles=1&me=Gift&gift=1&live=1`);
+    const packet = page.locator("iframe[title^='Review packet']");
+    await packet.waitFor();
+    const question = page.getByRole("heading", { name: "Hire this tutor?" });
+    const [left, right] = await Promise.all([packet.boundingBox(), question.boundingBox()]);
+    assert.ok(left.x + left.width <= right.x, "the packet is not left of the decision");
+    await page.locator("button:not([disabled])", { hasText: /^Reject$/ }).waitFor();
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    const note = page.getByRole("textbox", { name: "Note (5+ characters)" });
+    await note.fill("Too fast for Year 7.");
+    await page.getByRole("button", { name: "Delivery", exact: true }).click();
+    assert.equal(await note.inputValue(), "Delivery: Too fast for Year 7.");
+    // A second reason replaces the first and still keeps her words. "Other" takes the reason off the note, keeps her
+    // words and puts the cursor in the note.
+    await page.getByRole("button", { name: "Conduct", exact: true }).click();
+    assert.equal(await note.inputValue(), "Conduct: Too fast for Year 7.");
+    await page.getByRole("button", { name: "Other", exact: true }).click();
+    assert.equal(await note.evaluate((box) => document.activeElement === box), true);
+    assert.equal(await note.inputValue(), "Too fast for Year 7.");
+    assert.deepEqual([await page.getByRole("button", { name: "Other", exact: true }).getAttribute("aria-pressed"), await page.getByRole("button", { name: "Conduct", exact: true }).getAttribute("aria-pressed")], ["true", "false"]);
+    assert.deepEqual(await page.evaluate(() => window.posted), []);
+    // The packet holds many tab stops: one link goes past them to Hire.
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("link", { name: "Skip to the decision" }).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.textContent === "Hire");
+  });
+  await check("on Gift's final review Cancel and Escape keep the reject note, and a Hire after a cancelled Reject sends an empty reason", async () => {
+    await atNoon();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    await page.goto(`${origin}/?roles=1&me=Gift&gift=1&live=1`);
+    await page.locator("button:not([disabled])", { hasText: /^Reject$/ }).waitFor();
+    const hire = page.getByRole("button", { name: "Hire", exact: true });
+    const reject = page.getByRole("button", { name: "Reject", exact: true });
+    const note = page.getByRole("textbox", { name: "Note (5+ characters)" });
+    await reject.click();
+    // A reason tap leaves "Reason: " in the note, so words she types after it keep the reason.
+    await page.getByRole("button", { name: "Delivery", exact: true }).click();
+    assert.equal(await note.inputValue(), "Delivery: ");
+    await note.pressSequentially("too fast");
+    assert.equal(await note.inputValue(), "Delivery: too fast");
+    // Escape leaves the reject step only (the packet stays), and focus goes back to Reject.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.textContent === "Reject");
+    assert.equal(await hire.count(), 1);
+    assert.equal(await page.locator("iframe[title^='Review packet']").count(), 1);
+    // The note is still there for her next try. Cancel keeps it too.
+    await reject.click();
+    assert.equal(await note.inputValue(), "Delivery: too fast");
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.waitForFunction(() => document.activeElement?.textContent === "Reject");
+    await reject.click();
+    assert.equal(await note.inputValue(), "Delivery: too fast");
+    await page.getByRole("button", { name: "Cancel" }).click();
+    // The pop-up names the candidate and what goes out. The kept reject note does not go out with a Hire.
+    let asked = "";
+    page.once("dialog", (dialog) => { asked = dialog.message(); void dialog.accept(); });
+    await hire.click();
+    await page.getByRole("status").filter({ hasText: /^Hired\. The offer email is on its way to the candidate\. To change it, ask Kevin\.$/ }).waitFor();
+    assert.equal(asked, "Hire Reply Passed? The offer email goes to the candidate now.");
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ action: "sign", packetId: "packet", decision: "hire", reason: "" }]);
   });
   await check("a head's failed list load retries in place and lands focus on a visible area", async () => {
     // Tito's empty list hides the list column on a laptop, so focus goes to the open area (critic review, round 21).
@@ -1939,12 +2353,13 @@ try {
     await page.goto(`${origin}/?roles=1&me=Ek&mockNow=1`);
     const list = page.getByRole("navigation", { name: /hiring list/ });
     await list.getByRole("link", { name: /Sample Joy/ }).click();
-    await page.frameLocator("#open-item iframe").getByRole("button", { name: "Submit my marks" }).click();
+    await saveMarks(page.frameLocator("#open-item iframe"));
     await list.getByRole("link", { name: /Sample Joy/ }).waitFor({ state: "detached" });
     await list.getByRole("heading", { name: /^Mock now/ }).waitFor();
     // Back to the mock: the saved receipt goes, and the empty To do must not take its place.
     await list.getByRole("link", { name: /Reply Low/ }).click();
-    await page.frameLocator("#open-item iframe").getByRole("heading", { name: /Mock scores/ }).waitFor();
+    // The mock is under way, so its brief opens on the score sheet.
+    await scoreBoxes(page.frameLocator("#open-item iframe")).first().waitFor();
     assert.equal(await list.getByText(/^Nothing to (do|score)/).count(), 0);
   });
   await check("the list announces a save once and returns to the schedule when another row opens", async () => {
@@ -1958,7 +2373,7 @@ try {
       const log = window.statusLog = [];
       new MutationObserver(() => log.push(line.textContent ?? "")).observe(line, { childList: true, characterData: true, subtree: true });
     });
-    await page.frameLocator("#open-item iframe").getByRole("button", { name: "Submit my marks" }).click();
+    await saveMarks(page.frameLocator("#open-item iframe"));
     await page.waitForFunction(() => [...document.querySelectorAll('p.sr-only[role="status"]')].some((p) => p.textContent === "Marks saved for Sample Joy"));
     const said = (await page.evaluate(() => window.statusLog)).filter(Boolean);
     assert.deepEqual(said, ["Marks saved for Sample Joy"]);
@@ -1972,40 +2387,202 @@ try {
     await page.clock.install({ time: ACCEPT_TIME });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${origin}/?roles=1&me=Ek`);
-    await page.frameLocator("#open-item iframe").getByRole("button", { name: "Submit my marks" }).click();
+    await saveMarks(page.frameLocator("#open-item iframe"));
     await page.waitForFunction(() => [...document.querySelectorAll('p.sr-only[role="status"]')].some((p) => p.textContent === "Marks saved for Sample Joy"));
     await page.clock.fastForward("26:05:00");
     await page.waitForFunction(() => [...document.querySelectorAll('p.sr-only[role="status"]')].some((p) => /mock now/.test(p.textContent ?? "")));
   });
-  await check("the paper check's comment jump puts focus in the comment field", async () => {
+  // "Go to the comment ↓" and "Go to question N ↓" are gone on purpose (30 Nov 2026): the comment, the result line and
+  // Save marks now stay on the first screen, so there is nothing to jump to. This check holds that successor.
+  // The head's list after its last round (30 Nov 2026).
+  await check("a mock under way has the keyboard in its score sheet with no click, and its row says now and Score", async () => {
+    await atNoon();
     await page.setViewportSize({ width: 1280, height: 800 });
+    await freshStorage();
+    await page.goto(`${origin}/?roles=1&me=Ek&mockNow=1`);
+    const list = page.getByRole("navigation", { name: /hiring list/ });
+    await list.getByRole("heading", { name: /^Mock now/ }).waitFor();
+    assert.equal((await list.getByRole("link", { name: /Reply Low/ }).innerText()).replace(/\s+/g, " "), "Interview brief: Today · 11:50–12:50 · now Reply Low Physics Score");
+    const frame = page.frameLocator("#open-item iframe");
+    await scoreBoxes(frame).first().waitFor();
+    // The list gives the frame the keyboard after it loads, and the sheet puts the cursor in its first empty box.
+    await page.waitForFunction(() => document.activeElement?.tagName === "IFRAME");
+    const brief = page.frames().find((candidate) => candidate.url().includes("/hiring/brief/"));
+    await brief.waitForFunction(() => document.activeElement?.getAttribute("data-score-box") === "accuracy");
+    for (const key of "78") await page.keyboard.press(key);
+    assert.deepEqual([await scoreBoxes(frame).nth(0).inputValue(), await scoreBoxes(frame).nth(1).inputValue()], ["7", "8"]);
+  });
+  await check("a review row has no verb while hiring is paused, and the list says Decision saved for the open brief", async () => {
+    await atNoon();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await freshStorage();
+    // The switches are off (no &live=1): Gift cannot decide, so her row says whom to ask in the place of "Decide".
+    await page.goto(`${origin}/?roles=1&me=Gift&gift=1`);
+    const list = page.getByRole("navigation", { name: /hiring list/ });
+    const row = list.getByRole("button", { name: /^Final review: .*Reply Passed/ });
+    assert.equal((await row.innerText()).replace(/\s+/g, " "), "Final review: Waiting 3 h Reply Passed Mathematics · Kru Peat says Hire Paused: ask Kevin");
+    await page.locator("#open-item").getByRole("status").filter({ hasText: /^Hiring is paused \(Automation and Messages off\)\. Ask Kevin to turn both on\.$/ }).waitFor();
+    assert.equal(await page.locator("#open-item").getByRole("button", { name: /^(Hire|Reject)$/ }).count(), 0);
+    // A decision sent in the open brief: the list says so once ("Recommendation saved" before 30 Nov 2026). The brief
+    // tells the list with tellHiringList("recommendation"); this fixture brief has no decision to send, so the check
+    // posts that same message from the open pane.
+    await freshStorage();
+    await page.goto(`${origin}/?roles=1&me=Peat`);
+    await list.getByRole("link", { name: /^Decide: .*Sample Pim/ }).waitFor();
+    assert.equal(await list.getByRole("link", { name: /^Decide: .*Sample Pim/ }).getAttribute("aria-current"), "true");
+    await page.frameLocator("#open-item iframe").getByRole("heading", { name: "Sample Pim" }).waitFor();
+    const brief = page.frames().find((candidate) => candidate.url().includes("/hiring/brief/"));
+    await brief.evaluate(() => window.parent.postMessage({ type: "hiring-saved", kind: "recommendation" }, location.origin));
+    await page.waitForFunction(() => [...document.querySelectorAll('p.sr-only[role="status"]')].some((line) => line.textContent === "Decision saved for Sample Pim"));
+  });
+  await check("the paper check keeps its comment, result line and save on the first screen, and +½ moves the result to Pass", async () => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await freshStorage();
     await page.goto(`${origin}/?roles=1&me=Ek`);
     const frame = page.frameLocator("#open-item iframe");
-    await frame.getByRole("button", { name: "Go to the comment ↓" }).click();
-    const paper = page.frames().find((candidate) => candidate.url().includes("/hiring/paper-check/"));
-    assert.equal(await paper.evaluate(() => document.activeElement?.tagName), "TEXTAREA");
+    const save = saveButton(frame);
+    await save.waitFor();
+    // One header line and no banner: the candidate's name, then the task and the facts. A pass sends the candidate on
+    // to mock teaching, so the line says when no mock is booked yet.
+    assert.deepEqual(await frame.getByRole("heading", { level: 1 }).allInnerTexts(), ["Sample Joy"]);
+    assert.equal((await frame.getByRole("heading", { level: 1 }).locator("xpath=following-sibling::p").innerText()).replace(/\s+/g, " "), "Mark paper · Physics · AI 67.5% · Pass mark 70% · No mock booked");
+    const line = frame.getByRole("status").filter({ hasText: "AI 67.5%" });
+    const flat = async () => (await line.innerText()).replace(/\s+/g, " ");
+    // The result line and the save say the same thing.
+    assert.equal(await flat(), "AI 67.5% → You 67.5% → Not passed Sends the rejection email. Saving is final.");
+    assert.equal(await save.innerText(), "Save: Not passed");
+    for (const [name, control] of [["the save", save], ["the result line", line], ["the comment", frame.getByRole("textbox", { name: "AI’s comment (you can change it)" })]]) {
+      assert.ok(await control.evaluate((el) => { const box = el.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }), `${name} is not on the first screen of the paper check`);
+    }
+    // −½ and +½ are for a finger or a mouse: Tab goes from mark to mark.
+    assert.deepEqual(await frame.getByRole("button", { name: /^Question \d: half a mark (less|more)$/ }).evaluateAll((buttons) => [buttons.length, buttons.every((button) => button.tabIndex === -1), [...new Set(buttons.map((button) => button.textContent))].join(" ")]), [8, true, "−½ +½"]);
+    assert.equal(await frame.getByText("Changes kept on this device until you save.", { exact: true }).count(), 0);
+    // Half a mark at a time: 6 → 7 on question 4 takes 27 of 40 to 28 of 40, the 70% pass mark.
+    const more = frame.getByRole("button", { name: "Question 4: half a mark more" });
+    await more.click();
+    await more.click();
+    assert.equal(await frame.getByRole("spinbutton", { name: "Question 4" }).inputValue(), "7");
+    assert.equal(await flat(), "AI 67.5% → You 70% → Pass Goes on to mock teaching. Saving is final.");
+    assert.equal(await save.innerText(), "Save: Pass");
+    assert.equal(await frame.getByText("Changes kept on this device until you save.", { exact: true }).count(), 1);
+    // Pass or not is decided on the exact percent: 27.5 of 40 shows as 68.8% and does not pass.
+    await frame.getByRole("button", { name: "Question 4: half a mark less" }).click();
+    assert.match(await flat(), /^AI 67\.5% → You 68\.8% → Not passed /);
+    assert.equal(await save.innerText(), "Save: Not passed");
+    assert.deepEqual(await page.frames().find((candidate) => candidate.url().includes("/hiring/paper-check/")).evaluate(() => window.posted), []);
+  });
+  await check("a Not passed paper save asks first, sends nothing when the answer is no, and the receipt says what went out", async () => {
+    await atNoon();
+    await page.setViewportSize({ width: 390, height: 844 });
+    // No marks kept in this tab by an earlier check.
+    await freshStorage();
+    await page.goto(`${origin}/hiring/paper-check/sample-token`);
+    const save = page.getByRole("button", { name: "Save: Not passed", exact: true });
+    await save.waitFor();
+    // The AI's marks, unchanged: 67.5% against a pass mark of 70%.
+    let asked = "";
+    page.once("dialog", (dialog) => { asked = dialog.message(); void dialog.dismiss(); });
+    await save.click();
+    assert.equal(asked, "Save these marks? Sample Joy does not pass. The rejection email goes to the candidate.");
+    assert.deepEqual(await page.evaluate(() => window.posted), []);
+    assert.equal(await save.isEnabled(), true);
+    assert.equal(await page.getByText(/Marks saved/).count(), 0);
+    // On a phone the small paper is one button: a tap opens it large, and "Back to marks" closes it. The marks stay.
+    await page.getByRole("button", { name: "Question 1: half a mark less" }).click();
+    await page.getByRole("button", { name: "Read paper" }).click();
+    const back = page.getByRole("button", { name: "← Back to marks" });
+    await back.waitFor();
+    await page.waitForFunction(() => document.activeElement?.textContent === "← Back to marks");
+    await back.click();
+    await back.waitFor({ state: "hidden" });
+    assert.equal(await page.getByRole("spinbutton", { name: "Question 1" }).inputValue(), "6.5");
+    // Yes sends the marks. The receipt says the result, the scores, what goes out and when, and who can change it.
+    page.once("dialog", (dialog) => void dialog.accept());
+    await save.click();
+    const receipt = page.getByRole("status").filter({ hasText: "Marks saved." });
+    await receipt.waitFor();
+    // Noon in Bangkok on the check's clock: the rejection email waits for 18:00.
+    assert.equal((await receipt.innerText()).replace(/\s+/g, " "), "Marks saved. Not passed. You 66.3% · AI 67.5% · Pass mark 70% The rejection email goes to the candidate at 18:00 today. To change it, ask Kevin. My hiring list");
+    assert.equal(await receipt.getByRole("link", { name: "My hiring list" }).getAttribute("href"), "/hiring?view=heads");
+    assert.deepEqual((await page.evaluate(() => window.posted)).map((sent) => sent.marks), [{ 1: 6.5, 2: 7, 3: 7, 4: 6 }]);
   });
   await check("Gift signs from her list on a phone and focus stays on the receipt", async () => {
+    await atNoon();
     await page.setViewportSize({ width: 390, height: 844 });
+    await freshStorage();
     await page.goto(`${origin}/?roles=1&me=Gift&gift=1&live=1`);
-    await page.getByRole("button", { name: /^Final review: .*Reply Passed/ }).click();
+    // Her row: how long the review has waited, who, what the head said, and the one verb.
+    const row = page.getByRole("button", { name: /^Final review: .*Reply Passed/ });
+    assert.equal((await row.innerText()).replace(/\s+/g, " "), "Final review: Waiting 3 h Reply Passed Mathematics · Kru Peat says Hire Decide");
+    await row.click();
     // The packet opens with the row, full screen; Back closes it and keeps the list.
     const close = page.getByRole("button", { name: "Close packet" });
     await close.waitFor();
-    // Reading means the packet drew; Approve unlocks once the open packet is checked as current.
-    await page.frameLocator("iframe[title^='Review packet']").getByText("Assessment summary").waitFor();
+    // Reading means the packet drew; Hire unlocks once the open packet is checked as current.
+    const packet = page.frameLocator("iframe[title^='Review packet']");
+    await packet.getByText("Assessment summary").waitFor();
+    // The packet leads with the head's word, then the comment in quotes (30 Nov 2026).
+    assert.match((await packet.locator("body").innerText()).replace(/\s+/g, " "), /Assessment summary Kru Peat says: Hire\. “Clear and warm lesson\.”/);
+    // Under the tiles every level she sat shows with its pass mark, so a failed level is not hidden behind "Pass".
+    assert.deepEqual((await packet.getByRole("table", { name: "Paper levels" }).getByRole("row").allInnerTexts()).map((row) => row.replace(/\s+/g, " ").trim()),
+      ["Key Stage 3 90% Pass mark 50% Pass", "IGCSE / GCSE 95% No pass mark", "AS / A-Level 55% Pass mark 50% Pass", "IB SL / HL 35% Pass mark 60% Not passed"]);
+    assert.equal(await packet.getByText("Below pass").count(), 0);
+    // The reader's bottom bar holds the decision: Reject first, Hire by the thumb (30 Nov 2026).
+    const reader = page.getByRole("dialog", { name: "Review packet for Reply Passed" });
+    await reader.locator("button:not([disabled])", { hasText: /^Hire$/ }).waitFor();
+    assert.deepEqual(await reader.getByRole("button").allInnerTexts(), ["Close packet", "Reject", "Hire"]);
+    // The bar has no room for the line under Hire, so one note says what Hire sends.
+    assert.equal(await reader.getByText(/^Hire emails the Part-time tutor offer now\./).count(), 1);
+    const [bar, screen] = [await reader.getByRole("button", { name: "Hire", exact: true }).boundingBox(), page.viewportSize()];
+    assert.ok(bar.y > screen.height / 2 && bar.y + bar.height <= screen.height, "Hire is not in a bar at the bottom of the reader");
     await page.goBack();
     await close.waitFor({ state: "hidden" });
-    await page.locator("button:not([disabled])", { hasText: "Approve and send offer" }).waitFor();
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.getByRole("button", { name: "Approve and send offer" }).click();
-    const receipt = "Offer approved. The offer email is queued.";
-    await page.getByText(receipt).waitFor();
+    const hire = page.getByRole("button", { name: "Hire", exact: true });
+    await page.locator("button:not([disabled])", { hasText: /^Hire$/ }).waitFor();
+    // A browser pop-up asks before the offer goes. It names the candidate and what goes out.
+    let asked = "";
+    page.once("dialog", (dialog) => { asked = dialog.message(); void dialog.accept(); });
+    await hire.click();
+    const receipt = "Hired. The offer email is on its way to the candidate. To change it, ask Kevin.";
+    await page.getByText(receipt, { exact: true }).waitFor();
+    assert.equal(asked, "Hire Reply Passed? The offer email goes to the candidate now.");
     await page.waitForFunction((text) => document.activeElement?.textContent === text, receipt);
+    // A Hire sends no note.
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ action: "sign", packetId: "packet", decision: "hire", reason: "" }]);
     const finished = page.getByRole("navigation", { name: /hiring list/ }).locator("section").filter({ has: page.getByRole("heading", { name: /^Just finished/ }) });
     assert.equal(await finished.getByRole("button", { name: /Reply Passed/ }).count(), 1);
+    // The row says what happened, in the same words as the receipt, and keeps what the head said.
+    assert.equal((await finished.getByRole("button", { name: /Reply Passed/ }).innerText()).replace(/\s+/g, " "), "Final review: Hired · Offer email on its way Reply Passed Mathematics · Kru Peat says Hire ›");
+  });
+  await check("Gift decides in the phone reader's bottom bar and the receipt takes focus", async () => {
+    await atNoon();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshStorage();
+    await page.goto(`${origin}/?roles=1&me=Gift&gift=1&live=1`);
+    await page.getByRole("button", { name: /^Final review: .*Reply Passed/ }).click();
+    const reader = page.getByRole("dialog", { name: "Review packet for Reply Passed" });
+    await reader.locator("button:not([disabled])", { hasText: /^Reject$/ }).waitFor();
+    // Reject asks for its reason in the bar, with no typing needed.
+    await reader.getByRole("button", { name: "Reject", exact: true }).click();
+    assert.deepEqual(await reader.getByRole("group", { name: "Reason" }).getByRole("button").allInnerTexts(), ["Subject knowledge", "Delivery", "English", "Conduct", "Other"]);
+    assert.equal(await reader.getByRole("button", { name: "Hire", exact: true }).count(), 0);
+    assert.equal(await reader.getByRole("button", { name: "Reject", exact: true }).isDisabled(), true, "Reject is open with no reason");
+    await reader.getByRole("button", { name: "Conduct", exact: true }).click();
+    let asked = "";
+    page.once("dialog", (dialog) => { asked = dialog.message(); void dialog.accept(); });
+    await reader.getByRole("button", { name: "Reject", exact: true }).click();
+    // Noon in Bangkok on the check's clock: the rejection email waits for 18:00.
+    const receipt = "Rejected. The email goes to the candidate at 18:00 today. To change it, ask Kevin.";
+    await page.getByText(receipt, { exact: true }).waitFor();
+    assert.equal(asked, "Reject Reply Passed? The rejection email goes to the candidate at 18:00 today.");
+    await reader.waitFor({ state: "hidden" });
+    await page.waitForFunction((text) => document.activeElement?.textContent === text, receipt);
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ action: "sign", packetId: "packet", decision: "reject", reason: "Conduct" }]);
+    const finished = page.getByRole("navigation", { name: /hiring list/ }).locator("section").filter({ has: page.getByRole("heading", { name: /^Just finished/ }) });
+    assert.equal((await finished.getByRole("button", { name: /Reply Passed/ }).innerText()).replace(/\s+/g, " "), "Final review: Rejected · Email goes at 18:00 Reply Passed Mathematics · Kru Peat says Hire ›");
   });
   await check("the head and Gift screens render on phone and desktop", async () => {
+    await atNoon();
     const onOneLine = (locator) => locator.evaluate((node) => {
       const text = document.createRange();
       text.selectNodeContents(node);
@@ -2019,118 +2596,225 @@ try {
     const headsEdge = () => assertLeftEdge(title, page.getByRole("heading", { name: /^Next mock/ }));
     // The brief page scrolls as a whole page, not inside the dashboard frame.
     // full: let the document grow for a full-page shot. Otherwise the page scrolls inside .page, as in production.
-    const briefPage = async (state, width, height, full = true) => {
+    // query: the fixture state and its switches, such as "wait&started=1" for a mock that is under way.
+    // The brief's own page (BriefShell), as the head opens it from LINE. The old ?brief= page put the brief in the
+    // booking card with a banner, which the real page has not had since 30 Nov 2026.
+    const briefPage = async (query, width, height, full = true) => {
       await page.setViewportSize({ width, height });
-      await page.goto(`${origin}/?brief=${state}`);
+      await page.goto(`${origin}/hiring/brief/sample-token?brief=${query}`);
       await page.addStyleTag({ content: full ? "#root{height:auto!important;overflow:visible!important;padding:0!important}" : "#root{padding:0!important}" });
       await page.getByRole("heading", { name: "Sample Dao" }).waitFor();
+      // A pointer left over a button by an earlier click would give it its hover colour.
+      await page.mouse.move(0, 0);
     };
-    for (const [state, message, button] of BRIEF_STATES) {
-      await briefPage(state, 390, 844);
+    const hire = page.getByRole("button", { name: "Hire", exact: true });
+    const rejectButton = page.getByRole("button", { name: "Reject", exact: true });
+    for (const [query, message, button] of BRIEF_STATES) {
+      const state = query.split("&")[0];
+      await briefPage(query, 390, 844);
       assert.equal(await page.getByText(message, { exact: true }).count(), 1);
-      assert.equal(await page.getByRole("button", { name: "Yes, send for final review" }).count(), state === "closed" ? 1 : 0);
+      assert.equal(await hire.count(), state === "closed" ? 1 : 0);
       assert.equal(await page.getByRole("button", { name: "Check again" }).count(), button === "Check again" ? 1 : 0);
-      if (button) assert.equal(await page.getByRole("button", { name: button }).count(), 1, `${state}: no ${button} button`);
+      // During the mock a small button asks sooner than the page's own look each minute.
+      assert.equal(await page.getByRole("button", { name: "Check now" }).count(), state === "wait" ? 1 : 0);
+      if (button) assert.equal(await page.getByRole("button", { name: button, exact: true }).count(), 1, `${state}: no ${button} button`);
+      // The link to the whole file sits on the line above the file, as plain text (it left the tab row on 30 Nov 2026).
       const resume = page.getByRole("link", { name: "Open résumé (PDF), opens in a new tab" });
       assert.equal(await resume.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+      assert.equal(await page.locator("#brief-files").getByRole("button", { name: "Résumé", exact: true }).evaluate((tab) => tab.parentElement.querySelectorAll("a").length), 0, "a link is back in the tab row");
       await shot(page, `brief-${state}-phone`, true);
       if (button) {
-        await briefPage(state, 390, 844, false);
-        const action = page.getByRole("button", { name: button });
+        await briefPage(query, 390, 844, false);
+        const action = page.getByRole("button", { name: button, exact: true });
         assert.ok(await action.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight && document.querySelector("main").scrollTop === 0),
           `${button} is not on the first screen at 390 px`);
         assert.equal(await action.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(20, 33, 61)");
         await shot(page, `brief-${state}-phone-fold`);
       }
     }
+    // Before the mock starts the brief opens in the Prepare view: the visit, the ATS score and the files. The sheet is hidden.
     await briefPage("open", 390, 844);
     await shot(page, "brief-open-phone", true);
-    assert.deepEqual(await axeProblems(page), [], "axe on brief");
+    assert.deepEqual(await page.getByRole("group", { name: "View" }).getByRole("button").evaluateAll((buttons) => buttons.map((button) => `${button.textContent}:${button.getAttribute("aria-pressed")}`)), ["Prepare:true", "Score:false"]);
+    // One header line: name, then subject · mock state · time.
+    assert.match(await page.getByRole("heading", { name: "Sample Dao" }).locator("xpath=following-sibling::p").innerText(), /^Mathematics · Upcoming mock · Sat 28 Nov, 12:00–12:45 \(Bangkok\)$/);
+    assert.equal(await scoreBoxes(page).first().isVisible(), false, "the score sheet shows in the Prepare view");
+    // Gone on purpose (30 Nov 2026): the visible "Mock scores · 14 items" title and the two instruction lines.
+    for (const gone of [/Mock scores · 14 items/, /Send scores during the mock\./, /Review the résumé and guide before the mock\./]) assert.equal(await page.getByText(gone).count(), 0, `${gone} is back`);
+    assert.deepEqual(await axeProblems(page), [], "axe on brief (Prepare view)");
     await briefPage("open", 390, 844, false);
     await shot(page, "brief-open-phone-fold");
-    // 14 score sliders, then the required Yes/No checks answer; Send scores stays disabled until both are done.
-    const tiles = page.getByRole("slider");
+    // "Score" opens the sheet. Once the mock is under way (&started=1) the page opens on it.
+    await openSheet(page);
+    await briefPage("open&started=1", 390, 844);
+    assert.match(await page.getByRole("heading", { name: "Sample Dao" }).locator("xpath=following-sibling::p").innerText(), /^Mathematics · Mock now · /);
+    await shot(page, "brief-score-phone", true);
+    assert.deepEqual(await axeProblems(page), [], "axe on brief (Score view)");
+    // 14 score boxes, each named after its item; Send scores stays disabled until all 14 are in.
+    const tiles = scoreBoxes(page);
     assert.equal(await tiles.count(), 14);
-    assert.equal(await page.locator("#scores select").count(), 0);
-    await page.getByRole("status").filter({ hasText: /^0\/14 scored$/ }).waitFor();
+    assert.equal(await tiles.first().getAttribute("aria-label"), "Accuracy of Information, 1 to 10");
+    assert.equal(await page.locator('#scores select, #scores input[type="range"]').count(), 0);
+    const send = page.getByRole("button", { name: /Send scores/ });
+    assert.equal(await send.isDisabled(), true);
+    // "0/14 scored", the progress bar and "66/140"-style totals are gone on purpose: one "N left" button counts down.
+    await page.getByRole("status").getByRole("button", { name: "14 left", exact: true }).waitFor();
+    // The "Suggested score" line is gone on purpose: the three Stress Test ticks set the stress score themselves
+    // (1, 4, 7, 10) while it is blank or still the ticks' own score.
     assert.equal(await page.getByText(/^Suggested score/).count(), 0);
-    const tick = page.getByRole("checkbox").first();
-    await tick.check();
-    await page.getByText(/^Suggested score: (4|7|10)\.$/).waitFor();
-    assert.equal(await tick.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(20, 33, 61)");
+    const stress = page.locator('[data-score-box="stress"]');
+    const ticks = page.getByRole("checkbox");
+    assert.equal(await ticks.count(), 3);
+    await ticks.nth(0).check();
+    assert.equal(await stress.inputValue(), "4");
+    await ticks.nth(1).check();
+    assert.equal(await stress.inputValue(), "7");
+    // A score she typed is hers: a later tick leaves it.
+    await typeScore(stress, "5");
+    await ticks.nth(2).check();
+    assert.equal(await stress.inputValue(), "5", "a tick replaced a typed stress score");
+    await page.getByRole("status").getByRole("button", { name: "13 left", exact: true }).waitFor();
+    // The ticks are the browser's own checkboxes now (no painted box), so forced colours need no special rule.
     await page.emulateMedia({ forcedColors: "active" });
-    assert.equal(await tick.evaluate((el) => getComputedStyle(el).appearance), "auto");
+    assert.equal(await ticks.first().evaluate((el) => getComputedStyle(el).appearance), "auto");
     await page.emulateMedia({ forcedColors: "none" });
-    for (let i = 0, n = await tiles.count(); i < n; i++) await tiles.nth(i).fill("8");
-    await page.getByRole("button", { name: /Send scores/ }).click();
-    await page.getByText("112/140", { exact: true }).waitFor();
+    // Notes ("Comments" before 30 Nov 2026) ride in the sticky send bar on a narrow page.
+    const notes = page.getByRole("textbox", { name: "Notes" });
+    assert.equal(await notes.count(), 1);
+    assert.equal(await page.getByRole("textbox", { name: "Comments" }).count(), 0);
+    assert.equal(await notes.evaluate((el) => { let bar = el; while (bar && getComputedStyle(bar).position !== "sticky") bar = bar.parentElement; return !!bar && bar.contains(document.querySelector('form button[type="submit"]')); }), true, "Notes are not in the send bar at 390 px");
+    await notes.fill("Clear and warm lesson.");
+    await typeScores(page, "8");
+    // All 14 in: the total shows as a whole percent (112 of 140).
+    assert.equal(await page.getByRole("status").filter({ hasText: /^80%$/ }).count(), 1);
+    assert.equal(await page.getByText(/\d+\/140/).count(), 0);
+    await send.click();
+    // The receipt reads "Scores sent HH:MM · 80%" and takes focus; it is a group, not a second live status.
+    const receipt = page.locator('[role="group"][aria-label="Scores sent. 80%."]');
+    await receipt.waitFor();
+    // Under the percent: her 14 scores by name, then her notes.
+    assert.match((await receipt.innerText()).replace(/\s+/g, " "), /^Scores sent \d\d:\d\d · 80% Accuracy of Information 8 Conceptual Understanding 8 .* Stress Test 8 Safeguarding and Student Security 8 Nurture Curiosity 8 “Clear and warm lesson\.” Edit scores$/);
+    assert.equal(await receipt.locator("dl > div").count(), 14);
     await page.waitForFunction(() => document.activeElement?.matches('[role="group"][aria-label^="Scores sent"]'));
     assert.equal(await page.getByRole("status").filter({ hasText: "Scores sent" }).count(), 0);
-    assert.ok(await page.getByRole("button", { name: "Yes, send for final review" }).isVisible());
-    const recommendJump = page.getByRole("link", { name: "Go to recommendation" });
-    assert.equal(await recommendJump.getAttribute("href"), "#recommendation");
-    assert.equal(await recommendJump.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(20, 33, 61)");
+    assert.deepEqual(await page.evaluate(() => window.posted.map((sent) => [Object.values(sent.items).join(""), sent.comments, sent.stressTest])), [["88888888888888", "Clear and warm lesson.", { listens: true, explains: true, plan: true }]]);
+    // The mock is not over: no decision yet. The "Go to recommendation" and "Go to mock scores" jump links are gone on
+    // purpose (the sheet is one screen, and Prepare / Score switch the view).
+    assert.equal(await hire.count(), 0);
+    assert.equal(await page.getByText("Decide after the mock ends.", { exact: true }).count(), 1);
+    assert.equal(await page.getByRole("link", { name: /^Go to / }).count(), 0);
     await shot(page, "brief-sent-phone");
+    // Edit scores puts focus in the first box; a change is marked as not sent.
     await page.getByRole("button", { name: "Edit scores" }).click();
-    const firstScore = page.locator("#scores input[type=radio]").first();
-    await page.waitForFunction(() => document.activeElement === document.querySelector("#scores input[type=radio]"));
-    await firstScore.locator("..").click();
-    await page.locator("[data-sticky]").getByRole("status").filter({ hasText: "Score changes not sent." }).waitFor();
-    assert.equal(await page.getByRole("link", { name: "Go to mock scores" }).getAttribute("href"), "#scores");
-    assert.equal(await page.getByRole("link", { name: "Go to scores", exact: true }).count(), 0);
-    const usesSent = page.getByRole("status").filter({ hasText: "Recommendation uses sent scores." });
-    for (const width of [320, 390]) {
-      await page.setViewportSize({ width, height: 844 });
-      assert.ok(await onOneLine(usesSent), `The sent score instruction wraps at ${width}px`);
-    }
+    await page.waitForFunction(() => document.activeElement === document.querySelector("[data-score-box]"));
+    await page.keyboard.press("9");
+    await page.getByRole("status").filter({ hasText: /^Changes not sent$/ }).waitFor();
+    assert.ok(await page.getByRole("button", { name: "Discard changes" }).isVisible());
     await shot(page, "brief-unsent-phone");
-    await page.evaluate(() => history.replaceState(null, "", "?brief=open&sendFailed=1"));
+    await page.evaluate(() => history.replaceState(null, "", "?brief=open&started=1&sendFailed=1"));
     await page.getByRole("button", { name: "Send scores" }).click();
-    const failure = page.getByRole("alert").filter({ hasText: "The scores were not saved. Try again." });
+    // A failed send shows inside the send bar, beside the button she presses again: what happened, why, what to do.
+    const failure = page.getByRole("alert").filter({ hasText: /^The scores were not saved\. The database did not answer\. Try again\.$/ });
+    await failure.waitFor();
     assert.equal(await failure.evaluate((el) => getComputedStyle(el).fontSize), "16px");
-    await page.evaluate(() => history.replaceState(null, "", "?brief=open"));
+    assert.equal(await failure.evaluate((el) => { let bar = el; while (bar && getComputedStyle(bar).position !== "sticky") bar = bar.parentElement; return !!bar && bar.contains(document.querySelector('form button[type="submit"]')); }), true, "the failed send is not in the send bar");
+    await page.evaluate(() => history.replaceState(null, "", "?brief=open&started=1"));
     await page.getByRole("button", { name: "Send scores" }).click();
     await page.getByRole("button", { name: "Edit scores" }).waitFor();
-    await page.getByRole("button", { name: "Yes, send for final review" }).click();
-    await page.getByText(/Recommendation recorded/).first().waitFor();
-    assert.equal(await page.getByRole("link", { name: /^Go to (mock scores|recommendation)$/ }).count(), 0);
+    // Keyboard in a box: the right arrow adds one, the left arrow takes one off.
+    await page.getByRole("button", { name: "Edit scores" }).click();
+    await tiles.nth(1).focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await tiles.nth(1).inputValue(), "9");
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await tiles.nth(1).inputValue(), "8");
+    await shot(page, "brief-focus-phone");
+    // The item's name opens what each level means; "Role-play" opens the guide beside the files.
+    await briefPage("open&started=1", 390, 844);
+    const levels = page.getByRole("button", { name: "Accuracy of Information: what each level means" });
+    await levels.click();
+    assert.equal(await levels.getAttribute("aria-expanded"), "true");
+    await page.getByText("Unsatisfactory (1)", { exact: true }).waitFor();
+    await shot(page, "brief-bands-phone", true);
+    await page.getByRole("button", { name: "Role-play" }).click();
+    assert.equal(await page.getByRole("button", { name: "Guide", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("heading", { name: "Stress Test: parent role-play" }).waitFor();
+    await shot(page, "brief-guide-phone", true);
+    // After the mock, with the scores in (&brief=scored): the view button reads "Decide" and the panel is "Your decision".
+    await briefPage("scored", 390, 844);
+    assert.deepEqual(await page.getByRole("group", { name: "View" }).getByRole("button").allInnerTexts(), ["Prepare", "Decide"]);
+    assert.ok(await page.getByRole("heading", { name: "Your decision" }).isVisible());
+    assert.equal(await page.getByText(/Recommend after the mock ends\.|Check recommendation|Check decision|Yes, send for final review|No, reject/).count(), 0);
+    // On a narrow page the decision is above the sent scores, so Hire and Reject are on the first screen.
+    assert.ok((await page.locator("#recommendation").boundingBox()).y < (await page.locator("#scores").boundingBox()).y, "the decision is under the sent scores at 390 px");
+    assert.equal(await page.getByRole("textbox", { name: "Note for Gift (optional)" }).count(), 1);
+    // A change to sent scores would be lost at the decision: one status line says to send or discard it first
+    // ("Recommendation uses sent scores." before 30 Nov 2026). The old one-line rule for that line stays dropped: the
+    // new sentence is longer on purpose and takes two lines on a phone.
+    await page.getByRole("button", { name: "Edit scores" }).click();
+    await page.waitForFunction(() => document.activeElement === document.querySelector("[data-score-box]"));
+    await page.keyboard.press("5");
+    const sendFirst = page.locator("#recommendation").getByRole("status").filter({ hasText: /^Send or discard your score changes first\.$/ });
+    await sendFirst.waitFor();
+    assert.equal(await hire.isDisabled(), true);
+    await page.getByRole("button", { name: "Discard changes" }).click();
+    await page.locator("#recommendation").getByRole("status").waitFor({ state: "detached" });
+    // Hire is one tap for a head and goes to Gift.
+    await hire.click();
+    const hireResult = "Hire. Kevin prepares the review for Gift. To change it, ask Kevin.";
+    await page.getByRole("status").filter({ hasText: hireResult }).waitFor();
+    await page.waitForFunction((text) => document.activeElement?.textContent === text, hireResult);
+    assert.equal(await hire.count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ decision: "hire", reason: "" }]);
     await page.addStyleTag({ content: "#root{height:auto!important;overflow:visible!important}" });
     await page.locator("main").evaluate((el) => { el.scrollTop = 0; });
     await shot(page, "brief-recommended-phone", true);
-    await briefPage("open", 390, 844);
-    await page.locator('summary[aria-label="Guide: what each score means for Accuracy of Information"]').click();
-    await shot(page, "brief-bands-phone", true);
-    await page.locator("summary", { hasText: "Interviewer guide" }).click();
-    await shot(page, "brief-guide-phone", true);
-    // The jump link lands with the first score row and the Send bar on screen; keyboard focus is visible.
-    await briefPage("open", 390, 844, false);
-    await page.getByRole("link", { name: "Go to mock scores" }).click();
-    await page.waitForTimeout(400);
-    await shot(page, "brief-jump-phone");
-    await page.locator("#scores input[type=radio]").first().focus();
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await page.getByRole("radio", { name: "9", exact: true }).first().isChecked(), true);
-    await shot(page, "brief-focus-phone");
     for (const width of [320, 390]) {
       await briefPage("closed", width, 700, false);
-      const yes = page.getByRole("button", { name: "Yes, send for final review" });
-      const no = page.getByRole("button", { name: "No, reject" });
-      const reason = page.getByRole("textbox", { name: "Reason for No (5+ characters)" });
-      assert.equal(await no.getAttribute("aria-describedby"), await reason.locator("xpath=../span").getAttribute("id"));
+      // Each button names what it sends in the line under it.
+      const told = async (control) => page.locator(`[id="${await control.getAttribute("aria-describedby")}"]`).innerText();
+      assert.equal(await told(hire), "Goes to Gift for final review.");
+      assert.equal(await told(rejectButton), "Emails a rejection to the candidate.");
+      // Hire and Reject stand side by side with the same size; neither wraps.
+      const [hireBox, rejectBox] = await Promise.all([hire.boundingBox(), rejectButton.boundingBox()]);
+      assert.ok(hireBox.y === rejectBox.y && hireBox.width === rejectBox.width && rejectBox.x >= hireBox.x + hireBox.width && hireBox.height >= 44, `Hire and Reject are uneven at ${width}px`);
+      assert.ok(await onOneLine(hire) && await onOneLine(rejectButton), `Decision buttons wrap at ${width}px`);
+      // Reject opens its second step: reason buttons, the note, then Reject and Back. Focus goes to the first reason.
+      await rejectButton.click();
+      await page.waitForFunction(() => document.activeElement?.textContent === "Subject knowledge");
+      assert.deepEqual(await page.getByRole("group", { name: "Reason" }).getByRole("button").allInnerTexts(), ["Subject knowledge", "Delivery", "English", "Conduct", "Other"]);
+      const reason = page.getByRole("textbox", { name: "Reason (at least 5 letters)" });
+      assert.equal(await hire.count(), 0);
+      assert.equal(await rejectButton.isDisabled(), true, "Reject is open with no reason");
       await reason.fill("More practice needed.");
-      const [yesBox, noBox, reasonBox] = await Promise.all([yes.boundingBox(), no.boundingBox(), reason.boundingBox()]);
-      assert.ok(noBox.y >= yesBox.y + yesBox.height && yesBox.width === reasonBox.width && noBox.width === reasonBox.width);
-      assert.ok(await onOneLine(yes) && await onOneLine(no), `Decision buttons wrap at ${width}px`);
-      await briefPage("open", width, 700, false);
+      assert.equal(await rejectButton.isEnabled(), true);
+      const [sendBox, backBox, reasonBox] = await Promise.all([rejectButton.boundingBox(), page.getByRole("button", { name: "Back" }).boundingBox(), reason.boundingBox()]);
+      assert.ok(sendBox.y >= reasonBox.y + reasonBox.height && sendBox.y === backBox.y && sendBox.width === backBox.width && sendBox.x === reasonBox.x && Math.abs(backBox.x + backBox.width - reasonBox.x - reasonBox.width) <= 1, `The reject step is uneven at ${width}px`);
+      // Back returns to the pair and puts focus on Reject.
+      await page.getByRole("button", { name: "Back" }).click();
+      await page.waitForFunction(() => document.activeElement?.textContent === "Reject");
+      assert.equal(await hire.count(), 1);
       // The page scrolls inside main (.page), as in production, so measure that box and the document.
-      assert.ok(await page.evaluate(() => [document.documentElement, document.querySelector("main")].every((box) => box.scrollWidth <= box.clientWidth)), `brief scrolls sideways at ${width}px`);
+      for (const query of ["open", "open&started=1"]) {
+        await briefPage(query, width, 700, false);
+        assert.ok(await page.evaluate(() => [document.documentElement, document.querySelector("main")].every((box) => box.scrollWidth <= box.clientWidth)), `brief (${query}) scrolls sideways at ${width}px`);
+      }
       if (width === 320) {
-        await briefPage("open", width, 700);
+        await briefPage("open&started=1", width, 700);
         await shot(page, "brief-open-320", true);
       }
     }
     await briefPage("open", 1440, 900);
     await shot(page, "brief-open-desktop", true);
+    // From 984 px wide the notes sit beside the sheet, not in the send bar. On the brief's own wide page (BriefShell),
+    // as the head opens it; the ?brief= page above is the narrow card.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${origin}/hiring/brief/sample-token?started=1`);
+    await scoreBoxes(page).first().waitFor();
+    const sideNotes = page.getByRole("textbox", { name: "Notes" });
+    assert.equal(await sideNotes.count(), 1);
+    assert.equal(await sideNotes.evaluate((el) => !!el.closest("#brief-files") && !el.closest("form")), true, "Notes are not beside the sheet at 1440 px");
+    await shot(page, "brief-score-desktop", true);
     await page.setViewportSize({ width: 1440, height: 900 });
     const dashboardFits = () => page.evaluate(() => [document.documentElement, document.querySelector("#root > div")].every((box) => box.scrollWidth <= box.clientWidth));
     for (const [width, height, size] of [[1440, 900, "desktop"], [390, 844, "phone"]]) {
@@ -2139,14 +2823,17 @@ try {
       await page.getByRole("button", { name: "Read review packet" }).first().waitFor();
       assert.equal(await title.textContent(), "Final review");
       await assertLeftEdge(title, page.locator("article").filter({ has: page.getByRole("heading", { name: "Reply Passed" }) }));
-      assert.equal(await page.locator("header details").count(), 0);
+      // The old "no menu in the header" count is dropped: since 30 Nov 2026 the dashboard header holds the hiring steps
+      // menu for a phone (already so on main, where this part of the check did not run).
       assert.equal(await page.getByText("Automation paused · Messages paused", { exact: true }).count(), 0);
-      await page.getByText("Automation and Messages off", { exact: true }).waitFor();
-      await page.getByRole("status").filter({ hasText: "Ask Kevin to enable both." }).waitFor();
+      // Hiring is paused: a card says why and whom to ask, in the place of the decision. No dead Hire or Reject.
+      await page.getByRole("status").filter({ hasText: /^Hiring is paused \(Automation and Messages off\)\. Ask Kevin to turn both on\.$/ }).waitFor();
+      await page.getByText("You cannot decide now", { exact: true }).waitFor();
+      assert.deepEqual([await page.getByRole("button", { name: "Hire", exact: true }).count(), await page.getByRole("button", { name: "Reject", exact: true }).count()], [0, 0]);
       await shot(page, `gift-review-${size}`);
       assert.deepEqual(await axeProblems(page), [], "axe on gift");
     }
-    // With the switches on, Approve unlocks only after the packet is shown.
+    // With the switches on, Hire ("Approve and send offer" before 30 Nov 2026) unlocks only after the packet is shown.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${origin}/?view=hr&roles=1&gift=1&hr=1&live=1#review-r1`);
     const linkedHeading = page.getByRole("heading", { name: "Reply Passed" });
@@ -2162,23 +2849,30 @@ try {
     await page.waitForFunction(() => document.activeElement?.textContent === "Reply Passed");
     assert.equal(await page.getByRole("heading", { name: "Booked calls by day" }).count(), 0);
     assert.equal(await page.getByRole("heading", { name: /Reply (Passed|Low)/ }).first().textContent(), "Reply Passed");
-    const approve = page.getByRole("button", { name: "Approve and send offer" }).first();
+    const approve = page.getByRole("button", { name: "Hire", exact: true }).first();
     await approve.waitFor();
-    await page.getByText("Read the packet to unlock sign-off.", { exact: true }).waitFor();
+    await page.getByText("Read the packet first.", { exact: true }).waitFor();
     assert.equal(await approve.isDisabled(), true);
+    // One decision panel: the question, the offer by name, then Hire and what it sends.
+    await page.getByRole("heading", { name: "Hire this tutor?" }).waitFor();
+    await page.getByText("Part-time tutor offer", { exact: true }).waitFor();
     await shot(page, "gift-review-unread-phone");
     await page.getByRole("button", { name: /Read review packet/ }).first().click();
     await page.frameLocator("iframe[title^='Review packet']").getByRole("heading", { name: "Hiring review" }).waitFor();
-    await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Approve and send offer" && !b.disabled));
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Hire" && !b.disabled));
     assert.ok(await page.getByRole("button", { name: "Close packet" }).evaluate((node) => document.activeElement === node), "Close packet is not focused: " + await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 120)));
+    // While the phone reader is open its bar holds the one Hire; the panel behind it is not drawn twice.
+    assert.equal(await page.getByRole("button", { name: "Hire", exact: true }).count(), 1);
     await page.getByRole("button", { name: "Close packet" }).first().click();
     assert.equal(await approve.isEnabled(), true);
     // Close goes through history.back(), so focus lands a tick later.
-    await page.waitForFunction(() => document.activeElement?.textContent === "Approve and send offer", null, { timeout: 3000 });
+    await page.waitForFunction(() => document.activeElement?.textContent === "Hire", null, { timeout: 3000 });
     assert.ok(await page.getByRole("button", { name: "Read packet again" }).isVisible());
-    await page.getByText("Ready for sign-off.", { exact: true }).waitFor();
-    const approveDescription = await approve.getAttribute("aria-describedby");
-    assert.match(await page.locator(`[id="${approveDescription}"]`).getAttribute("class"), /sr-only/);
+    // The visible "Ready for sign-off." line is gone on purpose: the open buttons say it. A screen reader still hears
+    // the state, and Hire names what it sends.
+    assert.equal(await page.getByText("Ready for sign-off.").count(), 0);
+    const approveNotes = await Promise.all((await approve.getAttribute("aria-describedby")).split(" ").map(async (id) => [await page.locator(`[id="${id}"]`).innerText(), /sr-only/.test(await page.locator(`[id="${id}"]`).getAttribute("class"))]));
+    assert.deepEqual(approveNotes, [["Packet read. Hire, or choose a reason and reject.", true], ["Emails the offer and a signing link to the candidate now. You cannot undo it.", false]]);
     await shot(page, "gift-review-ready-phone");
     await page.evaluate(() => {
       const url = new URL(location.href);
@@ -2187,24 +2881,30 @@ try {
     });
     page.once("dialog", (dialog) => dialog.accept());
     await approve.click();
-    await page.getByText("Could not check the packet just now.", { exact: true }).waitFor();
+    // The check could not be made: the reason card stands in the place of the decision, with the one way on.
+    await page.getByRole("status").filter({ hasText: /^Could not check the packet just now\.$/ }).waitFor();
+    await page.getByText("You cannot decide now", { exact: true }).waitFor();
     assert.ok(await page.getByRole("button", { name: "Check again" }).isEnabled());
-    assert.equal(await approve.isDisabled(), true);
+    assert.equal(await approve.count(), 0);
     assert.deepEqual(await page.evaluate(() => window.posted), []);
     await page.goto(`${origin}/?view=review&roles=1&gift=1&stale=1&live=1`);
     const read = page.getByRole("button", { name: "Read review packet" }).first();
     // Reject asks for its note only once chosen (30 Nov 2026).
     const reject = page.getByRole("button", { name: "Reject", exact: true }).first();
-    await page.getByRole("status").filter({ hasText: "Evidence changed. Ask HR for a new packet." }).waitFor();
-    // Reject (and so its note) stays locked until the packet is read.
-    assert.equal(await approve.isDisabled(), true);
-    assert.equal(await reject.isDisabled(), true);
-    assert.equal(await read.isDisabled(), true);
+    // Kevin sends the packet since 24 Nov 2026 (no HR team): the old packet says so ("Ask HR for a new packet." before).
+    await page.getByRole("status").filter({ hasText: /^The evidence changed\. Ask Kevin to send a new packet\.$/ }).waitFor();
+    await page.getByText("Old packet", { exact: true }).waitFor();
+    // An old packet has no Hire, no Reject, no packet to read and no files: the card and Check again stand in their place.
+    assert.deepEqual([await approve.count(), await reject.count(), await read.count(), await page.getByRole("link", { name: /Download files/ }).count()], [0, 0, 0, 0]);
     const checkAgain = page.getByRole("button", { name: "Check again" });
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
+      await page.mouse.move(0, 0);
       assert.equal(await checkAgain.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(20, 33, 61)");
-      assert.equal((await checkAgain.boundingBox()).width, (await reject.boundingBox()).width);
+      // The old rule (Check again as wide as Reject) is dropped: Reject is not beside it any more. The one way on keeps
+      // a full touch target and fits the page.
+      const again = await checkAgain.boundingBox();
+      assert.ok(again.height >= 44 && again.width >= 44 && again.x >= 0 && again.x + again.width <= width, `Check again does not fit at ${width}px`);
     }
     await shot(page, "gift-review-stale-phone");
     await page.evaluate(() => {
@@ -2213,19 +2913,42 @@ try {
       history.replaceState(null, "", url);
     });
     await page.getByRole("button", { name: "Check again" }).click();
-    await page.getByText("Read the packet to unlock sign-off.", { exact: true }).waitFor();
+    await page.getByText("Read the packet first.", { exact: true }).waitFor();
     assert.equal(await approve.isDisabled(), true);
     assert.equal(await reject.isDisabled(), true);
     await read.click();
     await page.frameLocator("iframe[title^='Review packet']").getByRole("heading", { name: "Hiring review" }).waitFor();
-    await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Approve and send offer" && !b.disabled));
+    await page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Hire" && !b.disabled));
     await page.getByRole("button", { name: "Close packet" }).first().click();
     assert.equal(await reject.isEnabled(), true);
+    // Reject opens the reason step in place of Hire: reason buttons, the note, then Reject and Cancel.
     await reject.click();
-    await page.getByRole("textbox", { name: "Rejection note (5+ characters)" }).first().fill("Not a fit this term.");
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.getByRole("button", { name: "Reject and inform candidate" }).first().click();
-    await page.getByRole("status").filter({ hasText: /^Application rejected\. The email is queued\.$/ }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.textContent === "Subject knowledge");
+    assert.equal(await approve.count(), 0);
+    const note = page.getByRole("textbox", { name: "Note (5+ characters)" }).first();
+    assert.equal(await reject.isDisabled(), true, "Reject is open with no note");
+    // A reason button writes its word in front of what she typed, and a second reason replaces the first.
+    await note.fill("Not a fit this term.");
+    await page.getByRole("button", { name: "Delivery", exact: true }).click();
+    assert.equal(await note.inputValue(), "Delivery: Not a fit this term.");
+    assert.equal(await page.getByRole("button", { name: "Delivery", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("button", { name: "English", exact: true }).click();
+    assert.equal(await note.inputValue(), "English: Not a fit this term.");
+    // Cancel goes back to Hire and Reject, puts focus on Reject and keeps the note for her next try.
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.waitForFunction(() => document.activeElement?.textContent === "Reject");
+    assert.equal(await approve.isEnabled(), true);
+    await reject.click();
+    assert.equal(await note.inputValue(), "English: Not a fit this term.");
+    await note.fill("Not a fit this term.");
+    let asked = "";
+    page.once("dialog", (dialog) => { asked = dialog.message(); void dialog.accept(); });
+    await reject.click();
+    // Noon in Bangkok on the check's clock: the rejection email waits for 18:00.
+    await page.getByRole("status").filter({ hasText: /^Rejected\. The email goes to the candidate at 18:00 today\. To change it, ask Kevin\.$/ }).waitFor();
+    // A browser pop-up asks first: it names the candidate and when the email goes.
+    assert.equal(asked, "Reject Reply Passed? The rejection email goes to the candidate at 18:00 today.");
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ action: "sign", packetId: "packet", decision: "reject", reason: "Not a fit this term." }]);
     // Gift reads the packet in the page; sign-off unlocks only after it is shown (here Reject still needs a note).
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${origin}/?view=review&roles=1&gift=1`);
@@ -2257,6 +2980,11 @@ try {
           && zero.offsetTop === hundred.offsetTop && score.scrollWidth <= score.clientWidth && number.bottom <= value.bottom + 2;
       }));
       assert.deepEqual(gauges, [true, true, true], `Gauge labels and scores do not fit at ${width}px`);
+      // The three tiles show whole percents (30 Nov 2026).
+      assert.deepEqual(await packetRoot.locator(".gauge-value").allInnerTexts(), ["86%", "67%", "84%"]);
+      // The reader's bottom bar holds the decision. Here the switches are off: the bar has the reason and no dead buttons.
+      assert.deepEqual(await reader.getByRole("button").allInnerTexts(), ["Close packet"]);
+      assert.equal(await reader.getByText("Hiring is paused (Automation and Messages off). Ask Kevin to turn both on.", { exact: true }).count(), 1);
       assert.equal(await packetRoot.locator(".stack-ends").evaluate((el) => getComputedStyle(el).fontSize), "14px");
       assert.equal(await packetRoot.locator(".rubric-group h3 span").first().evaluate((el) => getComputedStyle(el).fontSize), "16px");
     };
@@ -2272,7 +3000,7 @@ try {
     assert.ok(await packetRoot.evaluate((root) => root.scrollWidth <= root.clientWidth), "the packet scrolls sideways with evidence open");
     assert.deepEqual(await axeProblems(page), [], "axe on gift packet");
     await page.getByRole("button", { name: "Close packet" }).click();
-    // Approve is blocked, so focus returns to the Read button.
+    // Hire is blocked (the switches are off), so focus returns to the Read button.
     await page.waitForFunction(() => /Read (review packet|packet again)/.test(document.activeElement?.textContent ?? ""), null, { timeout: 3000 });
     await page.setViewportSize({ width: 320, height: 700 });
     await page.goto(`${origin}/?view=review&roles=1&gift=1`);
@@ -3225,9 +3953,9 @@ try {
       const axe = async (frame = tab, prefix = "") => {
         if (engine === chromium || engine === browser) (await axeProblems(frame, AXE_TAGS)).forEach((x) => m.axe.add(prefix + x));
       };
-      const open = async (query) => {
+      const open = async (query, path = "/") => {
         await drain();
-        await tab.goto(`${origin}/?${query}`);
+        await tab.goto(`${origin}${path}?${query}`);
         await tab.addStyleTag({ content: "#root{padding:0!important}" });
       };
       // The first control of the task: how far below the fold, and the words above it.
@@ -3252,37 +3980,40 @@ try {
       });
       try {
         if (id === "H1") {
-          await open("brief=open");
+          // The head scores a mock that has ended and decides, on one page (the typed score sheet, 30 Nov 2026).
+          // On the brief's own page, as the head opens it from LINE.
+          await open("brief=ended", "/hiring/brief/sample-token");
           await tab.getByRole("heading", { name: "Sample Dao" }).waitFor();
-          const jump = tab.getByRole("link", { name: "Go to mock scores" });
-          await first(jump, "Go to mock scores");
+          const boxes = tab.locator("[data-score-box]");
+          await first(boxes.first(), "First score box");
           await snap();
           await axe();
-          await tap(jump, "Go to mock scores");
-          const tiles = tab.locator("form label:has(input[type=radio][value='8'])");
-          for (let i = 0, n = await tiles.count(); i < n; i++) await tap(tiles.nth(i), `score 8, item ${i + 1}`);
+          // One tap in the first box, then one key for each item: the cursor moves down the sheet by itself.
+          await tap(boxes.first(), "First score box");
+          for (let i = 0, n = await boxes.count(); i < n; i++) await tab.keyboard.press("8");
+          assert.equal(await boxes.evaluateAll((all) => all.map((box) => box.value).join("")), "8".repeat(14));
           await snap();
           await tap(tab.getByRole("button", { name: /Send scores/ }), "Send scores");
-          await tab.getByText(/Scores sent/).first().waitFor();
+          await tab.getByRole("group", { name: /Scores sent/ }).waitFor();
           m.scoreReceipt = await tab.getByRole("group", { name: /Scores sent/ }).evaluate((receipt) => {
             const recommendation = document.getElementById("recommendation").querySelector("h2").getBoundingClientRect();
             return { topPx: Math.round(receipt.getBoundingClientRect().top), focused: document.activeElement === receipt,
               recommendationInView: recommendation.top >= 0 && recommendation.bottom <= innerHeight };
           });
           await snap();
-          await tap(tab.getByRole("button", { name: "Yes, send for final review" }), "Yes, send for final review");
-          await tab.getByText(/Recommendation recorded/).first().waitFor();
+          await tap(tab.getByRole("button", { name: "Hire", exact: true }), "Hire");
+          await tab.getByRole("status").filter({ hasText: /^Hire\. Kevin prepares the review for Gift\. To change it, ask Kevin\.$/ }).waitFor();
           await snap();
           await axe();
         } else if (id === "H2") {
-          // A head opens /hiring: their own list, no name to choose. On a phone one tap opens the paper to re-mark.
+          // A head opens /hiring: their own list, no name to choose. On a phone one tap opens the paper to mark.
           await open("roles=1&me=Ek");
-          const check = tab.getByRole("link", { name: /^Re-mark paper: .*Sample Joy/ });
+          const check = tab.getByRole("link", { name: /^Mark paper: .*Sample Joy/ });
           await check.waitFor();
-          await first(check, "Re-mark paper: Sample Joy");
+          await first(check, "Mark paper: Sample Joy");
           await snap();
           await axe();
-          await tap(check, "Re-mark paper: Sample Joy");
+          await tap(check, "Mark paper: Sample Joy");
           const back = tab.getByRole("link", { name: "← My hiring list" });
           await back.waitFor();
           await tab.addStyleTag({ content: "#root{padding:0!important}" });
@@ -3317,10 +4048,11 @@ try {
           await axe(packetTab, "packet: ");
           await packetTab.close();
           await tap(tab.getByRole("button", { name: "Close packet" }).first(), "Close packet");
-          await tab.getByText("Ready for sign-off.").first().waitFor();
+          // The packet is read: Hire is open. Its pop-up counts as a tap (the dialog handler above).
+          await tab.locator("button:not([disabled])", { hasText: /^Hire$/ }).first().waitFor();
           await snap();
-          await tap(tab.getByRole("button", { name: "Approve and send offer" }).first(), "Approve and send offer");
-          await tab.getByRole("status").filter({ hasText: /^Offer approved\. The offer email is queued\.$/ }).waitFor();
+          await tap(tab.getByRole("button", { name: "Hire", exact: true }).first(), "Hire");
+          await tab.getByRole("status").filter({ hasText: /^Hired\. The offer email is on its way to the candidate\. To change it, ask Kevin\.$/ }).waitFor();
           await snap();
         }
         await drain();
@@ -3340,7 +4072,7 @@ try {
       metrics[name] = {};
       for (const [width, height] of [[390, 844], [320, 700]]) {
         metrics[name][`${width}x${height}`] = {};
-        // WALK=H2,G1 runs some tasks only (H1 still describes the brief before PR 365).
+        // WALK=H2,G1 runs some tasks only.
         for (const id of (process.env.WALK ?? "H1,H2,G1").split(",")) {
           process.stderr.write(`walkthrough ${name} ${width}x${height} ${id}\n`);
           metrics[name][`${width}x${height}`][id] = await task(engine, width, height, id);
@@ -3350,11 +4082,12 @@ try {
     await wk.close?.();
     await page.setViewportSize({ width: 390, height: 844 });
     const briefStates = {};
-    for (const [state, message, button] of (process.env.WALK ?? "H1").includes("H1") ? BRIEF_STATES : []) {
-      await page.goto(`${origin}/?brief=${state}`);
-      await page.addStyleTag({ content: "#root{padding:0!important}" });
-      const nextAction = button ? page.getByRole("button", { name: button }) : page.getByText(message, { exact: true });
-      briefStates[state] = { nextAction: button ?? message, belowFoldPx: await nextAction.evaluate((el) =>
+    for (const [query, message, button] of (process.env.WALK ?? "H1").includes("H1") ? BRIEF_STATES : []) {
+      const state = query.split("&")[0];
+      await page.goto(`${origin}/hiring/brief/sample-token?brief=${query}`);
+      // During the mock (the wait state) the next thing to do is to score: the first score box.
+      const nextAction = button ? page.getByRole("button", { name: button, exact: true }) : state === "wait" ? scoreBoxes(page).first() : page.getByText(message, { exact: true });
+      briefStates[state] = { nextAction: button ?? (state === "wait" ? "First score box" : message), belowFoldPx: await nextAction.evaluate((el) =>
         Math.max(0, Math.ceil(el.getBoundingClientRect().bottom - innerHeight))) };
       assert.equal(briefStates[state].belowFoldPx, 0, `${state} next action is below the fold`);
     }
