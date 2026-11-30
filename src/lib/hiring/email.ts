@@ -163,6 +163,8 @@ export type HiringHero = keyof typeof HEROES;
 /** One candidate email. The plain-text and HTML parts come from these same fields. */
 export interface HiringEmail {
   subject: string;
+  /** The line above the title. Tutor emails keep "Tutor hiring"; staff (office) emails say "Careers". */
+  category?: string;
   /** Hidden inbox preview line. */
   preheader: string;
   title: string;
@@ -200,7 +202,7 @@ function render(email: HiringEmail, blocks: CompanyBlock[]): string {
     subject: email.subject,
     preheader: email.preheader,
     title: email.title,
-    category: "Tutor hiring",
+    category: email.category ?? "Tutor hiring",
     tone: email.tone === "ink" ? "navy" : "white",
     logoUrl: teacherEmailLogoUrl(teacherEmailPublicBaseUrl()),
     ...(email.hero ? { hero: { url: asset(HEROES[email.hero].file), alt: HEROES[email.hero].alt } } : {}),
