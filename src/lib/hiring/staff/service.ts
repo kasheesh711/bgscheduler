@@ -6,12 +6,13 @@ import * as s from "@/lib/db/schema";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
 import { createOutboundEmailSender } from "@/lib/email/outbound";
 import { ScheduleEmailRejection } from "@/lib/classrooms/schedule-email";
-import { HiringError, runtimeWritesAllowed } from "../model";
+import { businessDates, HiringError, instant, runtimeWritesAllowed } from "../model";
 import { settings } from "../service";
 import { bookingToken } from "../tokens";
 import { staffCancelledEmail, staffConfirmedEmail, staffInviteEmail } from "./emails";
 import { deleteStaffEvent, staffCalendarStatus, writeStaffEvent } from "./google";
-import { messageKey, STAFF_LINK_DAYS, staffActions, type StaffActionInput, type StaffMessageKind } from "./model";
+import { messageKey, STAFF_BOOKING_DAYS, STAFF_LINK_DAYS, staffActions, type StaffActionInput, type StaffMessageKind } from "./model";
+import { staffFreeTimes } from "./slots";
 
 type Candidate = typeof s.hiringStaffCandidates.$inferSelect;
 type Role = typeof s.hiringStaffRoles.$inferSelect;
@@ -256,11 +257,20 @@ export async function staffDashboard(db: Database = getDb(), now = new Date()) {
     const other = candidates.find((o) => o.id !== c.id && o.email === c.email && o.invitedAt);
     return other ? titles.get(other.roleId) ?? null : null;
   };
-  const status = calendars.length ? await staffCalendarStatus(config.connectedEmail, calendars, db, now) : [];
+  // One calendar read for the whole booking window: it answers "readable?" and gives the free times left.
+  const active = roles.filter((r) => r.active);
+  const dates = businessDates(now, config.holidays, STAFF_BOOKING_DAYS);
+  const status = calendars.length
+    ? await staffCalendarStatus(config.connectedEmail, calendars, db, now, instant(dates.at(-1)!, Math.max(...active.map((r) => r.dayEndMinute))))
+    : [];
+  const held = candidates.flatMap((c) =>
+    c.stage === "booked" && c.interviewStart && c.interviewEnd && c.interviewEnd > now ? [{ start: c.interviewStart, end: c.interviewEnd }] : []);
+  const free = staffFreeTimes(active, status, held, dates, now);
   return {
     organizer: config.connectedEmail,
     writes: runtimeWritesAllowed(),
-    calendars: status,
+    calendars: status.map(({ email, readable, reason }) => ({ email, readable, reason })),
+    free,
     roles: roles.map((role) => ({
       ...role,
       candidates: candidates.filter((c) => c.roleId === role.id).map((c) => {
@@ -268,7 +278,8 @@ export async function staffDashboard(db: Database = getDb(), now = new Date()) {
         const alsoInvited = invitedFor(c);
         return {
           id: c.id, name: c.name, email: c.email, phone: c.phone, seekApplicationId: c.seekApplicationId, alsoInvited,
-          stage: c.stage, linkExpiresAt: c.linkExpiresAt?.toISOString() ?? null, interviewStart: c.interviewStart?.toISOString() ?? null,
+          stage: c.stage, invitedAt: c.invitedAt?.toISOString() ?? null, linkExpiresAt: c.linkExpiresAt?.toISOString() ?? null,
+          interviewStart: c.interviewStart?.toISOString() ?? null, meetUrl: c.stage === "booked" ? c.meetUrl : null,
           moved: c.moved, calendarError: c.calendarError, resultNote: c.resultNote,
           actions: staffActions(c, now).filter((a) => a !== "invite" || !alsoInvited),
           messages: own.map((m) => ({ kind: m.kind, status: m.status, error: m.error, sentAt: m.sentAt?.toISOString() ?? null })),

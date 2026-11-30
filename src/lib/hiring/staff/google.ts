@@ -34,30 +34,37 @@ function calendarAnswer(result: FreeBusy, email: string) {
  * The busy time on every calendar of a role, read live. It throws unless Google returned a complete answer for EVERY
  * calendar, so a caller can never show a time it could not prove free (design: fail closed).
  */
+const ranges = (busy: { start?: string; end?: string }[]) => busy.map((entry) => {
+  const range = { start: new Date(entry.start ?? ""), end: new Date(entry.end ?? "") };
+  if (!(range.end > range.start)) throw new HiringError(502, "Google returned a busy time that cannot be read.");
+  return range;
+});
+
 export async function readStaffBusy(owner: string, calendars: string[], from: Date, to: Date, db: Database) {
   const result = await freeBusy(owner, calendars, from, to, db);
   return calendars.flatMap((email) => {
     const answer = calendarAnswer(result, email);
     if (!answer.ok) throw new HiringError(502, `Google did not return the calendar ${email} (${answer.reason}).`);
-    return answer.busy.map((entry) => {
-      const range = { start: new Date(entry.start ?? ""), end: new Date(entry.end ?? "") };
-      if (!(range.end > range.start)) throw new HiringError(502, "Google returned a busy time that cannot be read.");
-      return range;
-    });
+    return ranges(answer.busy);
   });
 }
 
-/** For the tab: can each calendar be read now? It never throws. */
-export async function staffCalendarStatus(owner: string, calendars: string[], db: Database, now = new Date()) {
+/** For the tab: can each calendar be read now, and its busy time up to `to`? It never throws. */
+export async function staffCalendarStatus(owner: string, calendars: string[], db: Database, now = new Date(), to = new Date(now.getTime() + 86400_000)) {
   try {
-    const result = await freeBusy(owner, calendars, now, new Date(now.getTime() + 86400_000), db);
+    const result = await freeBusy(owner, calendars, now, to, db);
     return calendars.map((email) => {
       const answer = calendarAnswer(result, email);
-      return { email, readable: answer.ok, reason: answer.ok ? null : answer.reason };
+      try {
+        if (answer.ok) return { email, readable: true, reason: null, busy: ranges(answer.busy) };
+      } catch {
+        return { email, readable: false, reason: "a busy time cannot be read", busy: [] };
+      }
+      return { email, readable: false, reason: answer.reason as string, busy: [] };
     });
   } catch (error) {
     const reason = error instanceof HiringError ? error.message : "Google could not be reached.";
-    return calendars.map((email) => ({ email, readable: false, reason }));
+    return calendars.map((email) => ({ email, readable: false, reason, busy: [] }));
   }
 }
 
