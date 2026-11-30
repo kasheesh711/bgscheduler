@@ -251,7 +251,7 @@ describe("CandidateInspector actions", () => {
     ["stopped, response", { stage: "stopped", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],
     ["stopped, no response", { stage: "stopped" }, null, ["Stop processing"]],
     // The server decides whether the fail counts and whether a retest was already sent.
-    ["rejected", { stage: "rejected", preScreen: pre }, null, ["Send retest link"]],
+    ["rejected", { stage: "rejected", preScreen: pre }, null, ["Send retest link", "Withdraw retest link"]],
     ["old paper", { stage: "paper_booked" }, { kind: "paper", startTime: "2099-01-01T03:00:00Z" }, ["Record paper pass and invite to mock", "Stop processing"]],
   ])("%s", (_name, candidate, visit, expected) => {
     expect(buttons(panel(candidate, visit))).toEqual(expected);

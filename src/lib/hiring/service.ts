@@ -2703,6 +2703,23 @@ async function sendRetestLink(tx: Database, c: Candidate, config: HiringConfig, 
   return { failedSubject: c.visitSubject, ...score, retestSubjects: subjects };
 }
 /**
+ * Kevin, 30 Nov 2026: staff can end a retest link sent by mistake, before it books (after a booking, Cancel visit does
+ * it). The link closes and an email that has not left is cancelled. The key row stays, so the one retest stays used.
+ */
+async function withdrawRetestLink(tx: Database, c: Candidate, reason: string, now: Date) {
+  const [email] = await tx.select().from(s.hiringOutbox).where(eq(s.hiringOutbox.key, retestKey(c.id)));
+  if (!email || c.stage !== "rejected" || !c.inviteExpiresAt)
+    throw new HiringError(409, "There is no open retest link to withdraw. After a booking, use Cancel visit.");
+  if (email.status === "processing") throw new HiringError(409, "The retest email is being sent right now. Wait a minute and try again.");
+  const emailCancelled = (["pending", "failed", "uncertain"] as string[]).includes(email.status);
+  if (emailCancelled) await tx.update(s.hiringOutbox).set({ status: "cancelled" }).where(eq(s.hiringOutbox.id, email.id));
+  await tx
+    .update(s.hiringCandidates)
+    .set({ inviteExpiresAt: null, reviewNote: reason, revision: c.revision + 1, updatedAt: now })
+    .where(eq(s.hiringCandidates.id, c.id));
+  return { emailCancelled, emailStatus: email.status };
+}
+/**
  * A person's score beside the AI's. It sends nothing and changes no stage. The queue then holds the reply for a person.
  * It raises the revision, so another open panel cannot invite on the old score.
  */
@@ -2743,7 +2760,7 @@ export async function reviewCandidate(
   id: string,
   input: {
     revision: number;
-    action: "advance" | "waive_paper" | "cancel_funnel_visit" | "paper_pass" | "stop" | "invite_onsite" | "send_new_link" | "cancel_visit" | "mark_no_show" | "bring_back" | "send_retest_link";
+    action: "advance" | "waive_paper" | "cancel_funnel_visit" | "paper_pass" | "stop" | "invite_onsite" | "send_new_link" | "cancel_visit" | "mark_no_show" | "bring_back" | "send_retest_link" | "withdraw_retest_link";
     subjects: Subject[];
     reason: string;
     visitBookingIds?: string[];
@@ -2834,6 +2851,8 @@ export async function reviewCandidate(
     } else if (input.action === "send_retest_link") {
       messageKey = retestKey(id);
       detail = await sendRetestLink(tx, c, config, input.reason, now);
+    } else if (input.action === "withdraw_retest_link") {
+      detail = await withdrawRetestLink(tx, c, input.reason, now);
     } else if (input.action === "send_new_link" && c.stage === "no_booking" && (c.paperWaiver || c.paperPassedAt)) {
       if (!c.preScreen || !config.deliveryEnabled) throw new HiringError(409, "Complete pre-screen and enable messages before sending a mock link.");
       if (c.visitSubject && c.paperWaiver?.subject !== c.visitSubject) await assertPassingPaper(tx,id,c.visitSubject,config);

@@ -189,6 +189,44 @@ describe("retest link", () => {
     await expect(visitView(token, db, new Date(), "Physics")).rejects.toMatchObject({ status: 404 });
   });
 
+  it("staff can withdraw a retest link before it books: the link ends, an unsent email stays unsent, and the retest stays used", async () => {
+    const { c } = await rejected();
+    const act = async (action: "send_retest_link" | "withdraw_retest_link") =>
+      reviewCandidate(c.id, { revision: (await read(c.id)).revision, action, subjects: [], reason: "Sent to the wrong person" }, "staff@example.com", db);
+    // Nothing to withdraw yet.
+    await expect(act("withdraw_retest_link")).rejects.toThrow(/no open retest link/i);
+    await act("send_retest_link");
+    const [email] = await db.select().from(s.hiringOutbox).where(eq(s.hiringOutbox.key, retestKey(c.id)));
+    const token = linkIn(String(email.payload.text));
+    // The worker holds the email right now: it may be leaving, so a withdraw waits.
+    await db.update(s.hiringOutbox).set({ status: "processing" }).where(eq(s.hiringOutbox.id, email.id));
+    await expect(act("withdraw_retest_link")).rejects.toThrow(/being sent right now/);
+    await db.update(s.hiringOutbox).set({ status: "pending" }).where(eq(s.hiringOutbox.id, email.id));
+    await act("withdraw_retest_link");
+    expect((await db.select().from(s.hiringOutbox).where(eq(s.hiringOutbox.id, email.id)))[0].status).toBe("cancelled");
+    expect(await read(c.id)).toMatchObject({ stage: "rejected", inviteExpiresAt: null });
+    await expect(visitView(token, db)).rejects.toMatchObject({ status: 404 });
+    await expect(visitView(token, db, new Date(), "Physics")).rejects.toMatchObject({ status: 404 });
+    // Once ever still holds, and a second withdraw finds nothing.
+    await expect(act("send_retest_link")).rejects.toThrow(/only one retest/i);
+    await expect(act("withdraw_retest_link")).rejects.toThrow(/no open retest link/i);
+    const [row] = await db.select().from(s.hiringAudit).where(and(eq(s.hiringAudit.candidateId, c.id), eq(s.hiringAudit.action, "withdraw_retest_link")));
+    expect(row.detail).toMatchObject({ emailCancelled: true });
+  });
+
+  it("refuses a withdraw after the retest is booked: Cancel visit handles that", async () => {
+    const { c } = await rejected();
+    await click(c.id);
+    const [email] = await db.select().from(s.hiringOutbox).where(eq(s.hiringOutbox.key, retestKey(c.id)));
+    const token = linkIn(String(email.payload.text));
+    const view = await visitView(token, db, new Date(), "Physics");
+    const mock = view.mockSlots.find((m) => mockCanFollow(view.slots[0].examEnd, m.start))!;
+    await bookVisit(token, choice(view.slots[0].examStart, mock.start), db);
+    await expect(
+      reviewCandidate(c.id, { revision: (await read(c.id)).revision, action: "withdraw_retest_link", subjects: [], reason: "Too late now" }, "staff@example.com", db),
+    ).rejects.toThrow(/no open retest link/i);
+  });
+
   it("refuses a candidate whose Reject has not left, one with no counted fail, and one at another stage", async () => {
     const pending = await rejected("pending");
     await expect(click(pending.c.id)).rejects.toThrow(/Reject email/);
