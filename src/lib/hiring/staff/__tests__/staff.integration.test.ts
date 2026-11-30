@@ -9,7 +9,7 @@ import { bookingToken } from "../../tokens";
 import { LEGACY_SEEK_JOB_ID } from "../../model";
 import { readStaffBusy, writeStaffEvent } from "../google";
 import { bookStaff, staffView } from "../booking";
-import { deliverStaffBooking, saveStaffPrescreen, sendStaffMessage, staffAction, staffDashboard } from "../service";
+import { deliverStaffBooking, importStaffCandidates, sendStaffMessage, staffAction, staffDashboard } from "../service";
 
 // Google and Gmail are fake; the database, locks and slot rules are real.
 vi.mock("../google", () => ({
@@ -69,9 +69,11 @@ describe("seed and roles", () => {
     const roles = await db.select().from(s.hiringStaffRoles);
     expect(roles.map((r) => r.seekJobId).sort()).toEqual(["95580121", "95977289", "95977323", "96088431"]);
     expect(roles.every((r) => r.mode === "meet" && r.minutes === 30 && r.dayStartMinute === 600 && r.dayEndMinute === 1020)).toBe(true);
-    expect(roles[0].calendars).toEqual(["kem.w@begiftededucation.com", "k.waritpariya@gmail.com"]);
-    await expect(staffAction({ action: "saveRole", role: { seekJobId: LEGACY_SEEK_JOB_ID, title: "Tutors", active: true, mode: "meet",
-      minutes: 30, dayStartMinute: 600, dayEndMinute: 1020, calendars: ["a@example.com"] } }, db, now)).rejects.toMatchObject({ status: 409 });
+    // Kevin, 30 Nov 2026: free times from Kem's work calendar only; the invite to both addresses.
+    expect(roles[0].calendars).toEqual(["kem.w@begiftededucation.com"]);
+    expect(roles[0].guests).toEqual(["kem.w@begiftededucation.com", "k.waritpariya@gmail.com"]);
+    await expect(staffAction({ action: "saveRole", role: { id: roles[0].id, seekJobId: LEGACY_SEEK_JOB_ID, title: "Tutors", active: true, mode: "meet",
+      minutes: 30, dayStartMinute: 600, dayEndMinute: 1020, calendars: ["a@example.com"], guests: ["a@example.com"] } }, db, now)).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -133,6 +135,7 @@ describe("invite and booking", () => {
     await deliverStaffBooking(db, row.id);
     expect(writeStaffEvent).toHaveBeenCalledWith(expect.any(String), expect.any(String),
       expect.objectContaining({ guests: ["kem.w@begiftededucation.com", "k.waritpariya@gmail.com"], meet: true }), db);
+    expect(readStaffBusy).toHaveBeenCalledWith(expect.any(String), ["kem.w@begiftededucation.com"], expect.any(Date), expect.any(Date), expect.anything());
     // One invite and one Confirmed: the second delivery is a no-op.
     expect(sendEmail).toHaveBeenCalledTimes(2);
     expect(sent(1).text).toContain("https://meet.google.com/abc-defg-hij");
@@ -154,18 +157,41 @@ describe("invite and booking", () => {
   });
 });
 
-describe("Prescreen import", () => {
-  it("adds new people and marks a person who left Prescreen", async () => {
-    await saveStaffPrescreen(db, "95977289", [
-      { applicationId: "a1", name: "Ann Example", email: "Ann@Example.com", phone: null },
-      { applicationId: "a2", name: "Ben Example", email: "ben@example.com", phone: "+66 81 000 0000" },
-    ], ["a1", "a2"]);
-    await saveStaffPrescreen(db, "95977289", [], ["a2"]);
-    const rows = await db.select().from(s.hiringStaffCandidates);
-    expect(rows.find((r) => r.seekApplicationId === "a1")).toMatchObject({ inPrescreen: false, email: "ann@example.com" });
-    expect(rows.find((r) => r.seekApplicationId === "a2")?.inPrescreen).toBe(true);
-    const dashboard = await staffDashboard(db, now);
-    const people = dashboard.roles.flatMap((r) => r.candidates);
-    expect(people.find((p) => p.seekApplicationId === "a1")?.actions).toEqual(["cancel"]);
+describe("cancel, then the same time again", () => {
+  it("makes a new event and sends a new confirmation", async () => {
+    const { row, token } = await invited("Ann Example", "ann@example.com");
+    await bookStaff(token, { start: THU }, db, now);
+    await deliverStaffBooking(db, row.id);
+    await staffAction({ action: "cancel", candidateId: row.id }, db, now);
+    const later = new Date(now.getTime() + 60_000);
+    vi.setSystemTime(later);
+    await staffAction({ action: "newLink", candidateId: row.id }, db, later);
+    const [fresh] = await db.select().from(s.hiringStaffCandidates).where(eq(s.hiringStaffCandidates.id, row.id));
+    await bookStaff(bookingToken(row.id, "staff-interview", fresh.linkExpiresAt!), { start: THU }, db, later);
+    await deliverStaffBooking(db, row.id);
+    const ids = vi.mocked(writeStaffEvent).mock.calls.map((call) => call[1]);
+    expect(new Set(ids).size).toBe(2);
+    // invite, confirmed, cancelled, second invite, second confirmed
+    expect(sendEmail.mock.calls.map((c) => c[0].subject.split(":")[0])).toEqual([
+      "Book your interview", "Your interview is confirmed", "Your interview is cancelled", "Book your interview", "Your interview is confirmed",
+    ]);
+  });
+});
+
+describe("one-time import and one invite per person", () => {
+  it("adds rows once and invites a person in two roles once", async () => {
+    const rows = [
+      { seekJobId: "95977289", seekApplicationId: "a1", name: "Ann Example", email: "ann@example.com", phone: null },
+      { seekJobId: "95977323", seekApplicationId: "a2", name: "Ann Example", email: "ann@example.com", phone: null },
+      { seekJobId: "11111111", seekApplicationId: "a3", name: "Ben Example", email: "ben@example.com", phone: null },
+    ];
+    expect(await importStaffCandidates(db, rows)).toEqual({ added: 2, kept: 0, unknownRole: ["11111111"] });
+    expect(await importStaffCandidates(db, rows)).toMatchObject({ added: 0, kept: 2 });
+    const first = await staffAction({ action: "inviteAll", roleId: (await role("95977289")).id }, db, now);
+    const second = await staffAction({ action: "inviteAll", roleId: (await role("95977323")).id }, db, now);
+    expect([first, second]).toEqual([{ sent: 1, failed: [] }, { sent: 0, failed: [] }]);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const people = (await staffDashboard(db, now)).roles.flatMap((r) => r.candidates);
+    expect(people.find((p) => p.seekApplicationId === "a2")).toMatchObject({ alsoInvited: "People Development Specialist", actions: ["cancel"] });
   });
 });

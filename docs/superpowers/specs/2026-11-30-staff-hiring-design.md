@@ -206,6 +206,20 @@ The emails name "the BeGifted team", not a person.
 - The office import runs while tutor Hiring is paused.
 - "Send new link" and "Ask to rebook" rules as listed under The tab.
 
+## Changes after approval (Kevin, 30 November 2026, about 23:00)
+
+These replace the parts of the design above that say otherwise.
+
+1. **Calendars.** Free times come from Kem's work calendar (`kem.w@begiftededucation.com`) only. The invite goes to both
+   of her addresses. So a role has two lists: `calendars` (must be free) and `guests` (get the Google invite). Kem's
+   share of her personal calendar is no longer a release step.
+2. **Candidates.** The boss's filter is Kem's sheet "BeGifted Recruitment Pipeline", rows marked passed (78 people on
+   30 November), not the SEEK Prescreen folder. The sheet is a one-time source. A private JSON list (kept outside the
+   repo) is loaded once with `scripts/hiring-staff-import.ts <file> [--write]`. There is no Mac worker change and no
+   sheet read in product code. A full ATS on Kem's criteria is a later, separate project.
+3. **No "Add a role".** The four seeded roles are edited only.
+4. **One invite per person.** A person in two roles (same email) is invited once.
+
 ## Left to the builder
 
 File layout under `src/lib/hiring/staff/`, the exact column types, the page components, test names. The plan lists them.

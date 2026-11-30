@@ -65,7 +65,7 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Staff hiring</h1>
-          <p className="text-sm text-muted-foreground">Office roles. Candidates from each SEEK ad&apos;s Prescreen folder book an interview with Kem.</p>
+          <p className="text-sm text-muted-foreground">Office roles. The candidates Kem passed book an interview with her.</p>
         </div>
         <Link href="/hiring" className="text-sm font-medium underline underline-offset-4">Tutor hiring →</Link>
       </header>
@@ -77,7 +77,7 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
       )}
 
       <section aria-label="Interview calendars" className="rounded-md border p-3 text-sm">
-        <p className="font-medium">Interview calendars (read by {data.organizer})</p>
+        <p className="font-medium">Calendars that must be free (read by {data.organizer})</p>
         <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-1">
           {data.calendars.map((c) => (
             <li key={c.email}>
@@ -106,7 +106,6 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <AddCandidate roles={data.roles} busy={busy} run={run} />
-        <RoleForm busy={busy} run={run} />
       </div>
     </div>
   );
@@ -132,7 +131,7 @@ function RoleSection({ role, busy, run, editing, setEditing }: { role: Role; bus
           </p>
           <p className="text-sm text-muted-foreground">
             {role.mode === "meet" ? "Google Meet" : "At the office"} · {role.minutes} min · Mon–Fri {hhmm(role.dayStartMinute)}–{hhmm(role.dayEndMinute)} ·{" "}
-            {role.calendars.length} calendar{role.calendars.length === 1 ? "" : "s"}
+            free on {role.calendars.join(", ")} · invite to {role.guests.join(", ")}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -175,7 +174,7 @@ function PersonRow({ person, busy, run }: { person: Person; busy: boolean; run: 
       <td className="p-2">
         {person.name}
         {!person.seekApplicationId && <span className="block text-xs text-muted-foreground">Added by hand</span>}
-        {person.seekApplicationId && !person.inPrescreen && <span className="block text-xs text-amber-700">Not in Prescreen any more</span>}
+        {person.alsoInvited && person.stage === "new" && <span className="block text-xs text-amber-700">Already invited for {person.alsoInvited}</span>}
       </td>
       <td className="p-2">{person.email}</td>
       <td className="p-2">
@@ -240,27 +239,28 @@ function AddCandidate({ roles, busy, run }: { roles: Role[]; busy: boolean; run:
   );
 }
 
-function RoleForm({ role, busy, run, done }: { role?: Role; busy: boolean; run: Run; done?: () => void }) {
-  const [seekJobId, setSeek] = useState(role?.seekJobId ?? "");
-  const [title, setTitle] = useState(role?.title ?? "");
-  const [active, setActive] = useState(role?.active ?? true);
-  const [mode, setMode] = useState<"meet" | "onsite">(role?.mode ?? "meet");
-  const [length, setLength] = useState(String(role?.minutes ?? 30));
-  const [start, setStart] = useState(hhmm(role?.dayStartMinute ?? 600));
-  const [end, setEnd] = useState(hhmm(role?.dayEndMinute ?? 1020));
-  const [calendars, setCalendars] = useState((role?.calendars ?? ["kem.w@begiftededucation.com", "k.waritpariya@gmail.com"]).join(", "));
+function RoleForm({ role, busy, run, done }: { role: Role; busy: boolean; run: Run; done: () => void }) {
+  const [seekJobId, setSeek] = useState(role.seekJobId);
+  const [title, setTitle] = useState(role.title);
+  const [active, setActive] = useState(role.active);
+  const [mode, setMode] = useState<"meet" | "onsite">(role.mode);
+  const [length, setLength] = useState(String(role.minutes));
+  const [start, setStart] = useState(hhmm(role.dayStartMinute));
+  const [end, setEnd] = useState(hhmm(role.dayEndMinute));
+  const [calendars, setCalendars] = useState(role.calendars.join(", "));
+  const [guests, setGuests] = useState(role.guests.join(", "));
+  const list = (value: string) => value.split(/[\s,]+/).filter(Boolean);
   async function submit(e: FormEvent) {
     e.preventDefault();
     const ok = await run({ action: "saveRole", role: {
-      ...(role && { id: role.id }), seekJobId, title, active, mode, minutes: Number(length),
-      dayStartMinute: minutes(start), dayEndMinute: minutes(end), calendars: calendars.split(/[\s,]+/).filter(Boolean),
+      id: role.id, seekJobId, title, active, mode, minutes: Number(length),
+      dayStartMinute: minutes(start), dayEndMinute: minutes(end), calendars: list(calendars), guests: list(guests),
     } });
-    if (ok) done?.();
+    if (ok) done();
   }
   return (
-    <form onSubmit={submit} className={`flex flex-col gap-2 text-sm ${role ? "" : "rounded-md border p-3"}`}>
-      <h2 className="font-semibold">{role ? "Role settings" : "Add a role"}</h2>
-      {!role && <p className="text-muted-foreground">An office ad on SEEK. A tutor ad is refused.</p>}
+    <form onSubmit={submit} className="flex flex-col gap-2 text-sm">
+      <h2 className="font-semibold">Role settings</h2>
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="flex flex-col gap-1">SEEK job id<Input required inputMode="numeric" value={seekJobId} onChange={(e) => setSeek(e.target.value)} /></label>
         <label className="flex flex-col gap-1">Title<Input required value={title} onChange={(e) => setTitle(e.target.value)} /></label>
@@ -274,11 +274,14 @@ function RoleForm({ role, busy, run, done }: { role?: Role; busy: boolean; run: 
         <label className="flex flex-col gap-1">First start<Input required type="time" step={1800} value={start} onChange={(e) => setStart(e.target.value)} /></label>
         <label className="flex flex-col gap-1">Day ends<Input required type="time" step={1800} value={end} onChange={(e) => setEnd(e.target.value)} /></label>
       </div>
-      <label className="flex flex-col gap-1">Calendars (must be free; they get the invite)
+      <label className="flex flex-col gap-1">Calendars that must be free
         <Input required value={calendars} onChange={(e) => setCalendars(e.target.value)} />
       </label>
-      <label className="flex items-center gap-2"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (the Mac reads its Prescreen folder)</label>
-      <Button type="submit" disabled={busy}>{role ? "Save role" : "Add role"}</Button>
+      <label className="flex flex-col gap-1">Invite goes to
+        <Input required value={guests} onChange={(e) => setGuests(e.target.value)} />
+      </label>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (paused roles offer no times)</label>
+      <Button type="submit" disabled={busy}>Save role</Button>
     </form>
   );
 }

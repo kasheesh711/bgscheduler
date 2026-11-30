@@ -6,7 +6,7 @@ import type { StaffDashboard } from "@/lib/hiring/staff/service";
 
 const role = (title: string, seekJobId: string): StaffDashboard["roles"][number] => ({
   id: `00000000-0000-4000-8000-${seekJobId.padStart(12, "0")}`, seekJobId, title, active: true, mode: "meet", minutes: 30,
-  dayStartMinute: 600, dayEndMinute: 1020, calendars: ["kem@example.com", "kem.personal@example.com"],
+  dayStartMinute: 600, dayEndMinute: 1020, calendars: ["kem@example.com", "kem.personal@example.com"], guests: ["kem@example.com"],
   createdAt: new Date(0), updatedAt: new Date(0), candidates: [],
 });
 const data: StaffDashboard = {
@@ -16,7 +16,7 @@ const data: StaffDashboard = {
   roles: [role("People Development Specialist", "95977289"), role("Talent Acquisition Executive", "96088431")],
 };
 data.roles[0].candidates.push({
-  id: "11111111-1111-4111-8111-111111111111", name: "Ann Example", email: "ann@example.com", phone: null, seekApplicationId: "a1", inPrescreen: true,
+  id: "11111111-1111-4111-8111-111111111111", name: "Ann Example", email: "ann@example.com", phone: null, seekApplicationId: "a1", alsoInvited: null,
   stage: "new", linkExpiresAt: null, interviewStart: null, moved: false, calendarError: null, resultNote: null, actions: ["invite", "cancel"], messages: [], retry: false,
 });
 

@@ -8,6 +8,7 @@ CREATE TABLE hiring_staff_roles (
   day_start_minute integer NOT NULL DEFAULT 600,
   day_end_minute integer NOT NULL DEFAULT 1020,
   calendars jsonb NOT NULL,
+  guests jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT hiring_staff_role_mode CHECK (mode IN ('meet','onsite')),
@@ -23,7 +24,6 @@ CREATE TABLE hiring_staff_candidates (
   name text NOT NULL,
   email text NOT NULL,
   phone text,
-  in_prescreen boolean NOT NULL DEFAULT true,
   stage text NOT NULL DEFAULT 'new',
   invited_at timestamptz,
   link_expires_at timestamptz,
@@ -63,9 +63,10 @@ CREATE UNIQUE INDEX hiring_staff_messages_key ON hiring_staff_messages(key);
 --> statement-breakpoint
 CREATE INDEX hiring_staff_messages_candidate ON hiring_staff_messages(candidate_id);
 --> statement-breakpoint
-INSERT INTO hiring_staff_roles (seek_job_id, title, calendars) VALUES
-  ('96088431', 'Talent Acquisition Executive', '["kem.w@begiftededucation.com","k.waritpariya@gmail.com"]'),
-  ('95977323', 'Strategy & Operations Excellence Executive', '["kem.w@begiftededucation.com","k.waritpariya@gmail.com"]'),
-  ('95977289', 'People Development Specialist', '["kem.w@begiftededucation.com","k.waritpariya@gmail.com"]'),
-  ('95580121', 'Marketing Operation & Campaign Executive', '["kem.w@begiftededucation.com","k.waritpariya@gmail.com"]')
+-- Kevin, 30 Nov 2026: free times come from Kem's work calendar only; the invite goes to both of her addresses.
+INSERT INTO hiring_staff_roles (seek_job_id, title, calendars, guests) VALUES
+  ('96088431', 'Talent Acquisition Executive', '["kem.w@begiftededucation.com"]', '["kem.w@begiftededucation.com","k.waritpariya@gmail.com"]'),
+  ('95977323', 'Strategy & Operations Excellence Executive', '["kem.w@begiftededucation.com"]', '["kem.w@begiftededucation.com","k.waritpariya@gmail.com"]'),
+  ('95977289', 'People Development Specialist', '["kem.w@begiftededucation.com"]', '["kem.w@begiftededucation.com","k.waritpariya@gmail.com"]'),
+  ('95580121', 'Marketing Operation & Campaign Executive', '["kem.w@begiftededucation.com"]', '["kem.w@begiftededucation.com","k.waritpariya@gmail.com"]')
 ON CONFLICT (seek_job_id) DO NOTHING;

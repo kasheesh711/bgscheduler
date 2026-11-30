@@ -120,7 +120,7 @@ export async function bookStaff(token: string, value: unknown, db: Database = ge
     const latest = await open(tx, token, now);
     if (check(latest) === "done") return latest.candidate;
     const { candidate, role } = latest;
-    const slot = staffSlots(read.dates, [...read.busy, ...(await othersHeld(tx, candidate.id, now))], new Date(), role, candidate.linkExpiresAt!)
+    const slot = staffSlots(read.dates, [...read.busy, ...(await othersHeld(tx, candidate.id, now))], now, role, candidate.linkExpiresAt!)
       .find((v) => new Date(v.start).getTime() === start);
     if (!slot || slot.start === candidate.interviewStart?.toISOString())
       throw new HiringError(409, "That interview time is no longer available. Choose another time.");
@@ -130,7 +130,7 @@ export async function bookStaff(token: string, value: unknown, db: Database = ge
       interviewEnd: new Date(slot.end),
       moved: !!input.move,
       // A move keeps the event (its time is patched); a new booking gets a new event.
-      calendarEventId: input.move ? candidate.calendarEventId : staffEventId(candidate.id, new Date(slot.start)),
+      calendarEventId: input.move ? candidate.calendarEventId : staffEventId(candidate.id, candidate.invitedAt ?? now, new Date(slot.start)),
       calendarError: null,
       revision: candidate.revision + 1,
       updatedAt: now,

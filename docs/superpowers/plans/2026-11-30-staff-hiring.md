@@ -10,6 +10,15 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-30-staff-hiring-design.md` (approved by Kevin, 30 Nov 2026).
 
+## Changes after approval
+
+Kevin changed four points on 30 Nov 2026 at about 23:00 (design section "Changes after approval"). Built that way:
+`guests` beside `calendars` (seed: calendars = kem.w@ only, guests = both addresses); Task 6 (Mac worker) is replaced by
+`scripts/hiring-staff-import.ts` and `importStaffCandidates`; `in_prescreen` and "Add a role" are dropped; Send skips a
+person already invited for another role. Code review also asked for a link generation (`invited_at`) in the event id and
+the email keys, so a cancelled time booked again gets its own event and emails, and for a guard in the tutor Rules save
+that refuses an office job id.
+
 ## Global Constraints
 
 - Migration number `0138` (0137 is taken by open PR #447). Hand-written SQL plus a `_journal.json` entry; no `db:generate` catch-up bloat.

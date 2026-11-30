@@ -12,14 +12,13 @@ export const STAFF_STEP = 30;
 export const STAFF_LUNCH = { start: 12 * 60, end: 13 * 60 };
 export const STAFF_MOVE_HOURS = 24;
 
-type Row = { stage: StaffStage; interviewStart: Date | null; inPrescreen: boolean; seekApplicationId: string | null };
+type Row = { stage: StaffStage; interviewStart: Date | null };
 
 /** The actions the tab offers for one candidate. The server checks the same list before it acts. */
 export function staffActions(row: Row, now: Date): StaffAction[] {
   switch (row.stage) {
-    // A SEEK row that left Prescreen is skipped by Send; a person added by hand has no SEEK folder.
     case "new":
-      return row.inPrescreen || !row.seekApplicationId ? ["invite", "cancel"] : ["cancel"];
+      return ["invite", "cancel"];
     case "invited":
       return ["newLink", "cancel"];
     case "booked":
@@ -38,12 +37,17 @@ export function canMove(row: { stage: StaffStage; moved: boolean; interviewStart
     row.interviewStart.getTime() - now.getTime() > STAFF_MOVE_HOURS * 3600_000;
 }
 
-/** The single-send key: one email per candidate, kind and link (invite) or interview time (the others). */
-export const messageKey = (candidateId: string, kind: StaffMessageKind, at: Date) => `staff:${candidateId}:${kind}:${at.getTime()}`;
+/**
+ * The single-send key: one email per candidate, kind and moment. An invite is keyed by its link's end; the others by the
+ * link (each new link starts a new booking) and the interview time, so a cancelled time booked again still gets its email.
+ */
+export const messageKey = (candidateId: string, kind: StaffMessageKind, ...at: Date[]) =>
+  `staff:${candidateId}:${kind}:${at.map((d) => d.getTime()).join(":")}`;
 
 const email = z.email().trim().toLowerCase();
+// Kevin, 30 Nov 2026: no "Add a role" for now; the four seeded roles are edited only.
 export const roleInputSchema = z.object({
-  id: z.uuid().optional(),
+  id: z.uuid(),
   seekJobId: z.string().trim().regex(/^\d{5,12}$/, "The SEEK job id is a number."),
   title: z.string().trim().min(2).max(120),
   active: z.boolean(),
@@ -52,6 +56,7 @@ export const roleInputSchema = z.object({
   dayStartMinute: z.number().int().min(0).max(1440),
   dayEndMinute: z.number().int().min(0).max(1440),
   calendars: z.array(email).min(1).max(5),
+  guests: z.array(email).min(1).max(5),
 }).refine((r) => r.dayStartMinute + r.minutes <= r.dayEndMinute, "The day must be long enough for one interview.");
 
 export const candidateInputSchema = z.object({

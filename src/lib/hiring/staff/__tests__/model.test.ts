@@ -3,13 +3,11 @@ import { canMove, messageKey, staffActions } from "../model";
 
 const now = new Date("2026-12-01T05:00:00Z");
 const row = (over: Partial<Parameters<typeof staffActions>[0]>) =>
-  ({ stage: "new" as const, interviewStart: null, inPrescreen: true, seekApplicationId: "123", ...over });
+  ({ stage: "new" as const, interviewStart: null, ...over });
 
 describe("staffActions", () => {
-  it("offers Send only to a new person still in Prescreen or added by hand", () => {
+  it("offers Send to a new person", () => {
     expect(staffActions(row({}), now)).toEqual(["invite", "cancel"]);
-    expect(staffActions(row({ inPrescreen: false }), now)).toEqual(["cancel"]);
-    expect(staffActions(row({ inPrescreen: false, seekApplicationId: null }), now)).toEqual(["invite", "cancel"]);
   });
   it("follows the design for the later stages", () => {
     expect(staffActions(row({ stage: "invited" }), now)).toEqual(["newLink", "cancel"]);

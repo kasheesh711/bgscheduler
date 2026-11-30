@@ -136,7 +136,10 @@ export const hiringStaffRoles = pgTable("hiring_staff_roles", {
   minutes: integer("minutes").notNull().default(30),
   dayStartMinute: integer("day_start_minute").notNull().default(600),
   dayEndMinute: integer("day_end_minute").notNull().default(1020),
+  /** Must be free for a time to be offered. */
   calendars: jsonb("calendars").$type<string[]>().notNull(),
+  /** Get the Google invite (the candidate is never one). */
+  guests: jsonb("guests").$type<string[]>().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [uniqueIndex("hiring_staff_roles_seek_job").on(t.seekJobId)]);
@@ -148,7 +151,6 @@ export const hiringStaffCandidates = pgTable("hiring_staff_candidates", {
   name: text("name").notNull(),
   email: text("email").notNull(),
   phone: text("phone"),
-  inPrescreen: boolean("in_prescreen").notNull().default(true),
   stage: text("stage").$type<"new" | "invited" | "booked" | "passed" | "not_selected" | "no_show" | "cancelled">().notNull().default("new"),
   invitedAt: timestamp("invited_at", { withTimezone: true }),
   linkExpiresAt: timestamp("link_expires_at", { withTimezone: true }),

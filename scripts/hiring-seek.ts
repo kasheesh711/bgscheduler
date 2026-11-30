@@ -267,12 +267,6 @@ async function dialogPhone(dialog: ReturnType<Page["getByRole"]>) {
  * downloads nothing and clicks no Move, status or message control. Short waits: this read is optional.
  */
 async function readPhone(page: Page, card: ReturnType<Page["getByTestId"]>) {
-  const read = await readContact(page, card);
-  return read?.email && read.phone ? { phone: read.phone, email: read.email } : null;
-}
-
-/** The name on the card, and the email and phone in its detail panel (either can be missing). The panel stays open. */
-async function readContact(page: Page, card: ReturnType<Page["getByTestId"]>) {
   const label = await card.locator('button[aria-label^="Move "][aria-haspopup="true"]').getAttribute("aria-label", { timeout: 10000 });
   const name = label?.match(
     /^Move (.+) (?:to a status|from (?:Inbox|Prescreen|Shortlist|Interview|Offer|Accept|Not Suitable))$/,
@@ -286,39 +280,7 @@ async function readContact(page: Page, card: ReturnType<Page["getByTestId"]>) {
   await emailLink.first().waitFor({ state: "visible", timeout: 10000 });
   const href = (await emailLink.count()) === 1 ? await emailLink.getAttribute("href") : null;
   const phone = await dialogPhone(dialog);
-  return { name, phone, email: href ? decodeURIComponent(href.slice(7)).trim().toLowerCase() : null };
-}
-
-/**
- * Staff (office) roles: reads the Prescreen folder of one ad only (the boss's filtered people). It records every
- * application id it sees and opens the detail panel only for new ones, to read name, email and phone. It clicks nothing
- * that changes SEEK. It returns only after a complete read of the folder (walkSeek checks the count), so `seen` can mark
- * the people who left Prescreen.
- */
-export async function importStaffPrescreen(profilePath: string, jobId: string, known: Set<string>) {
-  const browser = await chromium.launchPersistentContext(profilePath, {
-    channel: "chrome",
-    headless: true,
-    acceptDownloads: false,
-    viewport: { width: 1440, height: 1000 },
-  });
-  const seen: string[] = [];
-  const reads: { applicationId: string; name: string; email: string; phone: string | null }[] = [];
-  let opened = 0;
-  try {
-    await walkSeek(browser, jobId, async ({ page, cards, index, id }) => {
-      seen.push(id);
-      if (known.has(id)) return;
-      if (opened++) await new Promise((resolve) => setTimeout(resolve, SEEK_PAUSE_MS));
-      const read = await readContact(page, cards.nth(index)).catch(() => null);
-      if (!(await closeDetails(page))) throw new SeekPageError("A SEEK candidate panel did not close.");
-      // A person with no email cannot be invited; the next cycle tries again.
-      if (read?.email) reads.push({ applicationId: id, name: read.name, email: read.email, phone: read.phone });
-    }, ["Prescreen"]);
-    return { seen, reads };
-  } finally {
-    await browser.close();
-  }
+  return href && phone ? { phone, email: decodeURIComponent(href.slice(7)).trim().toLowerCase() } : null;
 }
 
 /** After a phone read, pass or fail. False means the panel is still open, so no more panels are opened this pass. */
@@ -379,15 +341,11 @@ export async function closeSeekCheckIn(page: Page) {
 
 type SeekCard = { page: Page; cards: ReturnType<Page["getByTestId"]>; index: number; id: string; status: string };
 
-/**
- * Opens each status folder and walks every page of cards. `visit` decides what to do with one card. `only` limits the
- * walk to those folders (the staff import reads Prescreen only); the tutor import passes nothing.
- */
+/** Opens each status folder and walks every page of cards. `visit` decides what to do with one card. */
 async function walkSeek(
   browser: Awaited<ReturnType<typeof chromium.launchPersistentContext>>,
   jobId: string,
   visit: (card: SeekCard) => Promise<void>,
-  only?: string[],
 ) {
   let scanned = 0;
   const page = browser.pages()[0] ?? (await browser.newPage());
@@ -448,7 +406,7 @@ async function walkSeek(
   const folders = parseSeekFolderCounts(labels);
   const allIds = new Set<string>();
   for (const { status, count } of folders) {
-    if (!count || (only && !only.includes(status))) continue;
+    if (!count) continue;
     const filter = status === "Not Suitable" ? "Rejected" : status;
     await page.goto(
       `https://th.employer.seek.com/candidates/?jobid=${jobId}&s=${encodeURIComponent(filter)}`,
