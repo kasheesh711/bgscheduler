@@ -62,7 +62,7 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
     }
   }
 
-  const minute = useMinute();
+  const minute = useMinute(Date.parse(data.now));
   const now = new Date(minute * 60000);
   const [roleId, setRoleId] = useState("all");
   const unreadable = data.calendars.filter((c) => !c.readable);
@@ -82,6 +82,10 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
           <Link href="/hiring" className="text-sm font-medium underline underline-offset-4">Tutor hiring →</Link>
         </div>
       </header>
+
+      <nav aria-label="Sections" className="flex gap-4 text-sm font-medium underline underline-offset-4 lg:hidden">
+        <a href="#interviews">Interviews</a><a href="#follow-up">To follow up</a><a href="#campaigns">Campaigns</a>
+      </nav>
 
       {!data.writes && (
         <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -106,7 +110,7 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
           <ul className="mt-1 divide-y">
             {issues.map(({ person, role, list }) => (
               <li key={person.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5">
-                <span><b className="font-medium">{person.name}</b> <span className="text-muted-foreground">· {role.title}</span>
+                <span><b className="font-medium">{person.name}</b> <span className="text-muted-foreground max-sm:hidden">· {role.title}</span>
                   <span className="block text-destructive">{list.join(" · ")}</span></span>
                 {person.retry && <Button size="sm" variant="outline" disabled={busy} onClick={() => run({ action: "retry", candidateId: person.id })}>Retry</Button>}
               </li>
@@ -115,7 +119,7 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
         </section>
       )}
 
-      <Campaigns roles={roles} free={data.free} now={now} />
+      <Campaigns roles={roles} paused={paused} free={data.free} now={now} />
       {/* On a phone the interviewer and the follow-up lists come first; the owner reads the campaigns on a desk. */}
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -129,7 +133,7 @@ export function StaffHiring({ initial }: { initial: StaffDashboard }) {
       {paused.length > 0 && (
         <details className="rounded-md border p-3 text-sm">
           <summary className="cursor-pointer font-medium">
-            Paused roles ({paused.length}) <span className="font-normal text-muted-foreground">· not counted · {paused.map((r) => `${r.title}, SEEK ${r.seekJobId}`).join(" · ")}</span>
+            Paused roles ({paused.length})
           </summary>
           <div className="mt-3 flex flex-col gap-4">
             {paused.map((role) => <RoleSection key={role.id} role={role} busy={busy} run={run} only={false} />)}
@@ -150,16 +154,16 @@ const CARD = "rounded-md border";
 const HEAD = "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b p-3";
 
 /** Kevin's view: is each campaign moving, and are there enough free times for the people still to book? */
-function Campaigns({ roles, free, now }: { roles: Role[]; free: StaffDashboard["free"]; now: Date }) {
+function Campaigns({ roles, paused, free, now }: { roles: Role[]; paused: Role[]; free: StaffDashboard["free"]; now: Date }) {
   const rows = roles.map((role) => ({ role, f: roleFunnel(role.candidates, now) }));
   const sum = (key: keyof ReturnType<typeof roleFunnel>) => rows.reduce((n, r) => n + r.f[key], 0);
   const waiting = sum("notBooked") + sum("toInvite");
   return (
-    <section aria-label="Campaigns" className={`${CARD} max-lg:order-1`}>
+    <section id="campaigns" aria-label="Campaigns" className={`${CARD} max-lg:order-1`}>
       <div className={HEAD}>
         <h2 className="text-lg font-semibold">Campaigns</h2>
         <p className={`text-sm ${free && free.total < waiting ? "font-medium text-amber-700" : "text-muted-foreground"}`}>
-          {free ? <><b className="text-foreground">{free.total} free times</b> to {dayLabel(`${free.until}T05:00:00Z`)}</> : "Free times cannot be read now"}
+          {free ? <><b className="text-foreground">{free.total} free times</b> to {dayLabel(`${free.until}T05:00:00Z`)}</> : roles.length ? "Free times cannot be read now" : "No active role"}
           {" · "}{sum("notBooked")} still to book{sum("toInvite") > 0 && ` · ${sum("toInvite")} to invite`}
         </p>
       </div>
@@ -176,6 +180,9 @@ function Campaigns({ roles, free, now }: { roles: Role[]; free: StaffDashboard["
             </li>
           ))}
         </ol>
+      )}
+      {paused.length > 0 && (
+        <p className="border-t p-3 text-xs text-muted-foreground">Not counted (paused): {paused.map((r) => `${r.title}, SEEK ${r.seekJobId}`).join(" · ")}</p>
       )}
     </section>
   );
@@ -213,7 +220,7 @@ function Interviews({ roles, now, busy, run, one }: { roles: Role[]; now: Date; 
   const today = bangkokDay(now), tomorrow = bangkokDay(new Date(now.getTime() + 86400_000));
   const n = (stage: Person["stage"]) => done.filter((r) => r.person.stage === stage).length;
   return (
-    <section aria-label="Interviews" className={CARD}>
+    <section id="interviews" aria-label="Interviews" className={CARD}>
       <div className={HEAD}>
         <h2 className="text-lg font-semibold">Interviews</h2>
         <p className="text-sm text-muted-foreground">{days.reduce((sum, d) => sum + d.items.length, 0)} booked</p>
@@ -231,7 +238,7 @@ function Interviews({ roles, now, busy, run, one }: { roles: Role[]; now: Date; 
           </ul>
         </section>
       )}
-      {!days.some((d) => d.date === today) && <p className="border-b p-3 text-sm text-muted-foreground">No more interviews today.</p>}
+      {!days.some((d) => d.date === today) && <p className="border-b p-3 text-sm text-muted-foreground">{days.length ? "No more interviews today." : "No interviews booked."}</p>}
       {days.map((d) => (
         <section key={d.date} className="border-b p-3 text-sm last:border-b-0">
           <h3 className="font-semibold">
@@ -280,10 +287,10 @@ function FollowUp({ roles, now, busy, run, one }: { roles: Role[]; now: Date; bu
     </button>
   );
   return (
-    <section aria-label="To follow up" className={CARD}>
+    <section id="follow-up" aria-label="To follow up" className={CARD}>
       <div className={HEAD}>
         <h2 className="text-lg font-semibold">To follow up</h2>
-        <div className="flex flex-wrap gap-1">{chip("all", "Not booked")}{chip("late", `Late (${FOLLOW_UP_DAYS}+ days)`)}{chip("link", "Link ends soon")}</div>
+        <div className="flex flex-wrap gap-1">{chip("all", "Not booked")}{chip("late", `Late (${FOLLOW_UP_DAYS}+ days)`)}{chip("link", "Link ending or ended")}</div>
       </div>
       {lists[filter].length === 0 ? <p className="p-3 text-sm text-muted-foreground">Nobody.</p> : (
         <ul className="divide-y text-sm">
@@ -298,11 +305,8 @@ function FollowUp({ roles, now, busy, run, one }: { roles: Role[]; now: Date; bu
                   <span className={late ? "font-medium text-amber-700" : ""}>Invited {days === 0 ? "today" : `${days} d ago`}</span>
                   {" · "}
                   <span className={soon || ended ? "font-medium text-destructive" : "text-muted-foreground"}>
-                    {ended ? "link ended" : "link ends"} {dayLabel(person.linkExpiresAt!)}
+                    {ended ? "link ended" : "link ends"} {person.linkExpiresAt ? dayLabel(person.linkExpiresAt) : "—"}
                   </span>
-                  {person.messages.some((m) => m.status !== "sent") && (
-                    <span className="font-medium text-destructive"> · invite {person.messages.some((m) => m.status === "failed") ? "failed" : "not confirmed"}</span>
-                  )}
                 </p>
               </div>
               {person.actions.includes("newLink") && <Button size="sm" variant="outline" className="justify-self-start" disabled={busy} onClick={() => run({ action: "newLink", candidateId: person.id })}>Send new link</Button>}
@@ -328,7 +332,7 @@ function RoleSection({ role, busy, run, only }: { role: Role; busy: boolean; run
             <a className="underline underline-offset-4" href={`https://th.employer.seek.com/candidates/?jobid=${role.seekJobId}`} target="_blank" rel="noopener noreferrer">
               SEEK {role.seekJobId}
             </a>{" "}
-            · {role.mode === "meet" ? "Google Meet" : "At the office"} · {role.minutes} min · Mon–Fri {hhmm(role.dayStartMinute)}–{hhmm(role.dayEndMinute)}
+            {!role.active && "· paused"}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

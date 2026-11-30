@@ -132,7 +132,7 @@ try {
         assert.equal(await list.locator("li").count(), 3);
         await shot(page, "tab-1440-late-one-role");
         await page.getByLabel("Role", { exact: true }).selectOption({ label: "All roles" });
-        await list.getByRole("button", { name: /Link ends soon/ }).click();
+        await list.getByRole("button", { name: /Link ending/ }).click();
         assert.equal(await list.locator("li").count(), 3);
         await shot(page, "tab-1440-link-ends-soon");
         await list.getByRole("button", { name: /Not booked/ }).click();
@@ -140,12 +140,13 @@ try {
       await check("tracking: failed and unconfirmed sends are listed", async () =>
         assert.equal(await page.getByRole("region", { name: "Problems" }).locator("li").count(), 3));
       await check("the paused test role is apart from the real roles", async () => {
-        assert.equal(await page.getByRole("region", { name: "Campaigns" }).getByText("Test role").count(), 0);
+        assert.equal(await page.getByRole("region", { name: "Campaigns" }).locator("li", { hasText: "Test role" }).count(), 0);
+        await page.getByRole("region", { name: "Campaigns" }).getByText("Not counted (paused): Test role, SEEK 99999999").waitFor();
         await page.getByText("Paused roles (1)").click();
         await shot(page, "tab-1440-paused-open");
         await page.getByRole("heading", { name: /Test role/ }).waitFor();
       });
-      await check("actions still post (Send new link, Save result, Send invite to all)", async () => {
+      await check("actions still post", async () => {
         posts.length = 0;
         await page.getByRole("region", { name: "To follow up" }).getByRole("button", { name: "Send new link" }).first().click();
         await page.getByRole("alert").filter({ hasText: "Offline check" }).waitFor();
@@ -153,8 +154,19 @@ try {
         await page.waitForFunction(() => true);
         const people = page.getByRole("region", { name: "Marketing Operation & Campaign Executive" });
         await people.getByRole("button", { name: "Send invite to all 3" }).click();
+        await page.getByRole("region", { name: "Problems" }).getByRole("button", { name: "Retry" }).first().click();
+        await people.getByRole("button", { name: "Show 10 people" }).click();
+        await people.getByRole("button", { name: "Send invite", exact: true }).first().click();
+        await people.getByRole("button", { name: "Ask to rebook" }).first().click();
+        await people.getByRole("button", { name: "Cancel", exact: true }).first().click();
+        await people.getByRole("button", { name: "Edit" }).click();
+        await people.getByRole("button", { name: "Save role" }).click();
+        await page.getByText("Add a candidate by hand").click();
+        await page.getByLabel("Name").fill("Made Up");
+        await page.getByLabel("Email").fill("made.up@example.com");
+        await page.getByRole("button", { name: "Add candidate" }).click();
         await page.waitForTimeout(300);
-        assert.deepEqual(posts.map((p) => p.action), ["newLink", "result", "inviteAll"]);
+        assert.deepEqual(posts.map((p) => p.action), ["newLink", "result", "inviteAll", "retry", "invite", "rebook", "cancel", "saveRole", "addCandidate"]);
       });
     }
     await page.close();

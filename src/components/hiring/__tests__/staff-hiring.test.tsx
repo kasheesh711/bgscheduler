@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { StaffHiring } from "../staff-hiring";
 import { CallBooking } from "../booking";
-import { FIXTURE_NOW, staffFixture } from "./staff-fixture";
+import { staffFixture } from "./staff-fixture";
 import type { StaffDashboard } from "@/lib/hiring/staff/service";
 
 const role = (title: string, seekJobId: string): StaffDashboard["roles"][number] => ({
@@ -11,6 +11,7 @@ const role = (title: string, seekJobId: string): StaffDashboard["roles"][number]
   createdAt: new Date(0), updatedAt: new Date(0), candidates: [],
 });
 const data: StaffDashboard = {
+  now: "2026-12-01T03:00:00.000Z",
   organizer: "admin@example.com",
   writes: true,
   calendars: [{ email: "kem@example.com", readable: true, reason: null }, { email: "kem.personal@example.com", readable: false, reason: "notFound" }],
@@ -35,14 +36,7 @@ describe("StaffHiring", () => {
 });
 
 describe("StaffHiring tracking (made-up people, the clock at Thu 3 Dec 2026 09:30 Bangkok)", () => {
-  const render = () => {
-    vi.useFakeTimers({ now: FIXTURE_NOW });
-    try {
-      return renderToStaticMarkup(<StaffHiring initial={staffFixture()} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    } finally {
-      vi.useRealTimers();
-    }
-  };
+  const render = () => renderToStaticMarkup(<StaffHiring initial={staffFixture()} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   it("shows the funnel of each role and the free times against people still to book", () => {
     const text = render();
     expect(text).toMatch(/Strategy &amp; Operations Excellence Executive · 12 people Invited 10 Booked 5 Interviewed 2 Passed 1/);
@@ -56,7 +50,8 @@ describe("StaffHiring tracking (made-up people, the clock at Thu 3 Dec 2026 09:3
   it("keeps the paused test role out of the counts", () => {
     const text = render();
     expect(text).toContain("Paused roles (1)");
-    expect(text.split("Paused roles")[0]).not.toContain("Test role");
+    expect(text).toContain("Not counted (paused): Test role, SEEK 99999999");
+    expect(text).toMatch(/All roles · 42 people/);
     expect(text).toMatch(/3 to fix/);
   });
 });

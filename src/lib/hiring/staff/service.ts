@@ -267,6 +267,7 @@ export async function staffDashboard(db: Database = getDb(), now = new Date()) {
     c.stage === "booked" && c.interviewStart && c.interviewEnd && c.interviewEnd > now ? [{ start: c.interviewStart, end: c.interviewEnd }] : []);
   const free = staffFreeTimes(active, status, held, dates, now);
   return {
+    now: now.toISOString(),
     organizer: config.connectedEmail,
     writes: runtimeWritesAllowed(),
     calendars: status.map(({ email, readable, reason }) => ({ email, readable, reason })),

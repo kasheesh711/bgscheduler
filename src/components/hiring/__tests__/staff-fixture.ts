@@ -40,6 +40,7 @@ const bad = (status: Message["status"]): Message[] => [{ kind: "invite", status,
 export function staffFixture(): StaffDashboard {
   seq = 0;
   return {
+    now: FIXTURE_NOW.toISOString(),
     organizer: "admin@example.com",
     writes: true,
     calendars: [{ email: "interviewer@example.com", readable: true, reason: null }],
