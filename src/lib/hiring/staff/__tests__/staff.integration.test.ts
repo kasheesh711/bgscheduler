@@ -26,7 +26,9 @@ const now = new Date("2026-12-01T05:00:00Z");
 const TEN = "2026-12-02T03:00:00.000Z";
 // Thursday 3 December 10:00 and 10:30: more than 24 hours away, so one move is allowed.
 const THU = "2026-12-03T03:00:00.000Z", THU_HALF = "2026-12-03T03:30:00.000Z";
-const sendEmail = vi.fn(async () => ({ id: "gmail-1" }));
+type Sent = { to: string; subject: string; text: string; html: string; cc?: string[]; idempotencyKey?: string };
+const sendEmail = vi.fn(async (_input: Sent) => ({ id: "gmail-1" }));
+const sent = (n: number) => sendEmail.mock.calls[n]![0];
 
 beforeAll(async () => {
   handle = await startTestDb();
@@ -79,7 +81,7 @@ describe("single-send log", () => {
     const message = { key: "staff:test:invite:1", candidateId: row.id, kind: "invite" as const, to: row.email, email: { subject: "s", text: "t", html: "<p>t</p>" } };
     expect(await Promise.all([sendStaffMessage(db, message), sendStaffMessage(db, message)])).toEqual(expect.arrayContaining(["sent", "skipped"]));
     expect(sendEmail).toHaveBeenCalledTimes(1);
-    expect(sendEmail.mock.calls[0][0]).toMatchObject({ to: "ann@example.com", cc: [], idempotencyKey: "staff:test:invite:1" });
+    expect(sent(0)).toMatchObject({ to: "ann@example.com", cc: [], idempotencyKey: "staff:test:invite:1" });
   });
   it("never resends an uncertain answer by itself, and retries a rejection", async () => {
     const row = await person("Ann Example", "ann@example.com");
@@ -105,7 +107,7 @@ describe("invite and booking", () => {
     expect(row.stage).toBe("invited");
     expect(row.linkExpiresAt!.getTime() - now.getTime()).toBe(14 * 86400_000);
     expect(sendEmail).toHaveBeenCalledTimes(1);
-    expect(sendEmail.mock.calls[0][0].html).toContain("Careers");
+    expect(sent(0).html).toContain("Careers");
   });
   it("two candidates who confirm the same time at once get one booking", async () => {
     const a = await invited("Ann Example", "ann@example.com");
@@ -133,10 +135,10 @@ describe("invite and booking", () => {
       expect.objectContaining({ guests: ["kem.w@begiftededucation.com", "k.waritpariya@gmail.com"], meet: true }), db);
     // One invite and one Confirmed: the second delivery is a no-op.
     expect(sendEmail).toHaveBeenCalledTimes(2);
-    expect(sendEmail.mock.calls[1][0].text).toContain("https://meet.google.com/abc-defg-hij");
+    expect(sent(1).text).toContain("https://meet.google.com/abc-defg-hij");
     await bookStaff(token, { start: THU_HALF, move: true }, db, now);
     await deliverStaffBooking(db, row.id);
-    expect(sendEmail.mock.calls[2][0].subject).toMatch(/has moved/);
+    expect(sent(2).subject).toMatch(/has moved/);
     await expect(bookStaff(token, { start: THU, move: true }, db, now)).rejects.toMatchObject({ status: 409 });
   });
   it("a booking inside 24 hours cannot move", async () => {
