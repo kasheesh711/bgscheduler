@@ -113,6 +113,18 @@ try {
     await shot(page, `tab-${width}`);
     await check(`${width}: no sideways scroll of the page`, async () => assert.ok((await sideways(page)) <= 0, await page.evaluate(() =>
       [...document.querySelectorAll("body *")].filter((el) => el.getBoundingClientRect().right > innerWidth + 1).slice(0, 4).map((el) => `${el.tagName}.${String(el.className).slice(0, 40)} "${el.textContent.slice(0, 30)}"`).join(" | "))));
+    await check(`${width}: screening criteria are closed, then open without a sideways scroll`, async () => {
+      const parts = page.locator("details", { has: page.locator("summary", { hasText: "Screening criteria" }) });
+      assert.equal(await parts.count(), 4);
+      assert.equal(await page.getByText("Agrees with Kem's prescreen").first().isVisible(), false);
+      for (const part of await parts.all()) await part.locator("summary").first().click();
+      await page.getByText("Sourcing & pipeline").click();
+      assert.equal(await page.getByText("37 of 37 passes right, 37 of 40 found").isVisible(), true);
+      assert.equal(await parts.locator("summary", { hasText: "Draft" }).count(), 2);
+      assert.ok((await sideways(page)) <= 0);
+      await shot(page, `criteria-${width}`);
+      for (const part of await parts.all()) await part.locator("summary").first().click();
+    });
     if (width === 1440) {
       await check("tracking: the campaign table counts each role", async () => {
         const row = page.getByRole("region", { name: "Campaigns" }).locator("li", { hasText: "Strategy & Operations" });

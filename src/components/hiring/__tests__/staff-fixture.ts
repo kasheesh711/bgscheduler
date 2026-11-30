@@ -50,7 +50,7 @@ export function staffFixture(): StaffDashboard {
       ["2026-12-11", 4], ["2026-12-14", 7], ["2026-12-15", 7], ["2026-12-16", 6], ["2026-12-17", 6],
     ].map(([date, count]) => ({ date: date as string, count: count as number })) },
     roles: [
-      role("Marketing Operation & Campaign Executive", "96111222", [
+      role("Marketing Operation & Campaign Executive", "95580121", [
         person("Arun Testwong", "new", null, null), person("Bella Samplesri", "new", null, null), person("Chai Mockdee", "new", null, null),
         person("Dara Fixturat", "invited", D3, null), person("Ekk Demochai", "invited", D3, null),
         person("Fah Placeholder", "invited", at("11-21", "09:00"), null), person("Gun Exemplar", "invited", D1, null),
@@ -66,7 +66,7 @@ export function staffFixture(): StaffDashboard {
         person("Rin Exemplee", "not_selected", D2, at("12-02", "14:00"), { resultNote: "No training experience" }),
         person("Sun Trialchai", "passed", D2, at("12-02", "10:30")), person("Tan Specimek", "passed", D2, at("12-02", "16:00")),
       ]),
-      role("Strategy & Operations Excellence Executive", "96000001", [
+      role("Strategy & Operations Excellence Executive", "95977323", [
         person("Una Dummysak", "new", null, null), person("Vee Testnaka", "new", null, null),
         person("Win Samplepat", "invited", D3, null), person("Yok Mocksiri", "invited", D3, null),
         person("Zen Fixtureth", "invited", at("11-20", "10:00"), null), person("Aom Demowit", "invited", D1, null),

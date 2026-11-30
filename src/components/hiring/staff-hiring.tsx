@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import type { StaffDashboard } from "@/lib/hiring/staff/service";
 import type { StaffActionInput } from "@/lib/hiring/staff/model";
 import { bangkokDay, FOLLOW_UP_DAYS, followUps, interviews, personProblems, problems, results, roleFunnel } from "@/lib/hiring/staff/tracking";
+import { staffCriteria } from "@/lib/hiring/staff/criteria";
 import { useMinute } from "./use-minute";
 
 type Role = StaffDashboard["roles"][number];
@@ -361,7 +362,58 @@ function RoleSection({ role, busy, run, only }: { role: Role; busy: boolean; run
           </table>
         </div>
       )}
+      <ScreeningCriteria seekJobId={role.seekJobId} />
     </section>
+  );
+}
+
+/** Read-only: how a CV for this role is judged. It changes no count, order or action on the page. */
+function ScreeningCriteria({ seekJobId }: { seekJobId: string }) {
+  const criteria = staffCriteria(seekJobId);
+  if (!criteria) return null;
+  const m = criteria.measured;
+  const draft = criteria.status === "draft";
+  return (
+    <details className="border-t p-3 text-sm">
+      <summary className="cursor-pointer font-medium">
+        Screening criteria{draft && <span className="ml-2 rounded border px-1.5 py-0.5 text-xs font-normal text-muted-foreground">Draft</span>}
+      </summary>
+      <div className="mt-3 flex flex-col gap-3">
+        <p className="text-muted-foreground">
+          {m.rulePasses === null
+            ? `Draft: ${m.rows} applicants in the record. Too few to measure.`
+            : `Agrees with Kem's prescreen: ${m.rightPasses} of ${m.rulePasses} passes right, ${m.rightPasses} of ${m.humanPasses} found (${m.rows} applicants).${draft ? " Draft: too few passes to trust the line." : ""}`}
+        </p>
+        <div>
+          <p className="font-medium">Four scores, 1 to 5, equal weight. Blank means not enough evidence.</p>
+          <ul className="mt-1 flex flex-col gap-1">
+            {criteria.dimensions.map((dimension) => (
+              <li key={dimension.key}>
+                <details>
+                  <summary className="cursor-pointer">{dimension.label}</summary>
+                  <ol className="mt-1 list-decimal pl-6 text-muted-foreground">
+                    {dimension.anchors.map((anchor) => <li key={anchor}>{anchor}</li>)}
+                  </ol>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <dl className="grid gap-x-3 gap-y-1 sm:grid-cols-[auto_1fr]">
+          <dt className="font-medium">Pass</dt><dd>{criteria.text.pass}</dd>
+          <dt className="font-medium">Not pass</dt><dd>{criteria.text.notPass}</dd>
+          <dt className="font-medium">Look again</dt><dd>{criteria.text.lookAgain}</dd>
+        </dl>
+        <div>
+          <p className="font-medium">Knock-outs</p>
+          <ul className="mt-1 list-disc pl-5">
+            {criteria.knockouts.map((knockout) => (
+              <li key={knockout.rule}>{knockout.rule} <span className="text-muted-foreground">{knockout.measured}</span></li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </details>
   );
 }
 

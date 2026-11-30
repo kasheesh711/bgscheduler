@@ -35,6 +35,18 @@ describe("StaffHiring", () => {
   });
 });
 
+describe("StaffHiring screening criteria", () => {
+  const html = renderToStaticMarkup(<StaffHiring initial={staffFixture()} />);
+  it("shows a closed, read-only part for each of the four known roles and none for another job id", () => {
+    expect(html.split("Screening criteria").length - 1).toBe(4);
+    expect(html).not.toMatch(/<details[^>]*open[^>]*><summary[^>]*>Screening criteria/);
+    expect(html).toContain("Agrees with Kem&#x27;s prescreen: 37 of 37 passes right, 37 of 40 found (87 applicants).");
+    expect(html).toContain("Agrees with Kem&#x27;s prescreen: 27 of 32 passes right, 27 of 30 found (70 applicants).");
+    expect(html).toContain("Draft: 2 applicants in the record. Too few to measure.");
+    expect(html.split(">Draft</span>").length - 1).toBe(2);
+  });
+});
+
 describe("StaffHiring tracking (made-up people, the clock at Thu 3 Dec 2026 09:30 Bangkok)", () => {
   const render = () => renderToStaticMarkup(<StaffHiring initial={staffFixture()} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   it("shows the funnel of each role and the free times against people still to book", () => {
