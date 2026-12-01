@@ -1234,7 +1234,7 @@ describe("reply rule", () => {
     expect(again.preScreenResubmitted).toBe(true);
     expect(again.stage).toBe("review");
   });
-  it("matches a form by email and announces its completion only once", async () => {
+  it("matches a form by email, with no recruitment group notice", async () => {
     await setConfig({ recruitmentLineGroupId: "C" + "1".repeat(32) });
     const row = await seed({ stage: "pre_screen", email: "mixed@example.com" });
     await formRow(row.id, { sentAt: after(-1) });
@@ -1247,11 +1247,9 @@ describe("reply rule", () => {
     await syncTracker(db, config);
     tracker({ pre: [preRow(row.email!, "4/11/2026, 06:00:00", "Changed answer")] });
     await syncTracker(db, config);
-    const notices = await db.select().from(s.hiringRecruitmentDeliveries);
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ notice: "form_completed", message: expect.stringContaining(row.name) });
+    expect(await db.select().from(s.hiringRecruitmentDeliveries)).toEqual([]);
   });
-  it("repairs an unchanged serial response, assesses it and queues one invitation and form notice", async () => {
+  it("repairs an unchanged serial response, assesses it and queues one invitation", async () => {
     await setConfig({ recruitmentLineGroupId: "C" + "1".repeat(32) });
     const timestamp = "46335.31536583333";
     const row = await seed({ stage: "pre_screen" });
@@ -1271,7 +1269,7 @@ describe("reply rule", () => {
     await runHiringCycle(db, (_s, _k, kind) => assessment(kind));
     expect(await invites()).toHaveLength(1);
     expect(await forms()).toHaveLength(1);
-    expect(await db.select().from(s.hiringRecruitmentDeliveries)).toHaveLength(1);
+    expect(await db.select().from(s.hiringRecruitmentDeliveries)).toEqual([]);
   });
   it("does not call a moved sheet row a resubmission", async () => {
     const row = await replied({ preScreen: { ...pre, submittedAt: "4/11/2026, 05:00:00", sourceRow: 9 } });

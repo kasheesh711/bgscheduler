@@ -8,7 +8,6 @@ import { OFFER_LETTERS, type OfferType } from "./offer-letters";
 import { hiringEmailHtmlFromText } from "./email";
 import { bookingToken } from "./tokens";
 import { hiringOrigin, onboardingEnabled } from "./onboarding-config";
-import { queueRecruitmentHeadDecision } from "./recruitment";
 import { audit, briefMock, callCalendarState, candidateById, completedBriefResult, endVisit, enqueue, settings } from "./service";
 
 export type Decision = "hire" | "reject";
@@ -208,13 +207,11 @@ export async function saveBriefDecision(token: string, input: { decision: Decisi
       const offer = OFFER_LETTERS[owner.offerType].text(candidate.name, candidate.visitSubject ?? candidate.subjects[0]);
       queued = await queueFinalResult(tx, candidate, "hire", reason, owner.actor, offer, now);
     }
-    const [row] = await tx.insert(s.hiringAudit).values({ actor, action: HEAD_DECISION, candidateId: candidate.id,
+    await tx.insert(s.hiringAudit).values({ actor, action: HEAD_DECISION, candidateId: candidate.id,
       detail: { decision: input.decision, reason, head, bookingId: mock.id, mockResultId: result.id,
         ...(owner && queued ? { offer: owner.offerType, decisionId: queued.split(":").at(-1) } : {}) },
-    }).returning({ id: s.hiringAudit.id });
+    });
     if (input.decision === "reject") queued = await queueFinalResult(tx, candidate, "reject", reason, actor, null, now);
-    await queueRecruitmentHeadDecision(tx, candidate, { decision: input.decision, reason, head,
-      subject: mock.subjects[0] ?? null, key: row.id, offerSent: !!owner });
     return { queued };
   });
 }

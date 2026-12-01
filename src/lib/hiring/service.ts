@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { queueRecruitmentForm, queueRecruitmentMock } from "./recruitment";
+import { queueRecruitmentMock } from "./recruitment";
 import { PRESTIGE_RULES } from "./prestige";
 import { createHash, randomUUID } from "node:crypto";
 import { fromZonedTime } from "date-fns-tz";
@@ -70,7 +70,6 @@ import { portfolioUploaded } from "./portfolio";
 import { blockingLimit, headWeekMocks, releaseQueue, type Funnel, type LimitName, type QueueHold } from "./limits";
 import {
   callInviteSentAt,
-  formSentAt,
   inviteRows,
   linkSentAt,
   lockQueue,
@@ -1520,12 +1519,6 @@ export const briefLink = (mock: { id: string; endTime: Date }) =>
     `/hiring/brief/${bookingToken(mock.id, "brief", new Date(mock.endTime.getTime() + BRIEF_DAYS * 86400000))}`,
     process.env.APP_BASE_URL || "https://bgscheduler.vercel.app",
   ).toString();
-/** The résumé file alone, for the recruitment group's call notice. It ends BRIEF_DAYS after the call, or when the call does. */
-export const callResumeLink = (call: { id: string; endTime: Date }) =>
-  new URL(
-    `/api/hiring/brief/${bookingToken(call.id, "brief", new Date(call.endTime.getTime() + BRIEF_DAYS * 86400000))}/resume`,
-    process.env.APP_BASE_URL || "https://bgscheduler.vercel.app",
-  ).toString();
 /**
  * The mock (or, for a call notice's résumé link, the HR call) behind a link. Only a confirmed booking opens it, so a cancel, a move or a no-show ends the link at
  * once. A stopped candidate or a sent result ends it too: a past mock stays `confirmed`, and a person who asked BeGifted
@@ -1820,7 +1813,7 @@ export async function answerPreScreen(token: string, value: unknown, db: Databas
     const preScreen = answersToPreScreen(answers, now, file);
     const { config } = await settings(tx);
     const { stops } = hardStops(preScreen, row.workRightsAnswer, normalizeSubjects(preScreen.subjects), config);
-    const [saved] = await tx
+    await tx
       .update(s.hiringCandidates)
       .set({
         preScreen,
@@ -1831,8 +1824,7 @@ export async function answerPreScreen(token: string, value: unknown, db: Databas
         revision: row.revision + 1,
         updatedAt: now,
       })
-      .where(eq(s.hiringCandidates.id, row.id))
-      .returning();
+      .where(eq(s.hiringCandidates.id, row.id));
     // They answered, so an unsent form or reminder must not follow, as in the sheet import.
     await tx
       .update(s.hiringOutbox)
@@ -1844,8 +1836,6 @@ export async function answerPreScreen(token: string, value: unknown, db: Databas
           inArray(s.hiringOutbox.status, ["pending", "failed"]),
         ),
       );
-    // As in the sheet import: the recruitment group hears only of an answer to a form that was sent.
-    if (await formSentAt(tx, row.id)) await queueRecruitmentForm(tx, saved, now);
     await audit(tx, "candidate", "pre-screen-answered", row.id, { source: "booking-page", stops });
     if (stops.length && row.stage !== "review") await audit(tx, "hiring-queue", "move-to-review", row.id, { phase: "pre", reasons: stops });
   });
@@ -2407,8 +2397,6 @@ export async function bookCall(token: string, value: unknown, db: Database = get
       kind: "calendar",
       payload: {},
     });
-    // After the phone update, so the notice carries the number HR will call.
-    await queueRecruitmentMock(tx, call, own ? "moved" : "booked", own?.startTime);
     await cancelCallReminder(tx, cap.id);
     // The phone number stays out of the audit row.
     await audit(tx, "candidate", own ? "call-moved" : "call-booked", cap.id, { start: slot.start });
