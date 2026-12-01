@@ -136,10 +136,10 @@ describe("laneOf", () => {
     expect(laneOf(row(), [result("failed")], [], ["failed"], false, NOW)).toBe("check");
     expect(laneOf(row(), [{ ...result("marking"), stuck: true }], [], ["marking"], false, NOW)).toBe("check");
   });
-  it("waits while a head checks or the AI marks, and leaves a not-passed paper to Gift", () => {
+  it("waits while a head checks or the AI marks, and asks for the rejection of a not-passed paper", () => {
     expect(laneOf(row(), [result()], [], ["checking"], false, NOW)).toBe("waiting");
     expect(laneOf(row(), [result("marking")], [], ["marking"], false, NOW)).toBe("waiting");
-    expect(laneOf(row(), [result()], [], ["fail"], false, NOW)).toBe("waiting");
+    expect(laneOf(row(), [result()], [], ["fail"], false, NOW)).toBe("reject");
   });
   it("leaves the rubric and the hire decision to other screens", () => {
     const after = row({ mockAt: at("2026-11-04T04:00:00Z") });

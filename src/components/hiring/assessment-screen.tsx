@@ -930,6 +930,7 @@ const LANE_TITLE: Record<Exclude<Lane, "upcoming" | "finished">, string> = {
   late_scan: "Overdue scans · mock time passed",
   scan: "Overdue scans · mock still ahead",
   check: "Marks to check",
+  reject: "Paper not passed · send rejection",
   waiting: "Waiting on others",
 };
 const RECENT_RESULTS = 5;
@@ -1052,11 +1053,15 @@ export function AssessmentScreen({
   const rowPapers = (row: AssessmentRow) => (papers.get(row.candidateId) ?? []).filter((paper) => row.history || paper.source !== "tracker");
   // A person can hold a mock in another subject. A history row has no subject of its own to match.
   const rowMocks = (row: AssessmentRow) => (mocks.get(row.candidateId) ?? []).filter((mock) => row.history || (mock.subject === row.subject && mock.source !== "tracker"));
+  // Newest head decision first, as DecisionBox reads it.
+  const headHire = (id: string) => data.headDecisions.find((d) => d.candidateId === id)?.decision === "hire";
   const scored = rows
     .filter((row) => !head || row.headKey === head)
     .map((row) => {
       const ps = rowPapers(row).map((paper) => ({ paper, score: paperScore(paper, data.config, checkOf(paper, data.paperChecks)) }));
-      const lane = laneOf(row, papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], ps.map((p) => p.score.verdict), decided.has(row.candidateId), now, !!names.get(row.candidateId)?.paperWaiver);
+      const found = laneOf(row, papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], ps.map((p) => p.score.verdict), decided.has(row.candidateId), now, !!names.get(row.candidateId)?.paperWaiver);
+      // A head's hire sends the person to Gift, so the panel shows no reject form.
+      const lane = found === "reject" && headHire(row.candidateId) ? "waiting" : found;
       return { row, ps, ms: rowMocks(row), lane };
     });
   const lanes = LANES.filter((lane): lane is Exclude<Lane, "upcoming" | "finished"> => lane !== "upcoming" && lane !== "finished")
@@ -1083,6 +1088,7 @@ export function AssessmentScreen({
   const action = ({ row, lane, ps }: (typeof scored)[number]) => {
     const subject = row.subject as Subject;
     if (lane === "scan" || lane === "late_scan") return <span className={lane === "late_scan" ? a.urgent : undefined}><ResultUpload kind="paper" candidateId={row.candidateId} subject={subject} reload={reload} label="Upload paper scan" /></span>;
+    if (lane === "reject") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>Send rejection</button>;
     if (lane === "check") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>Check marks</button>;
     if (lane === "finished") {
       const sent = data.decisions.find((d) => d.candidateId === row.candidateId && d.status === "sent");
@@ -1092,11 +1098,10 @@ export function AssessmentScreen({
     const checking = ps.find((p) => p.score.verdict === "checking");
     if (checking) return <span className={a.quiet}>Waiting for {nick(checking.score.head ?? "a head")}{row.mockAt && row.mockAt > now ? " · mock stays booked" : ""}</span>;
     if (ps.some((p) => p.score.verdict === "marking")) return null;
-    if (ps.some((p) => p.score.verdict === "fail") && !ps.some((p) => p.score.verdict === "pass")) return <span className={a.quiet}>Paper not passed · reject in the side panel</span>;
     if (row.mockAt && row.mockAt > now) return <span className={a.quiet}>Mock {when(row.mockAt)}</span>;
     // After the mock, say what still stops the decision.
     const blocker = hireBlockers(papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], !!names.get(row.candidateId)?.paperWaiver)[0];
-    return <span className={a.quiet}>{blocker === "No mock result yet." && row.mockAt ? "Rubric due in Mock teaching" : blocker ?? (!row.mockAt ? "No mock booked" : data.headDecisions.some((d) => d.candidateId === row.candidateId && d.decision === "hire") ? "With Gift for the final review" : "Head decides in Mock teaching")}</span>;
+    return <span className={a.quiet}>{blocker === "No mock result yet." && row.mockAt ? "Rubric due in Mock teaching" : blocker ?? (!row.mockAt ? "No mock booked" : headHire(row.candidateId) ? "With Gift for the final review" : "Head decides in Mock teaching")}</span>;
   };
 
   const item = (entry: (typeof scored)[number]) => {
