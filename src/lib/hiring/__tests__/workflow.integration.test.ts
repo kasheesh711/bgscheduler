@@ -1281,6 +1281,33 @@ describe("hiring workflow persistence", () => {
       expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: row.email }));
       expect((await read(row.id)).stage).toBe("rejected");
     });
+    it("tells each head of the subject about a test-only visit, and about its cancel", async () => {
+      // Ek's LINE group is set up for every test in this block.
+      const heads = configSchema.parse({ ...base, interviewers: [peat, ek] });
+      await setVisit(heads);
+      const row = await invited();
+      await bookVisit(bookingToken(row.id, "paper-visit", LINK), choice(), db);
+      expect((await rowsOf(row.id)).map((booking) => booking.kind)).toEqual(["paper"]);
+      const notices = async () => (await jobsOf(row.id)).filter((job) => job.kind === "line").map((job) => job.payload);
+      expect((await notices()).map((p) => p.head).sort()).toEqual(["Ek", "Peat"]);
+      await deliverOutbox(db, heads);
+      const sent = () => vi.mocked(pushLineTextMessage).mock.calls.map(([message]) => message);
+      expect(sent().map((m) => m.to).sort()).toEqual(["ek-group", "group"]);
+      for (const message of sent()) {
+        expect(message.text.split("\n")[0]).toBe("📝 Paper test booked (test only, no mock booked)");
+        // The candidate page link belongs to a mock, so a test-only notice has none.
+        expect(message.text).not.toContain("/hiring/brief/");
+      }
+      expect(sent().map((m) => m.text.match(/ · Head: (\w+)/)![1]).sort()).toEqual(["Ek", "Peat"]);
+      // A move tells each head once, with the old time.
+      await bookVisit(bookingToken(row.id, "paper-visit", LINK), choice(EXAM_TUE, { move: true }), db);
+      await deliverOutbox(db, heads);
+      expect(sent().slice(2).map((m) => m.text.split("\n")[0])).toEqual(Array(2).fill("📝 Paper test moved (test only, no mock booked)"));
+      expect(sent()[2].text).toMatch(/\nOld time \(cancelled\): /);
+      await click(row.id, "cancel_visit", [], "Candidate asked on LINE");
+      await deliverOutbox(db, heads);
+      expect(sent().slice(4).map((m) => m.text.split("\n")[0])).toEqual(["❌ Paper test cancelled (test only)", "❌ Paper test cancelled (test only)"]);
+    });
     it("sends the offer at once on Gift's own mock, with no recommendation or review packet", async () => {
       const row = await invited();
       await bookVisit(link(row), choice(), db);
