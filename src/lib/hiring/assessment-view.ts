@@ -145,7 +145,7 @@ export function mockScore(rubric: MockRubric) {
 }
 
 /** Where a visit sits in the work list. The order of LANES is the order of urgency. */
-export const LANES = ["late_scan", "check", "rubric", "scan", "decide", "waiting", "upcoming", "finished"] as const;
+export const LANES = ["late_scan", "check", "scan", "waiting", "upcoming", "finished"] as const;
 export type Lane = (typeof LANES)[number];
 
 export function laneOf(row: AssessmentRow, papers: Result[], mocks: Result[], verdicts: Verdict[], decided: boolean, now = new Date(), paperWaived = false): Lane {
@@ -157,11 +157,7 @@ export function laneOf(row: AssessmentRow, papers: Result[], mocks: Result[], ve
   if (!row.started) return "upcoming";
   // A scan before the mock still helps the head; after the mock (or with none booked) it is late.
   if (!paperWaived && row.kinds.includes("paper") && !papers.some(own)) return row.mockAt && row.mockAt > now ? "scan" : "late_scan";
-  if (verdicts.includes("checking") || results.some((r) => r.status === "marking" || r.status === "uploaded")) return "waiting";
-  // A paper that did not pass is final: a person sends the rejection without waiting for the mock.
-  if (verdicts.includes("fail") && !verdicts.includes("pass")) return "decide";
-  if (row.mockAt && row.mockAt <= now && !mocks.some(own)) return "rubric";
-  if (!hireBlockers(papers, mocks, paperWaived).length) return "decide";
+  // The mock rubric belongs to Mock teaching and the hire decision to Gift's screen (Kevin, 1 Dec 2026).
   return "waiting";
 }
 

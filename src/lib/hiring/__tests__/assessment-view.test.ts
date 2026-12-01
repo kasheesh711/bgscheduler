@@ -127,24 +127,24 @@ describe("laneOf", () => {
     expect(laneOf(row({ started: false }), [], [], [], false, NOW)).toBe("upcoming");
     expect(laneOf(row(), [], [], [], true, NOW)).toBe("finished");
   });
-  it("still asks for the scan when only a tracker result exists, and asks an old-flow mock only for its rubric", () => {
+  it("still asks for the scan when only a tracker result exists, and leaves an old-flow mock rubric to Mock teaching", () => {
     expect(laneOf(row(), [result("done", "tracker")], [], [], false, NOW)).toBe("late_scan");
-    expect(laneOf(row({ kinds: ["mock"], mockAt: at("2026-11-03T03:00:00Z") }), [], [], [], false, NOW)).toBe("rubric");
+    expect(laneOf(row({ kinds: ["mock"], mockAt: at("2026-11-03T03:00:00Z") }), [], [], [], false, NOW)).toBe("waiting");
   });
   it("puts a result to check or a failed marking first, even before the visit", () => {
     expect(laneOf(row({ started: false }), [result("needs_check")], [], ["needs_check"], false, NOW)).toBe("check");
     expect(laneOf(row(), [result("failed")], [], ["failed"], false, NOW)).toBe("check");
     expect(laneOf(row(), [{ ...result("marking"), stuck: true }], [], ["marking"], false, NOW)).toBe("check");
   });
-  it("waits while a head checks or the AI marks, and sends a not-passed paper to a decision", () => {
+  it("waits while a head checks or the AI marks, and leaves a not-passed paper to Gift", () => {
     expect(laneOf(row(), [result()], [], ["checking"], false, NOW)).toBe("waiting");
     expect(laneOf(row(), [result("marking")], [], ["marking"], false, NOW)).toBe("waiting");
-    expect(laneOf(row(), [result()], [], ["fail"], false, NOW)).toBe("decide");
+    expect(laneOf(row(), [result()], [], ["fail"], false, NOW)).toBe("waiting");
   });
-  it("asks for the rubric after the mock, then offers the decision", () => {
+  it("leaves the rubric and the hire decision to other screens", () => {
     const after = row({ mockAt: at("2026-11-04T04:00:00Z") });
-    expect(laneOf(after, [result()], [], ["pass"], false, NOW)).toBe("rubric");
-    expect(laneOf(after, [result()], [result()], ["pass"], false, NOW)).toBe("decide");
+    expect(laneOf(after, [result()], [], ["pass"], false, NOW)).toBe("waiting");
+    expect(laneOf(after, [result()], [result()], ["pass"], false, NOW)).toBe("waiting");
     expect(laneOf(row({ mockAt: at("2026-11-06T04:00:00Z") }), [result()], [], ["pass"], false, NOW)).toBe("waiting");
   });
   it("never puts tracker history in the work list", () => {

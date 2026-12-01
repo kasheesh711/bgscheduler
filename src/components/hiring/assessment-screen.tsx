@@ -932,8 +932,6 @@ const LANE_TITLE: Record<Exclude<Lane, "upcoming" | "finished">, string> = {
   late_scan: "Overdue scans · mock time passed",
   scan: "Overdue scans · mock still ahead",
   check: "Marks to check",
-  rubric: "Overdue mock rubrics",
-  decide: "Ready to decide",
   waiting: "Waiting on others",
 };
 const RECENT_RESULTS = 5;
@@ -1087,9 +1085,7 @@ export function AssessmentScreen({
   const action = ({ row, lane, ps }: (typeof scored)[number]) => {
     const subject = row.subject as Subject;
     if (lane === "scan" || lane === "late_scan") return <span className={lane === "late_scan" ? a.urgent : undefined}><ResultUpload kind="paper" candidateId={row.candidateId} subject={subject} reload={reload} label="Upload paper scan" /></span>;
-    if (lane === "rubric") return <ResultUpload kind="mock" candidateId={row.candidateId} subject={subject} reload={reload} label="Upload rubric" />;
     if (lane === "check") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>Check marks</button>;
-    if (lane === "decide") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>{ps.some((p) => p.score.verdict === "fail") && !ps.some((p) => p.score.verdict === "pass") ? "Make decision" : "Review for hire"}</button>;
     if (lane === "finished") {
       const sent = data.decisions.find((d) => d.candidateId === row.candidateId && d.status === "sent");
       const draft = data.decisions.find((d) => d.candidateId === row.candidateId && d.status === "draft");
@@ -1098,10 +1094,11 @@ export function AssessmentScreen({
     const checking = ps.find((p) => p.score.verdict === "checking");
     if (checking) return <span className={a.quiet}>Waiting for {nick(checking.score.head ?? "a head")}{row.mockAt && row.mockAt > now ? " · mock stays booked" : ""}</span>;
     if (ps.some((p) => p.score.verdict === "marking")) return null;
+    if (ps.some((p) => p.score.verdict === "fail") && !ps.some((p) => p.score.verdict === "pass")) return <span className={a.quiet}>With Gift to decide</span>;
     if (row.mockAt && row.mockAt > now) return <span className={a.quiet}>Mock {when(row.mockAt)}</span>;
     // After the mock, say what still stops the decision.
     const blocker = hireBlockers(papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], !!names.get(row.candidateId)?.paperWaiver)[0];
-    return <span className={a.quiet}>{blocker ?? (row.mockAt ? "Nothing left to do" : "No mock booked")}</span>;
+    return <span className={a.quiet}>{blocker === "No mock result yet." && row.mockAt ? "Rubric due in Mock teaching" : blocker ?? (row.mockAt ? "With Gift to decide" : "No mock booked")}</span>;
   };
 
   const item = (entry: (typeof scored)[number]) => {
