@@ -170,4 +170,3 @@ export async function renderCovers(items: PrintItem[]) {
     await browser.close().catch(() => undefined);
   }
 }
-
