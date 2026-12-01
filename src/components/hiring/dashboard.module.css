@@ -76,8 +76,6 @@
 @media (max-width: 719px) { .topbar:not([data-compact]) .subtitle { min-height: 2.9em; } }
 @media (max-width: 374px) { .topbar:not([data-compact]) .subtitle { min-height: 4.35em; } }
 .purpose { margin: 0; padding: 8px 24px 0; color: var(--support); }
-.surface .findCandidate { min-height: 38px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--accent-text); font-weight: 600; }
-.surface .findCandidate:hover { background: var(--tint); }
 .notice { margin-left: auto; color: var(--good); }
 .viewSwitch { display: flex; flex-wrap: wrap; max-width: 100%; gap: 2px; padding: 2px; border-radius: 18px; background: var(--tint); }
 .surface .viewSwitch button { min-height: 44px; padding: 5px 14px; white-space: nowrap; border-radius: 999px; font-weight: 500; color: var(--support); transition: color 150ms, background-color 150ms; }
@@ -919,27 +917,29 @@
 .surface:is([data-offer], [data-prescreen]) .loading { font-size: 14px; }
 @media (max-width: 719px) { .retry.offerRetry, .offerLoadAlert, .surface:is([data-offer], [data-prescreen]) .loading { font-size: 16px; } }
 .surface .alertLink { min-height: 24px; color: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
-/* The Overview's Find candidate sits beside the title, also on a phone. */
-.topbar:has(> .findCandidate) > div:first-child { flex-basis: 14ch; }
-.surface .topbar > .findCandidate { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; }
 /* The worker and clash warnings share one row on a wide screen. */
 .alertRow:empty { display: none; }
 @media (min-width: 720px) {
   .alertRow { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 24px 0; }
   .alertRow > .alert { display: flex; flex: 1 1 280px; flex-wrap: wrap; align-items: center; column-gap: .3em; margin: 0; }
 }
-/* Phone: the Overview's title and find button share one row; other tabs keep their wrapping header. */
-@media (max-width: 719px) {
-  .topbar:has(> .findCandidate) { flex-wrap: nowrap; padding-inline: 16px; }
-  .topbar:has(> .findCandidate) > div:first-child { flex: 1 1 0; }
-}
+/* Find résumé: searches every candidate from every tab. A phone gives it its own full row. */
+.finder { position: relative; flex: 0 1 300px; min-width: 0; }
+.finderIcon { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.surface .finderInput { width: 100%; height: 44px; padding: 0 10px 0 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); font-size: 15px; }
+.finderPanel { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; min-width: 260px; max-height: min(60vh, 420px); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
+.finderStatus { margin: 0; padding: 10px 12px; color: var(--muted); font-size: 14px; }
+.finderList { margin: 0; padding: 4px; list-style: none; }
+.surface .finderRow { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 44px; padding: 6px 8px; border-radius: 6px; text-align: left; }
+.surface .finderRow:hover, .surface .finderRow:focus-visible { background: var(--tint); }
+.finderRow > span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 719px) { .finder { flex-basis: 100%; order: 1; } }
 @media (max-width: 359px) { .topbar .title { font-size: 26px; } .topbar { gap: 8px; } }
 @media (max-width: 760px) { .surface .alertLink { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0; } }
 .topbar .pausedLine { min-height: 0; }
 /* One type family with the Hiring reports (Funnel, ATS): the dashboard title is sans, as their headings are. */
 .topbar:not([data-compact]) .title { font-family: var(--sans); font-size: clamp(1.4rem, 1.9vw, 1.75rem); font-weight: 680; letter-spacing: -.045em; }
 /* Ink, not the app's blue: the Overview's find button and the table's Résumé links. */
-.surface .topbar > .findCandidate, .candidateCell .inlineLink { color: var(--ink); }
 /* The Overview table: its filter chips wrap (no chip past the right edge, 44 px on a phone), and a table wider than
    the screen scrolls inside its own pane with a shadow at the edge that has more columns. (A CSS module scopes ids, so
    the table's id is global here.) */

@@ -456,6 +456,8 @@ export function CandidateInspector({
   command,
   onClose,
   resumeOpen = false,
+  scrollToResume = false,
+  onResumeShown,
   onResumeToggle,
   retentionMonths = 12,
   record,
@@ -479,6 +481,8 @@ export function CandidateInspector({
   command: Command;
   onClose: () => void;
   resumeOpen?: boolean;
+  scrollToResume?: boolean;
+  onResumeShown?: () => void;
   onResumeToggle?: (open: boolean) => void;
   retentionMonths?: number;
 }) {
@@ -490,12 +494,20 @@ export function CandidateInspector({
   const resumeCheck = useResumeCheck(candidate.id, resumeOpen, candidate.resumeState === "available");
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const resumeBox = useRef<HTMLDetailsElement>(null);
+  // The header search asks once to show the résumé. On a wide screen the panel follows the page scroll, so the page moves too.
+  useEffect(() => {
+    if (!scrollToResume) return;
+    resumeBox.current?.scrollIntoView({ block: "start" });
+    onResumeShown?.();
+  }, [scrollToResume, onResumeShown]);
   useEffect(() => {
     // ??= keeps the row button when Strict Mode runs this effect twice.
     // A return from another tab draws the panel again; only a new opening moves the focus.
     if (focused) return;
     opener.current ??= document.activeElement as HTMLElement | null;
     heading.current?.focus();
+    // Opened to read the résumé (a Résumé button or the header search): bring it into view, below the score.
     setFocused(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount, as before
   }, []);
@@ -700,6 +712,7 @@ export function CandidateInspector({
         )}
         <HighSchoolPoints candidate={candidate} max={weights.school} />
         <details
+          ref={resumeBox}
           className={css.sourceText}
           open={resumeOpen}
           onToggle={(e) => {
