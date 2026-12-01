@@ -840,8 +840,7 @@ function AssessmentPanel({
         {!mocks.some((mock) => mock.subject === row.subject && mock.source !== "tracker") && !row.history && (
           <section className={css.inspectorSection}>
             <h3 className={css.inspectorHeading}>Mock: {row.subject}</h3>
-            <p className={css.inspectorText}>No mock result yet.</p>
-            {row.subject && <ResultUpload kind="mock" candidateId={candidate.id} subject={row.subject as Subject} reload={reload} label="Upload rubric" />}
+            <p className={css.inspectorText}>No mock result yet. The head fills the rubric in Mock teaching.</p>
           </section>
         )}
         {mocks.map((mock) => (
