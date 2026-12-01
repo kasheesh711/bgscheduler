@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 
 import { Component, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { Search } from "lucide-react";
+import { CandidateFinder } from "./candidate-finder";
 import { Instrument_Serif } from "next/font/google";
 import { signIn } from "next-auth/react";
 import { isRoleView, nickname } from "@/lib/hiring/role-views";
@@ -315,6 +315,9 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
   const [assessmentVisit, setAssessmentVisit] = useState<string | null>(null);
   // The candidate whose résumé viewer is open. It loads the file only on request.
   const [resumeFor, setResumeFor] = useState<string | null>(null);
+  // The candidate the header search opened: their panel scrolls to the résumé once, then clears this.
+  const [scrollResumeFor, setScrollResumeFor] = useState<string | null>(null);
+  const resumeShown = useCallback(() => setScrollResumeFor(null), []);
   // Stable, so a table row redraws only when its own facts change.
   const openResume = useCallback((id: string) => {
     setSelected(id);
@@ -530,6 +533,13 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       setSelected(id);
       setView("overview");
     });
+  const openFoundResume = (id: string) =>
+    startTransition(() => {
+      setSelected(id);
+      setResumeFor(id);
+      setScrollResumeFor(id);
+      setView("overview");
+    });
   const openEmailLog = (key: string | null) => {
     setMessageKey(key);
     setView("setup");
@@ -663,11 +673,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
           {!role && !giftReview && paused && view !== "overview" && <p className={compactQueue ? css.subtitle : css.mobileStatus}>{paused}</p>}
           {view !== "heads" && !compactQueue && data?.reviewAccess?.hr && <Link className="mt-2 inline-block text-sm underline underline-offset-4" href="/hiring/onboarding">Tutor onboarding and Experts access</Link>}
         </div>
-        {view === "overview" && data && <button type="button" className={css.findCandidate} aria-label="Find candidate" title="Find candidate" onClick={() => {
-          const input = document.getElementById("hiring-candidate-search");
-          input?.focus({ preventScroll: true });
-          input?.scrollIntoView({ block: "center", inline: "nearest" });
-        }}><Search aria-hidden size={18} /></button>}
+        {/* Searches every candidate, not only the table rows (Kevin, 1 Dec 2026). The demo has no server search. */}
+        {!role && !demo && !giftReview && <CandidateFinder onOpen={openFoundResume} />}
         <div role="status" className={css.notice}>
           {/* Rules and setup shows these beside its Save button, where they are in view. */}
           {view === "setup" || prescreen ? "" : notice}
@@ -918,6 +925,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
                 setResumeFor(null);
               }}
               resumeOpen={resumeFor === candidate.id}
+              scrollToResume={scrollResumeFor === candidate.id}
+              onResumeShown={resumeShown}
               onResumeToggle={(open) => setResumeFor(open ? candidate.id : null)}
               retentionMonths={data.config.resumeRetentionMonths}
             />

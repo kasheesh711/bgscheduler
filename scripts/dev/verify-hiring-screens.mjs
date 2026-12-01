@@ -1276,6 +1276,32 @@ try {
       await tab.close();
     }
   });
+  // Also in WebKit: Safari does not focus a clicked button, which once closed the list before the click landed.
+  await check("the header search opens any candidate's résumé from another tab", async () => {
+    const wk = await webkit.launch();
+    try {
+    for (const engine of [context, await wk.newContext({ viewport: { width: 1440, height: 900 } })]) {
+    const tab = await engine.newPage();
+    try {
+      await tab.goto(origin + "/hiring?view=capacity");
+      const finder = tab.getByRole("search", { name: "Find résumé" });
+      await finder.getByRole("searchbox").fill("oraya");
+      await shot(tab, "find-resume-results");
+      await finder.getByRole("button", { name: /Sample Oraya/ }).click();
+      const panel = tab.getByLabel("Candidate Sample Oraya", { exact: true });
+      await panel.waitFor();
+      assert.equal(await panel.locator("details", { hasText: "Original résumé" }).first().evaluate((d) => d.open), true);
+      assert.match(tab.url(), /view=overview/);
+      await shot(tab, "find-resume-open");
+      assert.deepEqual(await tab.evaluate(() => window.posted), []);
+    } finally {
+      await tab.close();
+    }
+    }
+    } finally {
+      await wk.close();
+    }
+  });
   // Only the open tab is mounted (rung 1): what a tab shows must still come back after a change of tab.
   await check("a tab change keeps the table search, the open candidate, the Paper test search and the staged rejection", async () => {
     const tab = await context.newPage();
