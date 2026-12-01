@@ -6,7 +6,6 @@ import { formatInTimeZone } from "date-fns-tz";
 import { AlertTriangle, Check, Clock, Search, X } from "lucide-react";
 import { arrivals, assessmentPaperResults, assessmentRows, bangkokDay, hireBlockers, LANES, laneOf, mockScore, paperCheckIsStale, paperScore, todayPaperTests, type AssessmentRow, type Lane, type PaperScore, type Verdict } from "@/lib/hiring/assessment-view";
 import { demoFetchInstalled } from "@/lib/hiring/demo";
-import { FinalReview, reviewBlocks } from "./final-review";
 import { RUBRIC, sheetFor, rubricItems, rubricTotals, type LevelResult, type MockRubric, type RubricItem, type StressTicks } from "@/lib/hiring/marking-sheet";
 import { STRESS_ELEMENTS } from "@/lib/hiring/rubric-guide";
 import { isDecided, SUBJECTS, ZONE, type Subject } from "@/lib/hiring/model";
@@ -670,8 +669,8 @@ function DecisionBox({ candidate, data, command, busy }: { candidate: HiringCand
         </dl>
       )}
       {email?.error && <p className={css.errorText}>{email.error}</p>}
-      {hasReview ? (data.reviewAccess?.hr || data.reviewAccess?.gift ? <FinalReview key={candidate.id} id={candidate.id}
-        {...reviewBlocks(data.writeGate, data.config, candidate.id)} /> : !sent && <p>Waiting for the final review.</p>) : draft?.decision === "reject" && !sent ? (
+      {/* The hire review is Gift's screen; only the reject email stays here (Kevin, 1 Dec 2026). */}
+      {hasReview ? !sent && <p className={css.inspectorText}>With Gift for the final review.</p> : draft?.decision === "reject" && !sent ? (
         <DraftEditor key={draft.id} draft={draft} to={candidate.email} data={data} command={command} busy={busy} />
       ) : !sent && (
         <>
@@ -840,8 +839,7 @@ function AssessmentPanel({
         {!mocks.some((mock) => mock.subject === row.subject && mock.source !== "tracker") && !row.history && (
           <section className={css.inspectorSection}>
             <h3 className={css.inspectorHeading}>Mock: {row.subject}</h3>
-            <p className={css.inspectorText}>No mock result yet.</p>
-            {row.subject && <ResultUpload kind="mock" candidateId={candidate.id} subject={row.subject as Subject} reload={reload} label="Upload rubric" />}
+            <p className={css.inspectorText}>No mock result yet. The head fills the rubric in Mock teaching.</p>
           </section>
         )}
         {mocks.map((mock) => (
@@ -932,8 +930,7 @@ const LANE_TITLE: Record<Exclude<Lane, "upcoming" | "finished">, string> = {
   late_scan: "Overdue scans · mock time passed",
   scan: "Overdue scans · mock still ahead",
   check: "Marks to check",
-  rubric: "Overdue mock rubrics",
-  decide: "Ready to decide",
+  reject: "Paper not passed · send rejection",
   waiting: "Waiting on others",
 };
 const RECENT_RESULTS = 5;
@@ -1056,11 +1053,15 @@ export function AssessmentScreen({
   const rowPapers = (row: AssessmentRow) => (papers.get(row.candidateId) ?? []).filter((paper) => row.history || paper.source !== "tracker");
   // A person can hold a mock in another subject. A history row has no subject of its own to match.
   const rowMocks = (row: AssessmentRow) => (mocks.get(row.candidateId) ?? []).filter((mock) => row.history || (mock.subject === row.subject && mock.source !== "tracker"));
+  // Newest head decision first, as DecisionBox reads it.
+  const headHire = (id: string) => data.headDecisions.find((d) => d.candidateId === id)?.decision === "hire";
   const scored = rows
     .filter((row) => !head || row.headKey === head)
     .map((row) => {
       const ps = rowPapers(row).map((paper) => ({ paper, score: paperScore(paper, data.config, checkOf(paper, data.paperChecks)) }));
-      const lane = laneOf(row, papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], ps.map((p) => p.score.verdict), decided.has(row.candidateId), now, !!names.get(row.candidateId)?.paperWaiver);
+      const found = laneOf(row, papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], ps.map((p) => p.score.verdict), decided.has(row.candidateId), now, !!names.get(row.candidateId)?.paperWaiver);
+      // A head's hire sends the person to Gift, so the panel shows no reject form.
+      const lane = found === "reject" && headHire(row.candidateId) ? "waiting" : found;
       return { row, ps, ms: rowMocks(row), lane };
     });
   const lanes = LANES.filter((lane): lane is Exclude<Lane, "upcoming" | "finished"> => lane !== "upcoming" && lane !== "finished")
@@ -1087,9 +1088,8 @@ export function AssessmentScreen({
   const action = ({ row, lane, ps }: (typeof scored)[number]) => {
     const subject = row.subject as Subject;
     if (lane === "scan" || lane === "late_scan") return <span className={lane === "late_scan" ? a.urgent : undefined}><ResultUpload kind="paper" candidateId={row.candidateId} subject={subject} reload={reload} label="Upload paper scan" /></span>;
-    if (lane === "rubric") return <ResultUpload kind="mock" candidateId={row.candidateId} subject={subject} reload={reload} label="Upload rubric" />;
+    if (lane === "reject") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>Send rejection</button>;
     if (lane === "check") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>Check marks</button>;
-    if (lane === "decide") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>{ps.some((p) => p.score.verdict === "fail") && !ps.some((p) => p.score.verdict === "pass") ? "Make decision" : "Review for hire"}</button>;
     if (lane === "finished") {
       const sent = data.decisions.find((d) => d.candidateId === row.candidateId && d.status === "sent");
       const draft = data.decisions.find((d) => d.candidateId === row.candidateId && d.status === "draft");
@@ -1101,7 +1101,7 @@ export function AssessmentScreen({
     if (row.mockAt && row.mockAt > now) return <span className={a.quiet}>Mock {when(row.mockAt)}</span>;
     // After the mock, say what still stops the decision.
     const blocker = hireBlockers(papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], !!names.get(row.candidateId)?.paperWaiver)[0];
-    return <span className={a.quiet}>{blocker ?? (row.mockAt ? "Nothing left to do" : "No mock booked")}</span>;
+    return <span className={a.quiet}>{blocker === "No mock result yet." && row.mockAt ? "Rubric due in Mock teaching" : blocker ?? (!row.mockAt ? "No mock booked" : headHire(row.candidateId) ? "With Gift for the final review" : "Head decides in Mock teaching")}</span>;
   };
 
   const item = (entry: (typeof scored)[number]) => {
