@@ -23,7 +23,7 @@ import { handleProgressGroupCommand } from "@/lib/line/progress-reminders";
 import { createHmac } from "node:crypto";
 import { saveBriefDecision } from "../decisions";
 import { clearResultCheck, submitPaperCheck } from "../marking";
-import { afterPaperCounted, paperCheckView } from "../paper-check";
+import { afterPaperCounted, paperCheckPath, paperCheckView } from "../paper-check";
 import {
   bookInterview,
   bookContract,
@@ -1037,8 +1037,8 @@ describe("hiring workflow persistence", () => {
       // A second call finds no mock.
       expect(await inGap(unchecked.id)).toBe(false);
     });
-    it("a near miss goes to the head for a check, the head's marks decide, and a clear fail gets the rejection email at once", async () => {
-      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 80 }, { subject: "Mathematics", level: "IGCSE / GCSE", percent: 80 }] });
+    it("a fail below the pass mark gets the rejection email at once, and a pass tells the recruitment group (Kevin, 1 Dec 2026)", async () => {
+      await setVisit({ recruitmentLineGroupId: "C" + "1".repeat(32), paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 80 }, { subject: "Mathematics", level: "IGCSE / GCSE", percent: 80 }] });
       const real = await vi.importActual<typeof import("../availability")>("../availability");
       vi.mocked(availableSlots).mockImplementation((...args) => real.availableSlots(...args));
       const graded = async (score: number) => {
@@ -1051,7 +1051,8 @@ describe("hiring workflow persistence", () => {
         return { row, result };
       };
       const mockOf = async (id: string) => (await db.select().from(s.hiringBookings).where(and(eq(s.hiringBookings.candidateId, id), eq(s.hiringBookings.kind, "mock"))))[0];
-      const notices = (resultId: string) => db.select().from(s.hiringRecruitmentDeliveries).where(eq(s.hiringRecruitmentDeliveries.key, `paper-check:${resultId}:0000`));
+      // Mock booked and cancelled notices also go to the group; these checks are about the paper notices only.
+      const notices = async () => (await db.select().from(s.hiringRecruitmentDeliveries)).filter((n) => n.notice.startsWith("paper"));
       const rejection = async (id: string) => (await jobsOf(id)).find((job) => job.payload.workflowStage === "rejected");
       const gap = () => vi.setSystemTime(new Date("2026-11-02T05:05:00Z"));
       // One visit slot: each case frees it before the next books.
@@ -1060,94 +1061,54 @@ describe("hiring workflow persistence", () => {
         const open = (await rowsOf(id)).filter((b) => b.status === "confirmed");
         if (open.length) await endVisit(db, open, "cancelled", new Date(), false);
       };
+      // 75%: no head check any more. The mock goes and the styled email is queued at once; no LINE notice.
       const near = await graded(7.5);
       gap();
-      // 75%: the head checks first. The mock stays, and nothing goes to the candidate.
-      expect((await afterPaperCounted(db, near.row.id, "Mathematics", "ai")).outcome).toBe("check");
-      expect((await afterPaperCounted(db, near.row.id, "Mathematics", "ai")).outcome).toBe("check");
-      const [notice, ...more] = await notices(near.result.id);
+      expect((await afterPaperCounted(db, near.row.id, "Mathematics", "ai")).outcome).toBe("rejected");
+      expect((await mockOf(near.row.id)).status).toBe("cancelled");
+      const nearEmail = String((await rejection(near.row.id))!.payload.text);
+      expect(nearEmail).not.toContain("second time");
+      expect(nearEmail).toContain("We cancelled your mock teaching booking");
+      expect(await notices()).toHaveLength(0);
+      // A second run does not send the email again.
+      expect((await afterPaperCounted(db, near.row.id, "Mathematics", "ai")).outcome).toBe("none");
+      expect((await jobsOf(near.row.id)).filter((job) => job.payload.workflowStage === "rejected")).toHaveLength(1);
+      await free(near.row.id);
+      // 80%: a pass. The mock stays and the recruitment group hears once.
+      const passed = await graded(8);
+      gap();
+      expect((await afterPaperCounted(db, passed.row.id, "Mathematics", "ai")).outcome).toBe("none");
+      expect((await afterPaperCounted(db, passed.row.id, "Mathematics", "ai")).outcome).toBe("none");
+      expect((await mockOf(passed.row.id)).status).toBe("confirmed");
+      expect(await rejection(passed.row.id)).toBeUndefined();
+      const [notice, ...more] = await notices();
       expect(more).toHaveLength(0);
-      expect(notice.groupId).toBe("group");
-      expect(notice.message).toContain("AI score 75% · pass mark 80%");
-      // PostgreSQL timestamps the audit rows independently of the simulated booking clock.
-      const auditTime = async (action:string) => {
-        const [entry] = await db.select({at:s.hiringAudit.createdAt}).from(s.hiringAudit)
-          .where(and(eq(s.hiringAudit.candidateId,near.row.id),eq(s.hiringAudit.action,action)));
-        return entry.at;
-      };
-      const waiting = await currentFunnel(db, await auditTime("paper-check-requested"));
-      expect(waiting.rows.find(p=>p.id===near.row.id)?.stage).toBe("Human review");
-      expect(waiting.journeys.find(p=>p.id===near.row.id)?.reached).not.toContain("Interview");
-      expect((await mockOf(near.row.id)).status).toBe("confirmed");
-      expect(await rejection(near.row.id)).toBeUndefined();
-      const token = notice.message.match(/\/hiring\/paper-check\/([\w.-]+)/)![1];
+      expect(notice).toMatchObject({ key: `paper-passed:${passed.result.id}:0000`, groupId: "C" + "1".repeat(32), notice: "paper_passed" });
+      expect(notice.message).toMatch(/^✅ Paper PASSED · 80%\n.+ · Mathematics\nMock teaching: Tue 3 Nov, 11:00$/);
+      await free(passed.row.id);
+      // A head check requested before 1 Dec still finishes through its link, and the head's pass is announced.
+      const old = await graded(7.5);
+      gap();
+      await db.insert(s.hiringAudit).values({ actor: "ai", action: "paper-check-requested", candidateId: old.row.id,
+        detail: { resultId: old.result.id, subject: "Mathematics", head: "Peat", percent: 75, line: true } });
+      // A mark change while the old check waits does not reject.
+      expect((await afterPaperCounted(db, old.row.id, "Mathematics", "staff")).outcome).toBe("none");
+      expect((await mockOf(old.row.id)).status).toBe("confirmed");
+      expect(await rejection(old.row.id)).toBeUndefined();
+      const token = paperCheckPath(old.result.id, new Date()).split("/").at(-1)!;
       const view = await paperCheckView(token, db);
       expect(view).toMatchObject({ open: true, head: "Peat", aiPercent: 75, passMark: 80, done: null });
-      await expect(submitPaperCheck(token, { updatedAt: view.updatedAt, marks: {}, comment: "" }, db)).rejects.toThrow(/question 0, 1/);
-      // The head's 80% is a pass: on to mock teaching.
       expect((await submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "0": 8, "1": 8 }, comment: "Fair." }, db)).outcome).toBe("passed");
-      expect((await mockOf(near.row.id)).status).toBe("confirmed");
-      expect((await read(near.row.id)).stage).toBe("onsite_booked");
-      const checked = await currentFunnel(db, await auditTime("paper-check-done"));
-      expect(checked.journeys.find(p=>p.id===near.row.id)).toMatchObject({
-        reached:expect.arrayContaining(["Test","Human review","Interview"]), reviews:[{initial:75,final:80,passed:true}],
-      });
-      expect(await rejection(near.row.id)).toBeUndefined();
-      expect((await paperCheckView(token, db)).done).toEqual({ passed: true, percent: 80, head: "Peat", override: null });
-      await expect(submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "0": 8, "1": 8 }, comment: "" }, db)).rejects.toThrow(/already recorded/);
-      await free(near.row.id);
-      const confirmed = await graded(7.2);
-      gap();
-      // 72%: the head keeps it below the pass mark, so the mock goes and the styled email is queued.
-      await afterPaperCounted(db, confirmed.row.id, "Mathematics", "ai");
-      const [second] = await notices(confirmed.result.id);
-      const token2 = second.message.match(/\/hiring\/paper-check\/([\w.-]+)/)![1];
-      const view2 = await paperCheckView(token2, db);
-      expect((await submitPaperCheck(token2, { updatedAt: view2.updatedAt, marks: { "0": 8, "1": 7 }, comment: "" }, db)).outcome).toBe("rejected");
-      expect((await mockOf(confirmed.row.id)).status).toBe("cancelled");
-      expect((await read(confirmed.row.id)).stage).toBe("rejected");
-      const email = await rejection(confirmed.row.id);
-      expect(email!.payload.subject).toBe("Your BeGifted test result");
-      expect(String(email!.payload.text)).toContain("checked it a second time");
-      expect(String(email!.payload.html)).toContain("Your test result");
-      await free(confirmed.row.id);
-      // 70%: the head passes it anyway with a reason (Kevin, 25 Nov 2026). The mock stays; a later run does not reject.
-      const kept = await graded(7.5);
-      gap();
-      await afterPaperCounted(db, kept.row.id, "Mathematics", "ai");
-      const token3 = (await notices(kept.result.id))[0].message.match(/\/hiring\/paper-check\/([\w.-]+)/)![1];
-      const view3 = await paperCheckView(token3, db);
-      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "0": 8, "1": 7 }, comment: "", override: "Great." }, db)).rejects.toThrow(/at least 20/);
-      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "0": 8, "1": 6.5 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).rejects.toThrow(/only from 70%/);
-      await expect(submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "0": 8, "1": 8 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).rejects.toThrow(/only from 70%/);
-      expect((await submitPaperCheck(token3, { updatedAt: view3.updatedAt, marks: { "0": 8, "1": 7 }, comment: "", override: "Clean algorithms and pseudocode." }, db)).outcome).toBe("passed");
-      expect((await paperCheckView(token3, db)).done).toEqual({ passed: true, percent: 70, head: "Peat", override: "Clean algorithms and pseudocode." });
-      expect((await mockOf(kept.row.id)).status).toBe("confirmed");
-      expect((await afterPaperCounted(db, kept.row.id, "Mathematics", "ai")).outcome).toBe("none");
-      expect((await read(kept.row.id)).stage).toBe("onsite_booked");
-      expect(await rejection(kept.row.id)).toBeUndefined();
-      await free(kept.row.id);
-      const low = await graded(5);
-      gap();
-      // 50%: no check. Rejected at once.
-      expect((await afterPaperCounted(db, low.row.id, "Mathematics", "ai")).outcome).toBe("rejected");
-      expect(await notices(low.result.id)).toHaveLength(0);
-      expect((await mockOf(low.row.id)).status).toBe("cancelled");
-      const lowEmail = String((await rejection(low.row.id))!.payload.text);
-      expect(lowEmail).not.toContain("second time");
-      expect(lowEmail).toContain("We cancelled your mock teaching booking");
-      // A second run does not send the email again.
-      expect((await afterPaperCounted(db, low.row.id, "Mathematics", "ai")).outcome).toBe("none");
-      expect((await jobsOf(low.row.id)).filter((job) => job.payload.workflowStage === "rejected")).toHaveLength(1);
-      // A clear fail in one subject does not reject while another subject waits for its head's check.
-      await free(low.row.id);
-      await setVisit({ paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 80 }, ...["Mathematics", "Physics"].map((subject) => ({ subject, level: "IGCSE / GCSE", percent: 80 }))] as never });
+      expect((await mockOf(old.row.id)).status).toBe("confirmed");
+      expect((await notices()).filter((n) => n.key === `paper-passed:${old.result.id}:0000`)).toHaveLength(1);
+      await free(old.row.id);
+      // A clear fail in one subject does not reject while another subject passed.
+      await setVisit({ recruitmentLineGroupId: "C" + "1".repeat(32), paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 80 }, ...["Mathematics", "Physics"].map((subject) => ({ subject, level: "IGCSE / GCSE", percent: 80 }))] as never });
       const two = await graded(4);
       await db.insert(s.hiringPaperResults).values({ candidateId: two.row.id, subject: "Physics", source: "person", status: "done", updatedAt: now, marks: { comment: "", missingPages: null, questions: [
-        { id: "1", level: "IGCSE / GCSE" as const, attempted: true, readable: true, marks: 7.5, max: 10, reason: "Marked." },
+        { id: "1", level: "IGCSE / GCSE" as const, attempted: true, readable: true, marks: 8, max: 10, reason: "Marked." },
       ] } });
       gap();
-      expect((await afterPaperCounted(db, two.row.id, "Physics", "ai")).outcome).toBe("check");
       expect((await afterPaperCounted(db, two.row.id, "Mathematics", "ai")).outcome).toBe("held");
       expect(await rejection(two.row.id)).toBeUndefined();
       vi.setSystemTime(now);

@@ -36,7 +36,7 @@ import {
 import { AWAITING_CALL, profileGate } from "./insights";
 import { audit, briefLink, candidateById, hasBookedCall, RESUME_ATTACHED, RESUME_NOT_ATTACHED, prestigeCatalogHash, settings, sourceHash } from "./service";
 import { callInviteSentAt, cancelOrphanCalls, formSentAt, releaseCallInvites, releaseQueues, remindCallInvites, replyCheck, runFollowUps } from "./queue";
-import { contactLine, deliverRecruitment, lineSlot, lineWhen, lineWho, queueRecruitmentInvitation } from "./recruitment";
+import { contactLine, deliverRecruitment, lineSlot, lineWhen, lineWho } from "./recruitment";
 import { deliverCalendar, type VisitHead } from "./google";
 import { hiringEmailHtmlFromText } from "./email";
 import { resumeAttachment } from "./resume-files";
@@ -731,12 +731,8 @@ export async function deliverOutbox(
           }
         }
       }
-      const sentAt = new Date();
-      await withDatabaseTransaction(db, async tx => {
-        await tx.update(s.hiringOutbox).set({ status: "sent", receipt, sentAt, leaseUntil: null, error: null })
-          .where(eq(s.hiringOutbox.id, job.id));
-        await queueRecruitmentInvitation(tx, job, candidate, sentAt);
-      });
+      await db.update(s.hiringOutbox).set({ status: "sent", receipt, sentAt: new Date(), leaseUntil: null, error: null })
+        .where(eq(s.hiringOutbox.id, job.id));
       sent++;
     } catch (error) {
       const rejected =

@@ -4,15 +4,12 @@ import { startTestDb, stopTestDb } from "@/tests/integration/db-helper";
 import type { Database } from "@/lib/db";
 import * as s from "@/lib/db/schema";
 import { configSchema } from "../model";
-import { deliverRecruitment, queueRecruitmentDailyCalls, queueRecruitmentMockClashes, queueRecruitmentForm, queueRecruitmentMock, queueRecruitmentWeekly, receiveRecruitmentSetup } from "../recruitment";
+import { deliverRecruitment, queueRecruitmentMock, receiveRecruitmentSetup } from "../recruitment";
 import { fetchLineGroupSummary, pushLineTextMessage, replyLineMessage } from "@/lib/line/client";
 import { deliverOutbox } from "../worker";
 import { createOutboundEmailSender } from "@/lib/email/outbound";
-import { queueRecruitmentInvitation } from "../recruitment";
 import { endVisit } from "../service";
 
-vi.mock("../head-schedule", async (load) => ({ ...(await load<typeof import("../head-schedule")>()), visitClashes: vi.fn() }));
-import { visitClashes } from "../head-schedule";
 vi.mock("@/lib/email/outbound", () => ({ createOutboundEmailSender: vi.fn() }));
 vi.mock("@/lib/line/client", () => ({
   fetchLineGroupSummary: vi.fn(), pushLineTextMessage: vi.fn(), replyLineMessage: vi.fn(),
@@ -88,55 +85,9 @@ it("retries with the same key and stops uncertain sends after the retry window",
   expect(await deliverRecruitment(db, new Date())).toBe(0);
   expect((await db.select().from(s.hiringRecruitmentDeliveries).where(eq(s.hiringRecruitmentDeliveries.notice, "moved")))[0].status).toBe("uncertain");
 });
-it("reports only initial sent invitations in the prior week and confirmed mocks this week", async () => {
-  for (const [name, status, suffix, sentAt] of [
-    ["Included", "sent", "pre-screen", "2026-11-09T00:00:00+07:00"],
-    ["Reminder", "sent", "pre-screen-reminder", "2026-11-10T10:00:00+07:00"],
-    ["Failed", "failed", "pre-screen", "2026-11-10T10:00:00+07:00"],
-    ["Uncertain", "uncertain", "pre-screen", "2026-11-10T10:00:00+07:00"],
-    ["Too late", "sent", "pre-screen", "2026-11-16T00:00:00+07:00"],
-  ] as const) {
-    const c = await candidate(name);
-    await db.insert(s.hiringOutbox).values({ candidateId: c.id, key: `${c.id}:${suffix}`, kind: "email", payload: {}, status, sentAt: new Date(sentAt) });
-  }
-  await mock();
-  expect(await queueRecruitmentWeekly(db, now)).toBe(true); expect(await queueRecruitmentWeekly(db, now)).toBe(false);
-  const [row] = await db.select().from(s.hiringRecruitmentDeliveries);
-  expect(row.message).toContain("• Included · Mathematics"); expect(row.message).toContain("Mocks this week (1)");
-  for (const excluded of ["Reminder", "Failed", "Uncertain", "Too late"]) expect(row.message).not.toContain(excluded);
-});
-it("queues one Bangkok morning digest with only confirmed calls that day", async () => {
-  expect(await queueRecruitmentDailyCalls(db, now)).toBe(false);
-  for (const [name, status, start] of [
-    ["First", "confirmed", "2026-11-16T02:00:00Z"],
-    ["Later", "confirmed", "2026-11-16T03:00:00Z"],
-    ["Cancelled", "cancelled", "2026-11-16T04:00:00Z"],
-    ["Tomorrow", "confirmed", "2026-11-17T02:00:00Z"],
-  ] as const) {
-    const c = await candidate(name);
-    await db.insert(s.hiringBookings).values({
-      candidateId: c.id, kind: "call", interviewerKey: "hr-call", status, subjects: ["Mathematics"],
-      calendarOwner: "owner@example.com", interviewerEmail: "hr@example.com", startTime: new Date(start),
-      endTime: new Date(Date.parse(start) + 15 * 60000), evidence: {},
-    });
-  }
-  expect(await queueRecruitmentDailyCalls(db, new Date("2026-11-16T01:58:59Z"))).toBe(false);
-  expect(await queueRecruitmentDailyCalls(db, now)).toBe(true);
-  expect(await queueRecruitmentDailyCalls(db, now)).toBe(false);
-  const [row] = await db.select().from(s.hiringRecruitmentDeliveries);
-  expect(row).toMatchObject({ groupId, message: expect.stringContaining("09:00 First\n10:00 Later") });
-  expect(row.message).toContain("/hiring?view=hr");
-  expect(row.message).not.toMatch(/Cancelled|Tomorrow|@example/);
-  await db.update(s.hiringRecruitmentDeliveries).set({ nextAttemptAt: now }).where(eq(s.hiringRecruitmentDeliveries.id, row.id));
-  expect(await deliverRecruitment(db, new Date("2026-11-17T00:00:00+07:00"))).toBe(0);
-  expect((await db.select().from(s.hiringRecruitmentDeliveries))[0].status).toBe("cancelled");
-  expect(pushLineTextMessage).not.toHaveBeenCalled();
-});
-it("shows None for empty sections and sends nothing when paused or the group changes", async () => {
-  await queueRecruitmentWeekly(db, now);
+it("sends nothing when paused or the group changes", async () => {
+  await queueRecruitmentMock(db, await mock(), "booked");
   await due();
-  const [row] = await db.select().from(s.hiringRecruitmentDeliveries);
-  expect(row.message.match(/None/g)).toHaveLength(2);
   await db.update(s.hiringSettings).set({ config: { ...config, deliveryEnabled: false } });
   expect(await deliverRecruitment(db)).toBe(0);
   await db.update(s.hiringSettings).set({ config: { ...config, recruitmentLineGroupId: "C" + "3".repeat(32) } });
@@ -145,7 +96,7 @@ it("shows None for empty sections and sends nothing when paused or the group cha
   expect((await db.select().from(s.hiringRecruitmentDeliveries))[0].status).toBe("cancelled");
 });
 
-it("announces an invitation only after Gmail accepts it, once across delivery retries", async () => {
+it("sends the mock invite email with no recruitment group notice (Kevin, 1 Dec 2026)", async () => {
   const c = await candidate();
   await db.update(s.hiringCandidates).set({ stage: "paper_passed", paperPassedSubjects: ["Mathematics"] }).where(eq(s.hiringCandidates.id, c.id));
   await db.insert(s.hiringOutbox).values({ candidateId: c.id, key: `${c.id}:mock-invite`, kind: "email",
@@ -161,62 +112,36 @@ it("announces an invitation only after Gmail accepts it, once across delivery re
   send.mockResolvedValue({ id: "gmail-receipt" });
   await deliverOutbox(db, config);
   await deliverOutbox(db, config);
-  const notices = await db.select().from(s.hiringRecruitmentDeliveries);
-  expect(notices).toHaveLength(1);
-  expect(notices[0]).toMatchObject({ notice: "invite_sent", message: expect.stringContaining("✉️ Mock invite sent") });
-  expect(notices[0].message).toContain("\ncandidate@example.com");
+  expect(await db.select().from(s.hiringRecruitmentDeliveries)).toHaveLength(0);
   expect((await db.select().from(s.hiringOutbox))[0].status).toBe("sent");
   expect(send).toHaveBeenCalledTimes(2);
 });
-it("puts the email and the phone in the form notice, or says that none is recorded", async () => {
-  const withPhone = await candidate("With");
-  await queueRecruitmentForm(db, { ...withPhone, phone: "+66812345678" }, now);
-  await queueRecruitmentForm(db, await candidate("Without", null), now);
-  const messages = (await db.select().from(s.hiringRecruitmentDeliveries)).map(row => row.message);
-  expect(messages).toContainEqual(expect.stringMatching(/^📝 Form completed · .+\nWith · Mathematics\nwith@example\.com · \+66812345678$/));
-  expect(messages).toContainEqual(expect.stringContaining("Without · Mathematics\nNo email or phone recorded"));
-});
-it("announces mock invitations only: no paper test invite, reminder or booking confirmation", async () => {
+it("queues no notice for an HR call", async () => {
   const c = await candidate();
-  c.paperPassedSubjects = ["Mathematics"];
-  for (const [key, workflowStage, bookingId] of [
-    ["tracker-mock:hash", "paper_passed", null],
-    ["visit-invite", "onsite_invited", null],
-    ["visit-reminder:1", "onsite_invited", null],
-    ["booking-confirmation", undefined, "00000000-0000-4000-8000-000000000001"],
-    ["pre-screen", "pre_screen", null],
-  ] as const) {
-    await queueRecruitmentInvitation(db, { id: key, key: `${c.id}:${key}`, kind: "email", payload: { workflowStage }, bookingId }, c, now);
-  }
-  const notices = await db.select().from(s.hiringRecruitmentDeliveries);
-  expect(notices).toHaveLength(1);
-  expect(notices[0].message).toContain("Mathematics");
-});
-
-it("queues one morning clash warning only when a booked mock clashes or cannot be checked", async () => {
-  const clashing = await mock();
-  vi.mocked(visitClashes).mockResolvedValue({ candidateIds: [], bookingIds: [], stale: false });
-  expect(await queueRecruitmentMockClashes(db, now)).toBe(false);
+  const [call] = await db.insert(s.hiringBookings).values({ candidateId: c.id, kind: "call", interviewerKey: "hr-call", subjects: ["Mathematics"],
+    calendarOwner: "owner@example.com", interviewerEmail: "hr@example.com", startTime: new Date("2026-11-17T10:00:00+07:00"),
+    endTime: new Date("2026-11-17T10:15:00+07:00"), evidence: {} }).returning();
+  await queueRecruitmentMock(db, call, "booked");
   expect(await db.select().from(s.hiringRecruitmentDeliveries)).toHaveLength(0);
-  vi.mocked(visitClashes).mockResolvedValue({ candidateIds: [clashing.candidateId], bookingIds: [clashing.id], stale: false });
-  expect(await queueRecruitmentMockClashes(db, new Date("2026-11-16T01:58:59Z"))).toBe(false);
-  expect(await queueRecruitmentMockClashes(db, now)).toBe(true);
-  expect(await queueRecruitmentMockClashes(db, now)).toBe(false);
-  expect(vi.mocked(visitClashes).mock.calls[0][1]).toEqual([expect.objectContaining({ candidateId: clashing.candidateId, kind: "mock" })]);
-  const [row] = await db.select().from(s.hiringRecruitmentDeliveries);
-  expect(row).toMatchObject({ groupId, notice: "mock-clashes", key: "mock-clashes:2026-11-16:0000" });
-  expect(row.message).toContain("Mock teaching clashes with Wise (1)\n• Tue 17 Nov, 10:00–11:00 · Candidate · Mathematics · Head: Peat");
-  expect(row.message).not.toContain("could not be checked");
-  // A stale check with no clash still warns, so a missed clash is never silent.
-  await db.execute(sql`truncate hiring_recruitment_deliveries`);
-  vi.mocked(visitClashes).mockResolvedValue({ candidateIds: [], bookingIds: [], stale: true });
-  expect(await queueRecruitmentMockClashes(db, now)).toBe(true);
-  const [stale] = await db.select().from(s.hiringRecruitmentDeliveries);
-  expect(stale.message).toContain("could not be checked");
-  expect(stale.message).not.toContain("clashes with Wise");
-  // Yesterday's warning is not sent late. The row is due now (the database default is the real clock).
-  await db.update(s.hiringRecruitmentDeliveries).set({ nextAttemptAt: now }).where(eq(s.hiringRecruitmentDeliveries.id, stale.id));
-  expect(await deliverRecruitment(db, new Date("2026-11-17T09:00:00+07:00"))).toBe(0);
+});
+it("cancels a stopped kind queued before 1 Dec 2026, and a pass notice once the candidate is rejected", async () => {
+  const c = await candidate();
+  const [result] = await db.insert(s.hiringPaperResults).values({ candidateId: c.id, subject: "Mathematics", source: "person", status: "done" }).returning();
+  await db.insert(s.hiringRecruitmentDeliveries).values([
+    { key: `form-completed:${c.id}:0000`, groupId, message: "📝 Form completed", notice: "form_completed" },
+    { key: `paper-passed:${result.id}:0000`, groupId, message: "✅ Paper PASSED", notice: "paper_passed" },
+  ]);
+  await db.update(s.hiringCandidates).set({ stage: "rejected" }).where(eq(s.hiringCandidates.id, c.id));
+  await due();
+  expect(await deliverRecruitment(db)).toBe(0);
   expect(pushLineTextMessage).not.toHaveBeenCalled();
-  expect((await db.select().from(s.hiringRecruitmentDeliveries))[0]).toMatchObject({ status: "cancelled", error: expect.stringContaining("clash warning") });
+  const rows = await db.select().from(s.hiringRecruitmentDeliveries);
+  expect(rows.map((r) => [r.notice, r.status, r.error]).sort()).toEqual([
+    ["form_completed", "cancelled", "This notice is no longer sent (1 Dec 2026)."],
+    ["paper_passed", "cancelled", "The paper result changed."],
+  ]);
+  // A pass that still stands goes out.
+  await db.update(s.hiringCandidates).set({ stage: "onsite_booked" }).where(eq(s.hiringCandidates.id, c.id));
+  await db.update(s.hiringRecruitmentDeliveries).set({ status: "pending", error: null }).where(eq(s.hiringRecruitmentDeliveries.notice, "paper_passed"));
+  expect(await deliverRecruitment(db)).toBe(1);
 });

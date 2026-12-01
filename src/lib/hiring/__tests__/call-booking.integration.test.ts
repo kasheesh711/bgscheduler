@@ -4,8 +4,8 @@ import { ZodError } from "zod";
 import { startTestDb, stopTestDb } from "@/tests/integration/db-helper";
 import { type Database } from "@/lib/db";
 import * as s from "@/lib/db/schema";
-import { configSchema, HiringError, HR_CALENDAR, HR_CALL_KEY, RESUME_TYPES, type HiringConfig } from "../model";
-import { bookCall, bookingView, briefCandidateId, briefView, callCalendarState, callView, dashboard, reviewCandidate, visitView } from "../service";
+import { configSchema, HiringError, HR_CALENDAR, HR_CALL_KEY, type HiringConfig } from "../model";
+import { bookCall, bookingView, callCalendarState, callView, dashboard, reviewCandidate, visitView } from "../service";
 import { callQueue, cancelOrphanCalls, readLimitUsage, recordCall, releaseCallInvites, releaseQueues, remindCallInvites } from "../queue";
 import { observeSeekState } from "../sources";
 import { googleConnectionStatus, readHrBusy } from "../google";
@@ -322,42 +322,12 @@ describe("booking a call", () => {
     expect(await callView(link(a.id), db)).toMatchObject({ canMove: false, slots: [] });
   });
 
-  it("tells the recruitment group about a booked and a moved call, with the number HR will call", async () => {
-    const noGroup = await seed();
-    await book(noGroup.id, FRIDAY);
-    expect(await db.select().from(s.hiringRecruitmentDeliveries)).toEqual([]);
+  it("tells the recruitment group nothing about a booked or moved call (Kevin, 1 Dec 2026)", async () => {
     await setConfig({ recruitmentLineGroupId: "C" + "1".repeat(32) });
     const a = await seed();
-    const first = await book(a.id);
-    // A retry of the same time queues nothing new.
     await book(a.id);
-    const moved = await book(a.id, QUARTER, { move: true });
-    const rows = (await db.select().from(s.hiringRecruitmentDeliveries)).sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime() || x.key.localeCompare(y.key));
-    expect(rows.map((row) => [row.key, row.notice, row.bookingId])).toEqual([
-      [`call:${first.id}:booked:0000`, "booked", first.id],
-      [`call:${moved.id}:moved:0000`, "moved", moved.id],
-    ]);
-    expect(rows[0].message).toBe(
-      `📞 HR call booked\n${a.name} · Mathematics\nThu 5 Nov, 14:00–14:30 · Google Meet\n${a.email} · +66812345678\nRésumé: no file. See the Hiring page.`,
-    );
-    expect(rows[1].message).toContain("📞 HR call moved");
-    expect(rows[1].message).toContain("· Google Meet\nOld time (cancelled): Thu 5 Nov, 14:00\n");
-  });
-
-  it("links the stored résumé in the call notice, and the link ends with the call", async () => {
-    await setConfig({ recruitmentLineGroupId: "C" + "1".repeat(32) });
-    const a = await seed();
-    await db.update(s.hiringCandidates).set({ resumePath: `hiring-resumes/${a.id}/${"a".repeat(64)}.pdf`, resumeType: RESUME_TYPES.pdf }).where(eq(s.hiringCandidates.id, a.id));
-    const call = await book(a.id);
-    const [row] = await db.select().from(s.hiringRecruitmentDeliveries);
-    const token = /\/api\/hiring\/brief\/([^/\s]+)\/resume$/.exec(row.message)?.[1];
-    expect(token).toBeTruthy();
-    expect(await briefCandidateId(token!, db)).toBe(a.id);
-    // The interviewer page stays for mocks only.
-    await expect(briefView(token!, db)).rejects.toMatchObject({ status: 404 });
-    await recordCall(a.id, "good", hr, db);
-    expect((await callsOf(a.id))[0]).toMatchObject({ id: call.id, status: "cancelled" });
-    await expect(briefCandidateId(token!, db)).rejects.toMatchObject({ status: 404 });
+    await book(a.id, QUARTER, { move: true });
+    expect(await db.select().from(s.hiringRecruitmentDeliveries)).toEqual([]);
   });
 
   it("fails closed at confirm: no calendar read, a time gone from the calendar, a bad phone number, a wrong link", async () => {

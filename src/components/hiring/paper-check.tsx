@@ -12,15 +12,14 @@ import b from "./brief.module.css";
 import k from "./paper-check.module.css";
 
 type View = Awaited<ReturnType<typeof paperCheckView>>;
-type Outcome = "passed" | "rejected" | "held" | "none" | "check";
+type Outcome = "passed" | "rejected" | "held" | "none";
 
 /** After a save: the result, then what was sent and to whom. */
 const RESULT: Record<Outcome, [result: string, sent: string]> = {
-  passed: ["Marks saved. Pass.", "The candidate goes on to mock teaching. Admin is told in LINE."],
+  passed: ["Marks saved. Pass.", "The candidate goes on to mock teaching. The recruitment group is told in LINE."],
   rejected: ["Marks saved. Not passed.", "The rejection email is on its way to the candidate."],
   held: ["Marks saved. Not passed.", "Admin sends the result, because the candidate has another open step."],
   none: ["Your marks are saved.", ""],
-  check: ["Your marks are saved.", ""],
 };
 
 /** What a save will do, in one line: the AI's score, the head's score, the result. Stays in view beside Save marks. */
