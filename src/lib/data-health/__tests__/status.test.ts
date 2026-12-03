@@ -244,7 +244,8 @@ describe("every paused job states a reason", () => {
       });
       expect(result.status, definition.key).toBe("paused");
       if (definition.paused) {
-        // Paused in the registry itself (a moved job): the detail is its stated reason, never a schedule.
+        // Paused in the registry itself (a moved job): the detail (its cadenceLabel) must equal its stated
+        // reason, manualRunDisabledReason, so schedule text can never stand in for the reason.
         expect(result.healthDetail, definition.key).toBe(definition.manualRunDisabledReason);
         continue;
       }
