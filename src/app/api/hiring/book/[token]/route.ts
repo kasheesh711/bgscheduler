@@ -4,6 +4,7 @@ import { subjectSchema } from "@/lib/hiring/model";
 import { hiringError, requireSameOrigin } from "@/lib/hiring/http";
 import { answerPreScreen, questionsOpen, bookCall, bookContract, contractView, bookInterview, bookingView, bookVisit, callView, visitView } from "@/lib/hiring/service";
 import { portfolioUploadHandler } from "@/lib/hiring/portfolio";
+import { resumeLinkView, uploadResumeByLink } from "@/lib/hiring/resume-link";
 import { readBookingToken } from "@/lib/hiring/tokens";
 import { deliverBookingMessages } from "@/lib/hiring/worker";
 import { bookStaff, staffView } from "@/lib/hiring/staff/booking";
@@ -23,6 +24,7 @@ export async function GET(
     const kind = readBookingToken(token).kind;
     // Staff (office) interviews have their own tables and never reach the tutor flow.
     if (kind === "staff-interview") return NextResponse.json(await staffView(token), { headers });
+    if (kind === "resume") return NextResponse.json(await resumeLinkView(token), { headers });
     if (kind === "visit" || kind === "paper-visit" || kind === "two-day" || kind === "retest") {
       // A retest link names its chosen subject in the query.
       const pick = new URL(request.url).searchParams.get("subject");
@@ -49,6 +51,9 @@ export async function POST(
     requireSameOrigin(request);
     const { token } = await params;
     const kind = readBookingToken(token).kind;
+    // A résumé link sends the file itself (multipart), never JSON, and never reaches the booking flows.
+    if (kind === "resume")
+      return NextResponse.json(await uploadResumeByLink(token, (await request.formData()).get("file")), { headers });
     const visit = kind === "visit" || kind === "paper-visit" || kind === "two-day" || kind === "retest";
     const body = await request.json();
     if (kind === "staff-interview") {
