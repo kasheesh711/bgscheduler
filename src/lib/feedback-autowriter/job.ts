@@ -1,4 +1,6 @@
 import { loadAtomLessonEvidence, retainIsebEvidence, storedIsebEvidenceMatches, eligibleForIseb } from "./atom/data";
+import { hasAtomEvidenceWording } from "./atom/statistics";
+import { detectNoShow } from "./no-show";
 import { matchingFormatStamp } from "./format";
 import { approvedFormatGuide, atomRolloutApproved } from "./iseb-rollout";
 import { MIMI_STYLE_GUIDE_V2 } from "./style";
@@ -40,10 +42,12 @@ import {
   AUTOWRITER_TRANSCRIBE_WAIT_MS,
   AUTOWRITER_TRANSCRIBING_RECHECK_MS,
   AUTOWRITER_TRANSCRIPT_FIRST_FALLBACK_MS,
+  AUTOWRITER_ZOOM_ENGLISH_HISTORY_MS,
   AUTOWRITER_ZOOM_TRANSCRIPT_RECHECK_MS,
   AUTOWRITER_ZOOM_TRANSCRIPT_WAIT_MS,
 } from "./config";
 import { JUDGE_PROMPT_VERSION, passingStoredVerdict, type StoredJudgeVerdict } from "./judge";
+import { raiseCreditIncident } from "./model-credit";
 import { FUNCTION_BUDGET_EXHAUSTED, runWritingPipeline, type PipelineResult, type RateLimitRetries } from "./pipeline";
 import { PROMPT_VERSION, chooseStudentDisplayName, describeClass, type EvidenceKind } from "./prompt";
 import { AUTOWRITER_ROSTER, AUTOWRITER_TEACHER_ALLOWLIST, rosterAccountIds, rosterTutor, type AutowriterTutor } from "./roster";
@@ -72,6 +76,7 @@ import {
   acquireSweepLease,
   activeSonioxJobIds,
   claimGeneration,
+  classSonioxThaiShares,
   clearSonioxTranscription,
   ensureSessionRow,
   expireOverdueRows,
@@ -113,7 +118,16 @@ import {
   type WiseFeedbackOps,
 } from "./submit";
 import { SonioxError, sonioxCostUsd, type SonioxClient } from "./soniox";
-import { buildTranscriptEvidence, parseZoomVtt, sonioxJobInput, thaiShare, type ZoomCue } from "./transcript";
+import {
+  buildTranscriptEvidence,
+  parseZoomVtt,
+  sonioxJobInput,
+  thaiShare,
+  zoomEnglishEvidence,
+  zoomEnglishPrecheck,
+  type TranscriptEvidence,
+  type ZoomCue,
+} from "./transcript";
 import { AUTOWRITER_DEADLINE_MARGIN_MS, type BillingPlan, type ModelArm, type SubmissionState, type SummaryFallbackCause } from "./types";
 
 export interface AutowriterDeps {
@@ -138,6 +152,11 @@ export interface AutowriterDeps {
    * and `soniox`).
    */
   transcriptFirst?: boolean;
+  /**
+   * English lessons from Zoom's captions (`FEEDBACK_AUTOWRITER_ZOOM_ENGLISH`): in the transcript pass, a class whose
+   * captions, summary and recent Soniox transcripts are English is written from Zoom's captions, with no Soniox job.
+   */
+  zoomEnglish?: boolean;
   /** Fetches Zoom's WEBVTT (tests inject a fake). */
   fetchText?: (url: string) => Promise<string>;
   now?: () => Date;
@@ -303,7 +322,8 @@ function pipelineStamp(evidence: EvidenceKind, arm: ModelArm, styleGuide: StyleG
     styleGuide,
     commitSha: currentCommit(),
     promptVersion: PROMPT_VERSION,
-    judgeVersion: JUDGE_PROMPT_VERSION,
+    judgeVersion: null,
+    qualityReview: "deferred",
     arm,
     evidence,
   };
@@ -331,6 +351,20 @@ function atJudgeAlertMark(counts: JudgeFailureCounts): boolean {
 function judgeUnreachedCause(result: Extract<PipelineResult, { kind: "infra" }>): JudgeUnreachedCause {
   if (result.rateLimited) return "rate_limited";
   return result.error === FUNCTION_BUDGET_EXHAUSTED ? "out_of_time" : "account_or_connection";
+}
+
+/**
+ * Our OpenRouter credit ran out (`creditExhausted`: the key's limit or the account balance, 11 Oct 2026): one pushed
+ * incident a Bangkok day so the owner tops up, while the class retries as infra like any outage. A failed incident
+ * write never fails the class.
+ */
+async function noteCreditExhausted(db: Database, result: Extract<PipelineResult, { kind: "infra" }>, now: Date): Promise<void> {
+  if (!result.creditExhausted) return;
+  try {
+    await raiseCreditIncident(db, { problems: [result.error.replace(/https?:\/\/\S+/gu, "OpenRouter").slice(0, 240)], now, cause: "exhausted" });
+  } catch (error) {
+    console.error("[feedback-autowriter] credit incident not recorded", error instanceof Error ? error.name : "Error");
+  }
 }
 
 /**
@@ -391,13 +425,16 @@ async function handOverToTranscript(
   metadata: Record<string, unknown> = {},
   /** When to look again: the usual recording recheck unless given (0 = due now). */
   retryInMs: number = AUTOWRITER_RECORDING_RECHECK_MS,
+  /** Drop any summary draft kept on the row, so a later hold on the transcript route shows none. */
+  clearDraft = false,
 ): Promise<ProcessOutcome> {
   await release({
     state: "awaiting_recording",
     evidence: "transcript",
     reason,
     retryInMs,
-    metadata: { handover: reason, ...metadata },
+    ...(clearDraft ? { arm: null, fields: null, fieldsSha256: null, billing: null } : {}),
+    metadata: { handover: reason, ...(clearDraft ? { judge: null, draftEvidence: null, pipeline: null } : {}), ...metadata },
   });
   return out("awaiting_recording", reason);
 }
@@ -497,7 +534,11 @@ async function settleGate(input: {
   }
   const state = disposition === "scope" ? "skipped_scope" : disposition === "human" ? "skipped_human" : disposition === "expired" ? "expired" : "held";
   const alertKind: AlertKind | null = state === "held" ? "held" : state === "expired" ? "expired" : null;
-  await release({ ...(state === "held" ? input.draftPatch ?? {} : {}), state, reason, alertKind });
+  // A student who never joined while the tutor waited: the hold carries the standard note, ready for one click.
+  const noShow = state === "held" ? detectNoShow(detail, reason) : null;
+  const patch = state === "held" ? input.draftPatch ?? {} : {};
+  // Always written on a hold (null when not a no-show): `||` never removes a key, and an older note must not linger.
+  await release({ ...patch, ...(state === "held" ? { metadata: { ...(patch.metadata ?? {}), noShow } } : {}), state, reason, alertKind });
   return out(state, reason);
 }
 
@@ -659,15 +700,8 @@ async function processLeased(deps: AutowriterDeps, input: {
   const summaryThai = thaiShare(summary.text);
   if (summaryThai >= AUTOWRITER_THAI_SUMMARY_SHARE) {
     if (mayHandOver) return handOverToTranscript(release, out, "thai_summary", { summaryThaiShare: Math.round(summaryThai * 100) / 100 });
-    // Back from the transcript, a mostly-Thai summary is still not good enough to write from: a person writes it.
-    if (fellBack) {
-      await release({
-        state: "held", reason: "thai_summary_no_transcript", alertKind: "held",
-        metadata: { summaryThaiShare: Math.round(summaryThai * 100) / 100 },
-      });
-      return out("held", "thai_summary_no_transcript");
-    }
   }
+  // Summary fallback can write in either language; the writer returns English feedback.
   if (!deps.apiKey) {
     await release({ state: "pending", reason: "infra:OPENROUTER_API_KEY missing", retryInMs: AUTOWRITER_RETRY_DELAY_MS, countRetry: true });
     return out("infra", "OPENROUTER_API_KEY missing");
@@ -675,11 +709,12 @@ async function processLeased(deps: AutowriterDeps, input: {
 
   const atomEvidence = await loadAtomLessonEvidence(db, { detail, studentId: student.wiseUserId, lessonRecord: summary.text, now });
   const formatGuide = await approvedFormatGuide(db, tutor.canonicalKey, describeClass({ programme: detail.classSubject, title: detail.title }));
-  const lessonEvidenceHash = atomEvidence || formatGuide ? await retainIsebEvidence(db, {
+  const lessonEvidenceHash = await retainIsebEvidence(db, {
     wiseSessionId: row.wiseSessionId, atom: atomEvidence, lessonRecord: summary.text, evidenceKind: "summary",
-  }) : null;
+  });
   const result: PipelineResult = await runWritingPipeline({
     apiKey: deps.apiKey,
+    deferQualityReview: true,
     formatGuide,
     session: {
       wiseSessionId: row.wiseSessionId,
@@ -702,6 +737,7 @@ async function processLeased(deps: AutowriterDeps, input: {
     rateLimitRetries: input.rateLimitRetries,
   });
   if (result.kind === "infra") {
+    await noteCreditExhausted(db, result, now);
     // A run that ends at the judge stage is counted, and a run of them alerts (`judgeFailed`); the class retries as before.
     await release({
       state: "pending", reason: `infra:${result.error}`, retryInMs: AUTOWRITER_RETRY_DELAY_MS, countRetry: true,
@@ -720,7 +756,7 @@ async function processLeased(deps: AutowriterDeps, input: {
     row, token: input.token, control: input.control, detail, submission, billing: planned.billing, mappings: planned.mappings,
     draft: { arm: result.arm, fields: result.fields, judge: result.judge, pipeline: { ...pipelineStamp("summary", result.arm, result.styleGuide),
       formatGuide: result.formatGuide ?? null, atomEvidenceHash: result.atomEvidence?.hash ?? null,
-      atomMapping: result.atomEvidence?.mapping ?? null, lessonEvidenceHash, factualVerdicts: result.judge } }, evidence: "summary",
+      atomMapping: result.atomEvidence?.mapping ?? null, lessonEvidenceHash, factualVerdicts: result.judge, repair: result.repair ?? null } }, evidence: "summary",
     extraMetadata: { ...guestMetadata(student), ...judgeAnswered(row) }, release, out,
   });
 }
@@ -857,30 +893,29 @@ async function postDraft(deps: AutowriterDeps, input: {
   }
 }
 
-/** A judged draft on its way to a POST; `pipeline` is the stamp of the attempt that wrote it, when reused. */
-type StoredDraft = { arm: ModelArm; fields: FeedbackFieldAnswers; judge: StoredJudgeVerdict; pipeline?: Record<string, unknown> };
+/** A validated draft on its way to a POST; `pipeline` is the stamp of the attempt that wrote it, when reused. */
+type StoredDraft = { arm: ModelArm; fields: FeedbackFieldAnswers; judge: StoredJudgeVerdict | null; pipeline?: Record<string, unknown> };
 
 /**
- * A judged transcript draft kept from an attempt whose POST did not go out — only when the current prompt and judge
- * wrote and passed it. v4 (30 Sep): a draft from an older version (or with no stamp) would skip the newer rules and
- * checks, so the class is written and judged again from its kept transcript instead. v5 (30 Sep): only a draft both
- * judge levels passed (`passingStoredVerdict`) — one judged at a single level is judged again, never posted on its
- * old verdict. `requeueShadowDrafts` (store.ts) applies the same test when it decides which drafts keep their
- * transcript's review window.
+ * Reuse a current, validated post-first draft after a POST delay. Historical drafts need both passing judges.
+ * Prompt and style checks still apply; reuse keeps the original pipeline stamp and avoids another model call.
  */
 function reusableTranscriptDraft(row: AutowriterSessionRow): StoredDraft | null {
   const metadata = row.metadata as { draftEvidence?: unknown; judge?: unknown; pipeline?: unknown };
   if (metadata.draftEvidence !== "transcript" || !row.fields || !row.arm) return null;
   const judge = passingStoredVerdict(metadata.judge);
-  if (!judge) return null;
   const pipeline = metadata.pipeline && typeof metadata.pipeline === "object" ? metadata.pipeline as Record<string, unknown> : null;
-  if (pipeline?.promptVersion !== PROMPT_VERSION || pipeline.judgeVersion !== JUDGE_PROMPT_VERSION) return null;
+  if (pipeline?.promptVersion !== PROMPT_VERSION) return null;
+  if (pipeline.qualityReview !== "deferred" && (!judge || pipeline.judgeVersion !== JUDGE_PROMPT_VERSION)) return null;
   const tutorKey = rosterTutor(row.wiseTeacherUserId)?.canonicalKey;
   const storedFormat = pipeline.formatGuide as { id?: string; version?: number } | undefined;
   const expectedStyle = process.env.FEEDBACK_AUTOWRITER_ISEB_FORMAT_ENABLED === "true" && storedFormat?.id === "iseb" && tutorKey === "Mimi"
     ? MIMI_STYLE_GUIDE_V2 : activeStyleGuide(tutorKey);
   if (!matchingStoredStyle(pipeline.styleGuide, expectedStyle)) return null;
-  return { arm: row.arm, fields: row.fields as unknown as FeedbackFieldAnswers, judge, pipeline };
+  const fields = row.fields as unknown as FeedbackFieldAnswers;
+  // 7 Oct: a draft written under the earlier Atom rules may carry their audit wording; it is written again.
+  if (hasAtomEvidenceWording(fields)) return null;
+  return { arm: row.arm, fields, judge, pipeline };
 }
 
 /**
@@ -986,14 +1021,14 @@ async function processTranscript(deps: AutowriterDeps, input: {
   }
 
   const transcribeErrors = Number((row.metadata as { transcribeErrors?: unknown }).transcribeErrors ?? 0) || 0;
-  const transcribeFailed = async (reason: string, options: { infra: boolean; keepJob: string | null }): Promise<ProcessOutcome> => {
+  const transcribeFailed = async (reason: string, options: { infra: boolean; keepJob: string | null; metadata?: Record<string, unknown> }): Promise<ProcessOutcome> => {
     const errors = transcribeErrors + 1;
     if (errors >= AUTOWRITER_MAX_TRANSCRIBE_ERRORS) {
       // A job id kept here is kept for review like any finished class's, then deleted by the sweep.
       if (canFallBack) {
-        return fallBackToSummary({ release, out, cause: "soniox_failed", now, metadata: { transcribeErrors: errors, sonioxFailure: reason } });
+        return fallBackToSummary({ release, out, cause: "soniox_failed", now, metadata: { ...options.metadata, transcribeErrors: errors, sonioxFailure: reason } });
       }
-      await release({ state: "held", reason, alertKind: "held", metadata: { transcribeErrors: errors } });
+      await release({ state: "held", reason, alertKind: "held", metadata: { ...options.metadata, transcribeErrors: errors } });
       return out("held", reason);
     }
     await release({
@@ -1002,153 +1037,192 @@ async function processTranscript(deps: AutowriterDeps, input: {
       retryInMs: options.keepJob ? AUTOWRITER_TRANSCRIBING_RECHECK_MS : AUTOWRITER_RECORDING_RECHECK_MS,
       countRetry: true,
       sonioxTranscriptionId: options.keepJob,
-      metadata: { transcribeErrors: errors },
+      metadata: { ...options.metadata, transcribeErrors: errors },
     });
     return out(options.infra ? "infra" : "retry", reason);
   };
 
-  // 1. The Soniox job: the one already submitted, or a new one on Wise's recording.
-  let jobId = row.sonioxTranscriptionId;
-  // When the polled job was submitted: now for a new job; a stored stamp only if it is this job's.
-  const stamp = row.metadata as { sonioxSubmittedJob?: unknown; sonioxSubmittedAt?: unknown };
-  let submittedAt = jobId && stamp.sonioxSubmittedJob === jobId ? metadataDate(stamp.sonioxSubmittedAt) : null;
-  if (!jobId) {
-    if (!recording.ok) {
-      // Transcript first: still no recording at the fallback time → the summary (no `no_recording` alert);
-      // until then the recheck never lands after that time.
-      if (canFallBack && now.getTime() >= transcriptFirstFallbackAt(detail)) {
-        return fallBackToSummary({ release, out, cause: "no_recording", now });
-      }
-      await release({
-        state: "awaiting_recording", reason: recording.reason,
-        retryInMs: canFallBack ? recordingRecheckMs(detail, now) : AUTOWRITER_RECORDING_RECHECK_MS,
-      });
-      return out("awaiting_recording", recording.reason);
-    }
-    try {
-      jobId = (await soniox.create(sonioxJobInput({
-        wiseSessionId: row.wiseSessionId, audioUrl: recording.url, detail, tutorNames: tutor.tutorNames, studentName: student.name,
-      }))).id;
-    } catch (error) {
-      return transcribeFailed(`soniox_create:${error instanceof Error ? error.message.slice(0, 120) : "error"}`, { infra: true, keepJob: null });
-    }
-    submittedAt = new Date();
-    await setSonioxTranscription(db, row.wiseSessionId, input.token, jobId);
-  }
-
-  // 2. Wait for it — webhooks wait up to ~3 min; the backstop only looks, so it never starves other classes.
-  const started = Date.now();
-  const waitMs = input.trigger === "cron"
-    ? 0
-    : Math.min(AUTOWRITER_TRANSCRIBE_WAIT_MS, Math.max(0, remaining(deps) - AUTOWRITER_SWEEP_MIN_REMAINING_MS));
-  const maxPolls = Math.max(1, Math.ceil(waitMs / AUTOWRITER_TRANSCRIBE_POLL_MS));
-  let status: Awaited<ReturnType<typeof soniox.get>> | null = null;
-  let lastGetError: string | null = null;
-  for (let polls = 1; ; polls += 1) {
-    try {
-      status = await soniox.get(jobId);
-    } catch (error) {
-      // An unknown job (deleted, expired) cannot finish: start over on a new one.
-      if (error instanceof SonioxError && error.status === 404) {
-        await clearSonioxTranscription(db, row.wiseSessionId, jobId);
-        return transcribeFailed("soniox_job_missing", { infra: false, keepJob: null });
-      }
-      // A failed check after a good one keeps the good answer: only never reaching Soniox counts as an error.
-      lastGetError = error instanceof Error ? error.message.slice(0, 120) : "error";
-    }
-    if (status?.status === "completed" || status?.status === "error") break;
-    if (polls >= maxPolls || Date.now() - started + AUTOWRITER_TRANSCRIBE_POLL_MS > waitMs) break;
-    await sleep(AUTOWRITER_TRANSCRIBE_POLL_MS);
-  }
-  if (!status) {
-    // Soniox could not be asked (key, credit, outage): an error, counted toward the hold.
-    return transcribeFailed(`soniox_status:${lastGetError ?? "unknown"}`, { infra: true, keepJob: jobId });
-  }
-  if (status.status === "queued" || status.status === "processing") {
-    // Wall clock, like the stored submit time. An hour of audio took 2–7 min in the pilot.
-    if (submittedAt && Date.now() - submittedAt.getTime() > AUTOWRITER_TRANSCRIBE_TIMEOUT_MS) {
-      const gone = await soniox.remove(jobId).catch(() => null);
-      if (gone) await clearSonioxTranscription(db, row.wiseSessionId, jobId);
-      return transcribeFailed("soniox_timeout", { infra: true, keepJob: gone ? null : jobId });
-    }
-    await release({ state: "transcribing", reason: "transcription_in_progress", retryInMs: AUTOWRITER_TRANSCRIBING_RECHECK_MS, sonioxTranscriptionId: jobId });
-    return out("transcribing", jobId);
-  }
-  if (status.status === "error") {
-    const gone = await soniox.remove(jobId).catch(() => null);
-    if (gone) await clearSonioxTranscription(db, row.wiseSessionId, jobId);
-    await recordTranscriptionCall(db, {
-      wiseSessionId: row.wiseSessionId, ok: false, audioDurationMs: status.audioDurationMs, latencyMs: Date.now() - started,
-      costUsd: null, error: status.errorMessage ?? "error",
-    });
-    return transcribeFailed(`soniox_error:${(status.errorMessage ?? "unknown").slice(0, 120)}`, { infra: false, keepJob: gone ? null : jobId });
-  }
-
-  // 3. Fetch (the job stays at Soniox until the class's review window ends; re-fetching is free).
-  let transcript: Awaited<ReturnType<typeof soniox.transcript>>;
-  try {
-    transcript = await soniox.transcript(jobId);
-  } catch (error) {
-    return transcribeFailed(`soniox_fetch:${error instanceof Error ? error.message.slice(0, 120) : "error"}`, { infra: true, keepJob: jobId });
-  }
-  const audioDurationMs = status.audioDurationMs ?? 0;
-  if ((row.metadata as { sonioxRecordedJob?: unknown }).sonioxRecordedJob !== jobId) {
-    await recordTranscriptionCall(db, {
-      wiseSessionId: row.wiseSessionId, ok: true, audioDurationMs, latencyMs: Date.now() - started,
-      costUsd: sonioxCostUsd(audioDurationMs),
-    });
-    await noteSonioxRecorded(db, row.wiseSessionId, jobId);
-  }
-
-  // 4. Who is who: Zoom's named cues when available, a clear talk-share split otherwise.
-  let cues: ZoomCue[] = [];
-  // Not published yet (or not readable right now) — as opposed to published without the teacher's name.
-  let zoomPending = true;
-  const vttUrl = zoomTranscriptUrl(detail);
-  if (vttUrl) {
-    try {
-      cues = parseZoomVtt(await (deps.fetchText ?? fetchText)(vttUrl));
-      zoomPending = false;
-    } catch {
-      cues = [];
-    }
-  }
-  const evidence = buildTranscriptEvidence({
-    transcript, audioDurationMs: status.audioDurationMs, scheduledMinutes,
-    zoomCues: cues, teacherName: detailTeacherName(detail), alsoTeacher: tutorSelfNames(detail),
-  });
-  const { speakers, rendered, meta: transcriptMeta } = evidence;
-  const holdFor = async (reason: string, extra: Record<string, unknown> = {}) => {
-    await release({ state: "held", reason, alertKind: "held", metadata: { transcript: transcriptMeta, ...extra } });
-    return out("held", reason);
-  };
-  // Soniox's own audio length catches a recording Wise gave no length for; then the transcript's own length.
-  if (evidence.tooShort) return holdFor(evidence.tooShort);
-  // Zoom's named transcript follows the recording by a few minutes: wait for it (keeping the job) so the
-  // labels are confirmed — only when it could name the tutor (Wise gives the teacher's name), only for a job
-  // this row stamped, and only up to the wait from its submit time.
-  const teacherName = detailTeacherName(detail);
-  if (zoomPending && teacherName && submittedAt && Date.now() - submittedAt.getTime() < AUTOWRITER_ZOOM_TRANSCRIPT_WAIT_MS) {
+  // English lessons from Zoom's captions (FEEDBACK_AUTOWRITER_ZOOM_ENGLISH): decided before any Soniox job. A class
+  // whose captions, summary and recent Soniox transcripts are English, with only the tutor and the student named,
+  // is written from Zoom's own captions; anything less goes to Soniox below and stays there (`zoomEnglish.route`).
+  const studentNames = [student.name, ...(student.joinedAsGuest ? [student.joinedAsGuest] : [])];
+  const zoom = deps.zoomEnglish && !row.sonioxTranscriptionId && recording.ok && !zoomEnglishDeclined(row)
+    ? await zoomEnglishRoute(deps, {
+      row, detail, recordingSeconds: recording.durationSeconds, scheduledMinutes, studentNames,
+      teacherIds: rosterAccountIds(tutor.canonicalKey),
+    })
+    : null;
+  if (zoom?.kind === "wait") {
     await release({
       state: "transcribing", reason: "zoom_transcript_pending", retryInMs: AUTOWRITER_ZOOM_TRANSCRIPT_RECHECK_MS,
-      sonioxTranscriptionId: jobId, metadata: { transcript: transcriptMeta },
+      metadata: { zoomWaitSince: zoom.since },
     });
     return out("transcribing", "zoom_transcript_pending");
   }
-  if (speakers.method === "unclear") {
-    // Transcript first: without knowing who said what the summary is the better evidence.
-    if (canFallBack) return fallBackToSummary({ release, out, cause: "speakers_unclear", now, metadata: { transcript: transcriptMeta } });
-    return holdFor("speakers_unclear");
-  }
+  let jobId = row.sonioxTranscriptionId;
+  let evidence: TranscriptEvidence;
+  // A class Zoom's captions could not carry after all — a draft from them that the checks or the judges reject, or
+  // the writer failing on them three times in a row: Soniox's transcript gets it, now, and its counts start again.
+  const zoomToSoniox = async (reason: string, extra: Record<string, unknown> = {}) => {
+    await release({
+      state: "awaiting_recording", reason, retryInMs: 0,
+      metadata: { ...extra, transcript: evidence.meta, zoomEnglish: { route: "soniox", reason }, writerErrors: 0, judgeErrors: 0, judgeUnreached: 0 },
+    });
+    return out("awaiting_recording", reason);
+  };
+  const holdFor = async (reason: string, extra: Record<string, unknown> = {}) => {
+    if (evidence.meta.source === "zoom") return zoomToSoniox("zoom_draft_held", { ...extra, zoomHold: reason });
+    await release({ state: "held", reason, alertKind: "held", metadata: { transcript: evidence.meta, ...extra } });
+    return out("held", reason);
+  };
+  if (zoom?.kind === "write") {
+    evidence = zoom.evidence;
+  } else {
+    // Why Zoom's captions did not do, kept from the submit on (also when it fails): this class now stays with Soniox.
+    const zoomStamp = zoom ? { zoomEnglish: { route: "soniox", reason: zoom.reason, thaiShare: zoom.thaiShare ?? null } } : {};
+    // 1. The Soniox job: the one already submitted, or a new one on Wise's recording.
+    // When the polled job was submitted: now for a new job; a stored stamp only if it is this job's.
+    const stamp = row.metadata as { sonioxSubmittedJob?: unknown; sonioxSubmittedAt?: unknown };
+    let submittedAt = jobId && stamp.sonioxSubmittedJob === jobId ? metadataDate(stamp.sonioxSubmittedAt) : null;
+    if (!jobId) {
+      if (!recording.ok) {
+        // Transcript first: still no recording at the fallback time → the summary (no `no_recording` alert);
+        // until then the recheck never lands after that time.
+        if (canFallBack && now.getTime() >= transcriptFirstFallbackAt(detail)) {
+          return fallBackToSummary({ release, out, cause: "no_recording", now });
+        }
+        await release({
+          state: "awaiting_recording", reason: recording.reason,
+          retryInMs: canFallBack ? recordingRecheckMs(detail, now) : AUTOWRITER_RECORDING_RECHECK_MS,
+        });
+        return out("awaiting_recording", recording.reason);
+      }
+      try {
+        jobId = (await soniox.create(sonioxJobInput({
+          wiseSessionId: row.wiseSessionId, audioUrl: recording.url, detail, tutorNames: tutor.tutorNames, studentName: student.name,
+        }))).id;
+      } catch (error) {
+        return transcribeFailed(`soniox_create:${error instanceof Error ? error.message.slice(0, 120) : "error"}`, { infra: true, keepJob: null, metadata: zoomStamp });
+      }
+      submittedAt = new Date();
+      await setSonioxTranscription(db, row.wiseSessionId, input.token, jobId, zoomStamp);
+    }
 
-  // 5. Write and judge from the transcript (Sol, Luna fallback, GLM judge — zero-retention routes only).
+    // 2. Wait for it — webhooks wait up to ~3 min; the backstop only looks, so it never starves other classes.
+    const started = Date.now();
+    const waitMs = input.trigger === "cron"
+      ? 0
+      : Math.min(AUTOWRITER_TRANSCRIBE_WAIT_MS, Math.max(0, remaining(deps) - AUTOWRITER_SWEEP_MIN_REMAINING_MS));
+    const maxPolls = Math.max(1, Math.ceil(waitMs / AUTOWRITER_TRANSCRIBE_POLL_MS));
+    let status: Awaited<ReturnType<typeof soniox.get>> | null = null;
+    let lastGetError: string | null = null;
+    for (let polls = 1; ; polls += 1) {
+      try {
+        status = await soniox.get(jobId);
+      } catch (error) {
+        // An unknown job (deleted, expired) cannot finish: start over on a new one.
+        if (error instanceof SonioxError && error.status === 404) {
+          await clearSonioxTranscription(db, row.wiseSessionId, jobId);
+          return transcribeFailed("soniox_job_missing", { infra: false, keepJob: null });
+        }
+        // A failed check after a good one keeps the good answer: only never reaching Soniox counts as an error.
+        lastGetError = error instanceof Error ? error.message.slice(0, 120) : "error";
+      }
+      if (status?.status === "completed" || status?.status === "error") break;
+      if (polls >= maxPolls || Date.now() - started + AUTOWRITER_TRANSCRIBE_POLL_MS > waitMs) break;
+      await sleep(AUTOWRITER_TRANSCRIBE_POLL_MS);
+    }
+    if (!status) {
+      // Soniox could not be asked (key, credit, outage): an error, counted toward the hold.
+      return transcribeFailed(`soniox_status:${lastGetError ?? "unknown"}`, { infra: true, keepJob: jobId });
+    }
+    if (status.status === "queued" || status.status === "processing") {
+      // Wall clock, like the stored submit time. An hour of audio took 2–7 min in the pilot.
+      if (submittedAt && Date.now() - submittedAt.getTime() > AUTOWRITER_TRANSCRIBE_TIMEOUT_MS) {
+        const gone = await soniox.remove(jobId).catch(() => null);
+        if (gone) await clearSonioxTranscription(db, row.wiseSessionId, jobId);
+        return transcribeFailed("soniox_timeout", { infra: true, keepJob: gone ? null : jobId });
+      }
+      await release({ state: "transcribing", reason: "transcription_in_progress", retryInMs: AUTOWRITER_TRANSCRIBING_RECHECK_MS, sonioxTranscriptionId: jobId });
+      return out("transcribing", jobId);
+    }
+    if (status.status === "error") {
+      const gone = await soniox.remove(jobId).catch(() => null);
+      if (gone) await clearSonioxTranscription(db, row.wiseSessionId, jobId);
+      await recordTranscriptionCall(db, {
+        wiseSessionId: row.wiseSessionId, ok: false, audioDurationMs: status.audioDurationMs, latencyMs: Date.now() - started,
+        costUsd: null, error: status.errorMessage ?? "error",
+      });
+      return transcribeFailed(`soniox_error:${(status.errorMessage ?? "unknown").slice(0, 120)}`, { infra: false, keepJob: gone ? null : jobId });
+    }
+
+    // 3. Fetch (the job stays at Soniox until the class's review window ends; re-fetching is free).
+    let transcript: Awaited<ReturnType<typeof soniox.transcript>>;
+    try {
+      transcript = await soniox.transcript(jobId);
+    } catch (error) {
+      return transcribeFailed(`soniox_fetch:${error instanceof Error ? error.message.slice(0, 120) : "error"}`, { infra: true, keepJob: jobId });
+    }
+    const audioDurationMs = status.audioDurationMs ?? 0;
+    if ((row.metadata as { sonioxRecordedJob?: unknown }).sonioxRecordedJob !== jobId) {
+      await recordTranscriptionCall(db, {
+        wiseSessionId: row.wiseSessionId, ok: true, audioDurationMs, latencyMs: Date.now() - started,
+        costUsd: sonioxCostUsd(audioDurationMs),
+      });
+      await noteSonioxRecorded(db, row.wiseSessionId, jobId);
+    }
+
+    // 4. Who is who: Zoom's named cues when available, a clear talk-share split otherwise.
+    let cues: ZoomCue[] = [];
+    // Not published yet (or not readable right now) — as opposed to published without the teacher's name.
+    let zoomPending = true;
+    const vttUrl = zoomTranscriptUrl(detail);
+    if (vttUrl) {
+      try {
+        cues = parseZoomVtt(await (deps.fetchText ?? fetchText)(vttUrl));
+        zoomPending = false;
+      } catch {
+        cues = [];
+      }
+    }
+    evidence = buildTranscriptEvidence({
+      transcript, audioDurationMs: status.audioDurationMs, scheduledMinutes,
+      zoomCues: cues, teacherName: detailTeacherName(detail), alsoTeacher: tutorSelfNames(detail),
+      studentNames,
+    });
+    // Soniox's own audio length catches a recording Wise gave no length for; then the transcript's own length.
+    if (evidence.tooShort) return holdFor(evidence.tooShort);
+    // Zoom's named transcript follows the recording by a few minutes: wait for it (keeping the job) so the
+    // labels are confirmed — only when it could name the tutor (Wise gives the teacher's name), only for a job
+    // this row stamped, and only up to the wait from its submit time.
+    const teacherName = detailTeacherName(detail);
+    // A wait for Zoom's captions before the job (English lessons) counts toward the same wait.
+    const waitedSince = metadataDate((row.metadata as { zoomWaitSince?: unknown }).zoomWaitSince) ?? submittedAt;
+    if (zoomPending && teacherName && waitedSince && Date.now() - waitedSince.getTime() < AUTOWRITER_ZOOM_TRANSCRIPT_WAIT_MS) {
+      await release({
+        state: "transcribing", reason: "zoom_transcript_pending", retryInMs: AUTOWRITER_ZOOM_TRANSCRIPT_RECHECK_MS,
+        sonioxTranscriptionId: jobId, metadata: { transcript: evidence.meta },
+      });
+      return out("transcribing", "zoom_transcript_pending");
+    }
+    if (evidence.speakers.method === "unclear") {
+      // Transcript first: without knowing who said what the summary is the better evidence.
+      if (canFallBack) return fallBackToSummary({ release, out, cause: "speakers_unclear", now, metadata: { transcript: evidence.meta } });
+      return holdFor("speakers_unclear");
+    }
+  }
+  const { rendered, meta: transcriptMeta } = evidence;
+  const fromZoom = transcriptMeta.source === "zoom";
+
+  // 5. Write from the transcript. Quality review follows posting; all model routes have zero retention.
   const atomEvidence = await loadAtomLessonEvidence(db, { detail, studentId: student.wiseUserId, lessonRecord: rendered, now });
   const formatGuide = await approvedFormatGuide(db, tutor.canonicalKey, describeClass({ programme: detail.classSubject, title: detail.title }));
-  const lessonEvidenceHash = atomEvidence || formatGuide ? await retainIsebEvidence(db, {
+  const lessonEvidenceHash = await retainIsebEvidence(db, {
     wiseSessionId: row.wiseSessionId, atom: atomEvidence, lessonRecord: rendered, evidenceKind: "transcript",
-  }) : null;
+  });
   const result = await runWritingPipeline({
     apiKey: deps.apiKey,
+    deferQualityReview: true,
     formatGuide,
     session: {
       wiseSessionId: row.wiseSessionId,
@@ -1181,14 +1255,17 @@ async function processTranscript(deps: AutowriterDeps, input: {
     // run ends in a writer failure and counts (owner decision, 30 Sep 17:00). Wise and Soniox errors count apart
     // (above); our function's time, our OpenRouter account and our connection are not the writer's failure
     // (`modelFailure`) and leave the count as it is.
-    const writerFailed = canFallBack && result.stage === "writer" && result.modelFailure;
-    const writerDelivered = canFallBack && result.stage === "judge";
+    await noteCreditExhausted(db, result, now);
+    // From Zoom's captions the writer's failures count too, and the third goes to Soniox first (below).
+    const writerFailed = (canFallBack || fromZoom) && result.stage === "writer" && result.modelFailure;
+    const writerDelivered = (canFallBack || fromZoom) && result.stage === "judge";
     const previousErrors = Number((row.metadata as { writerErrors?: unknown }).writerErrors ?? 0) || 0;
     const writerErrors = writerFailed ? previousErrors + 1 : writerDelivered ? 0 : previousErrors;
     // A run that ends at the judge stage is counted, and a run of them alerts (`judgeFailed`); the class retries as
     // before. A verdict the judges gave before the run failed starts their counts again, also on the way to the summary.
     const judge = judgeFailed(row, result, { control: input.control, now });
     if (writerFailed && writerErrors >= AUTOWRITER_MAX_WRITER_ERRORS) {
+      if (fromZoom) return zoomToSoniox("zoom_writer_failed", { writerFailure: result.error, ...judge.metadata });
       return fallBackToSummary({
         release, out, cause: "writer_failed", now,
         metadata: { transcript: transcriptMeta, writerErrors, writerFailure: result.error, ...judge.metadata },
@@ -1209,12 +1286,61 @@ async function processTranscript(deps: AutowriterDeps, input: {
     row, token: input.token, control: input.control, detail, submission, billing: planned.billing, mappings: planned.mappings,
     draft: { arm: result.arm, fields: result.fields, judge: result.judge, pipeline: { ...pipelineStamp("transcript", result.arm, result.styleGuide),
       formatGuide: result.formatGuide ?? null, atomEvidenceHash: result.atomEvidence?.hash ?? null,
-      atomMapping: result.atomEvidence?.mapping ?? null, lessonEvidenceHash, factualVerdicts: result.judge } }, evidence: "transcript",
+      atomMapping: result.atomEvidence?.mapping ?? null, lessonEvidenceHash, factualVerdicts: result.judge, repair: result.repair ?? null } }, evidence: "transcript",
     // A stored draft: a later failure (a requeued shadow draft written again) starts a new count, of the writer's
     // failures and of the judge's.
-    extraMetadata: { transcript: transcriptMeta, ...guestMetadata(student), ...(canFallBack ? { writerErrors: 0 } : {}), ...judgeAnswered(row) },
+    extraMetadata: { transcript: transcriptMeta, ...guestMetadata(student), ...(canFallBack || fromZoom ? { writerErrors: 0 } : {}), ...judgeAnswered(row) },
     release, out,
   });
+}
+
+/** Zoom's captions were tried for this class and did not do: it stays with Soniox, also after an owner retry. */
+function zoomEnglishDeclined(row: AutowriterSessionRow): boolean {
+  return (row.metadata as { zoomEnglish?: { route?: unknown } }).zoomEnglish?.route === "soniox";
+}
+
+/**
+ * English lessons from Zoom's captions: write from them, wait for them, or go to Soniox (`reason`). The class's
+ * recent Soniox transcripts and Wise's summary are checked first, so a class that cannot qualify never waits.
+ * Zoom's captions follow the recording by a few minutes: not published yet (or not readable right now) is waited
+ * for like the Soniox route waits for Zoom's names, at most `AUTOWRITER_ZOOM_TRANSCRIPT_WAIT_MS` from the first look.
+ */
+async function zoomEnglishRoute(deps: AutowriterDeps, input: {
+  row: AutowriterSessionRow;
+  detail: AutowriterSessionDetail;
+  recordingSeconds: number | null;
+  scheduledMinutes: number;
+  studentNames: readonly string[];
+  /** The class's tutor's Wise accounts: only their own lessons of the class count as its history. */
+  teacherIds: readonly string[];
+}): Promise<{ kind: "write"; evidence: TranscriptEvidence } | { kind: "wait"; since: string } | { kind: "soniox"; reason: string; thaiShare?: number }> {
+  const teacherName = detailTeacherName(input.detail);
+  if (!teacherName) return { kind: "soniox", reason: "speakers_unclear" };
+  const declined = zoomEnglishPrecheck({
+    summaryText: extractAiSummary(input.detail)?.text ?? null,
+    classThaiShares: await classSonioxThaiShares(deps.db, {
+      wiseClassId: detailClassId(input.detail),
+      teacherIds: input.teacherIds,
+      excludeSessionId: input.row.wiseSessionId,
+      since: new Date(clock(deps).getTime() - AUTOWRITER_ZOOM_ENGLISH_HISTORY_MS),
+    }),
+  });
+  if (declined) return { kind: "soniox", reason: declined };
+  // Captions in several parts (the meeting was restarted) never become one file: nothing to wait for.
+  if ((input.detail.rawTranscript ?? []).length > 1) return { kind: "soniox", reason: "zoom_transcript_parts" };
+  const url = zoomTranscriptUrl(input.detail);
+  const vtt = url ? await (deps.fetchText ?? fetchText)(url).catch(() => null) : null;
+  if (vtt === null) {
+    const since = metadataDate((input.row.metadata as { zoomWaitSince?: unknown }).zoomWaitSince) ?? new Date();
+    return Date.now() - since.getTime() < AUTOWRITER_ZOOM_TRANSCRIPT_WAIT_MS
+      ? { kind: "wait", since: since.toISOString() }
+      : { kind: "soniox", reason: "zoom_transcript_missing" };
+  }
+  const zoom = zoomEnglishEvidence({
+    vtt, recordingSeconds: input.recordingSeconds, scheduledMinutes: input.scheduledMinutes,
+    teacherName, alsoTeacher: tutorSelfNames(input.detail), studentNames: input.studentNames,
+  });
+  return zoom.ok ? { kind: "write", evidence: zoom.evidence } : { kind: "soniox", reason: zoom.reason, thaiShare: zoom.thaiShare };
 }
 
 async function fetchText(url: string): Promise<string> {
@@ -1353,14 +1479,17 @@ function tally(target: Record<string, number>, key: string) {
 
 /**
  * A due row the sweep can work on without calling a model, as far as the row shows: it posts its stored judged
- * draft, or waits for its recording or submits it to Soniox (no job yet). Any other row may reach the writer: a
+ * draft, or waits for its recording or submits it to Soniox (no job yet) — unless English lessons from Zoom's
+ * captions are on and the class was not sent to Soniox yet: it may then be written from them. Any other row may reach the writer: a
  * summary to write, a transcript whose Soniox job exists — ready, or still running at the last look
  * (`transcription_in_progress`: it may have finished since, and the row then calls the writer and both judges in the
  * same run) — a draft whose model call failed last time.
  */
-function worksWithoutModel(row: AutowriterSessionRow): boolean {
+function worksWithoutModel(row: AutowriterSessionRow, zoomEnglish = false): boolean {
   if (row.evidence !== "transcript") return false;
-  return Boolean(reusableTranscriptDraft(row)) || !row.sonioxTranscriptionId;
+  if (reusableTranscriptDraft(row)) return true;
+  // English lessons from Zoom's captions: a row without a job may be written from them in the same run.
+  return !row.sonioxTranscriptionId && !(zoomEnglish && !zoomEnglishDeclined(row));
 }
 
 /**
@@ -1375,10 +1504,10 @@ function worksWithoutModel(row: AutowriterSessionRow): boolean {
  * (`infra:…`) after the others. So do rows of group 1 with the same deadline — every class's deadline is 23:59
  * Bangkok, so those of one night all have the same — and among them the rows that call no model still come first.
  */
-function sweepOrder(due: readonly AutowriterSessionRow[], now: Date): AutowriterSessionRow[] {
+function sweepOrder(due: readonly AutowriterSessionRow[], now: Date, zoomEnglish = false): AutowriterSessionRow[] {
   const nearBy = now.getTime() + AUTOWRITER_SWEEP_NEAR_DEADLINE_MS;
   const deadline = (row: AutowriterSessionRow) => row.deadlineAt?.getTime() ?? Number.POSITIVE_INFINITY;
-  const byGroup = [...due.filter(worksWithoutModel), ...due.filter((row) => !worksWithoutModel(row))];
+  const byGroup = [...due.filter((row) => worksWithoutModel(row, zoomEnglish)), ...due.filter((row) => !worksWithoutModel(row, zoomEnglish))];
   return [
     ...byGroup.filter((row) => deadline(row) <= nearBy).toSorted((a, b) => deadline(a) - deadline(b)),
     ...byGroup.filter((row) => deadline(row) > nearBy),
@@ -1454,7 +1583,7 @@ export async function runSweep(deps: AutowriterDeps): Promise<SweepResult> {
           .filter((row) => !row.wiseTeacherUserId || !control.disabledTutors.includes(row.wiseTeacherUserId));
         const mappings = await loadFieldMappings(db);
         const rateLimitRetries: RateLimitRetries = { writer: true, judge: true };
-        for (const row of sweepOrder(due, now)) {
+        for (const row of sweepOrder(due, now, Boolean(deps.zoomEnglish))) {
           if (remaining(deps) < AUTOWRITER_SWEEP_MIN_REMAINING_MS) break;
           // Re-read the switches per session: a halt, pause or mode change made
           // while this sweep runs (e.g. by a webhook worker's POST) applies at once.

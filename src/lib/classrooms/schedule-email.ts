@@ -10,10 +10,10 @@ import { scheduleRecipientEmail } from "@/lib/tutor-onboarding/planner";
 import { REMOTE_NO_ROOM_NEEDED } from "./assignment-engine";
 import { buildTeacherSchedule } from "./schedule-projection";
 import { notifiedTutorKeys } from "./notification-state";
-import { isOnsiteSessionType, sessionModeLabel } from "./session-mode";
+import { isRoomPublishSessionType, sessionModeLabel } from "./session-mode";
 
 type ClassroomRun = typeof schema.classroomAssignmentRuns.$inferSelect;
-const FLOOR_PLAN_MAP_VERSION = "2026-05-18-corridor";
+const FLOOR_PLAN_MAP_VERSION = "2026-10-30-expansion";
 
 interface AssignmentEmailRow {
   id: string;
@@ -93,10 +93,13 @@ export interface ScheduleEmailPreview {
 
 export interface ScheduleEmailSendInput {
   to: string;
+  cc?: string[];
   subject: string;
   html: string;
   text: string;
   idempotencyKey: string;
+  /** Files to attach. Only the Workspace Gmail sender sends them; other transports ignore them. */
+  attachments?: { name: string; type: string; content: Buffer }[];
 }
 
 export interface ScheduleEmailSender {
@@ -296,22 +299,8 @@ async function loadContactByCanonicalKey(
   return new Map(contacts.filter((contact) => contact.active).map((contact) => [contact.canonicalKey, contact]));
 }
 
-function emailConfigBlockers(senderKey: ScheduleEmailSenderKey = "primary"): ScheduleEmailBlocker[] {
-  const config = appsScriptSenderConfig(senderKey);
-  const blockers: ScheduleEmailBlocker[] = [];
-  if (!config.url) {
-    blockers.push({
-      type: "missing_email_config",
-      message: `${config.urlEnvName} is not configured.`,
-    });
-  }
-  if (!config.secret) {
-    blockers.push({
-      type: "missing_email_config",
-      message: `${config.secretEnvName} is not configured.`,
-    });
-  }
-  return blockers;
+function emailConfigBlockers(_senderKey: ScheduleEmailSenderKey = "primary"): ScheduleEmailBlocker[] {
+  return process.env.RESEND_API_KEY?.trim() ? [] : [{ type: "missing_email_config", message: "RESEND_API_KEY is not configured." }];
 }
 
 export async function getScheduleEmailPreview(
@@ -355,7 +344,7 @@ export async function getScheduleEmailPreview(
     const email = scheduleRecipientEmail(contact);
     const missingEmail = !email;
     const groupUnfinalizedRows = groupRows.filter((row) => row.status === "needs_review" || row.status === "no_room" || row.publishStatus === "failed"
-      || (row.status === "assigned" && isOnsiteSessionType(row.sessionType) && (row.publishStatus !== "success" || row.publishPending)));
+      || (row.status === "assigned" && isRoomPublishSessionType(row.sessionType) && (row.publishStatus !== "success" || row.publishPending)));
     const rowBlockReason = groupUnfinalizedRows.length > 0
       ? `${groupUnfinalizedRows.length} schedule row${groupUnfinalizedRows.length === 1 ? "" : "s"} still need assignment review or successful Wise publishing`
       : null;

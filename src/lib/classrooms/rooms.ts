@@ -25,8 +25,16 @@ export const CORE_TEACHING_ROOM_PRIORITY = [
   "Tesla",
   "Cool",
   "Iconic (TV)",
-  "Dream. Plan. Do.",
   "Focus",
+  // Right wing (floor plan PR #233): non-TV, so they fill before the spare TV rooms.
+  "Consistency Wins",
+  "Shift",
+  "Win or Learn",
+  "Possible",
+  "Momentum",
+  "Try",
+  "Gain",
+  "Think Different",
 ] as const;
 export const CORE_TEACHING_ROOM_RANK = new Map<string, number>(
   CORE_TEACHING_ROOM_PRIORITY.map((roomName, index) => [roomName, index]),
@@ -62,7 +70,7 @@ function tutorRuleAliases(value: string): string[] {
 export const DEFAULT_CLASSROOM_ROOMS: ClassroomRoomDefinition[] = [
   { name: "Cool", hasTv: false, capacity: 3, category: "standard", active: true, sortOrder: 1 },
   { name: "Do It", hasTv: false, capacity: 3, category: "standard", active: true, sortOrder: 2 },
-  { name: "Dream. Plan. Do.", hasTv: false, capacity: 3, category: "standard", active: true, sortOrder: 3 },
+  { name: "Dream. Plan. Do.", hasTv: false, capacity: 3, category: "overflow_only", active: true, sortOrder: 3 },
   { name: "Focus", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 4 },
   { name: "Hakuna Matata", hasTv: false, capacity: 3, category: "standard", active: true, sortOrder: 5 },
   { name: "Iconic (TV)", hasTv: true, capacity: 2, category: "standard", active: true, sortOrder: 6 },
@@ -84,7 +92,23 @@ export const DEFAULT_CLASSROOM_ROOMS: ClassroomRoomDefinition[] = [
   { name: "Big Memories (TV)", hasTv: true, capacity: 2, category: "standard", active: true, sortOrder: 22 },
   { name: "I learned (online)", hasTv: false, capacity: 1, category: "online_only", active: true, sortOrder: 23 },
   { name: "Hope (online)", hasTv: false, capacity: 1, category: "online_only", active: true, sortOrder: 24 },
+  { name: "Consistency Wins", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 25 },
+  { name: "Shift", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 26 },
+  { name: "Trust the Process", hasTv: false, capacity: 2, category: "overflow_only", active: true, sortOrder: 27 },
+  { name: "Eureka", hasTv: false, capacity: 2, category: "standard", active: false, sortOrder: 28 },
+  { name: "Now", hasTv: false, capacity: 2, category: "standard", active: false, sortOrder: 29 },
+  { name: "Win or Learn", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 30 },
+  { name: "Possible", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 31 },
+  { name: "Momentum", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 32 },
+  { name: "Try", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 33 },
+  { name: "Gain", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 34 },
+  { name: "Think Different", hasTv: false, capacity: 2, category: "standard", active: true, sortOrder: 35 },
+  { name: "Productive", hasTv: false, capacity: 2, category: "standard", active: false, sortOrder: 36 },
 ];
+
+export const UNAVAILABLE_CLASSROOM_NAMES = new Set(
+  DEFAULT_CLASSROOM_ROOMS.filter(room => !room.active).map(room => room.name),
+);
 
 export const TV_REQUIRED_TUTORS = new Set(
   [
@@ -105,8 +129,8 @@ export const PREFERRED_BY_TUTOR = new Map<string, string>(
     ["Tudda (Da) Tudsirivoravat Online", "Do It"],
     ["Wongsiri (Grace) Montrikittiphant", "Do It"],
     ["Wongsiri (Grace) Montrikittiphant Online", "Do It"],
-    ["Apivit (Ek) Sirithana", "OMG"],
-    ["Apivit (Ek) Sirithana Online", "OMG"],
+    ["Apivit (Ek) Sirithana", "Trust the Process"],
+    ["Apivit (Ek) Sirithana Online", "Trust the Process"],
     ["Usanee (Aey) Tortermpun", "Cool"],
     ["Usanee (Aey) Tortermpun Online", "Cool"],
     ["Chidchanok (Linn) Saetiaw", "Focus"],
@@ -115,7 +139,8 @@ export const PREFERRED_BY_TUTOR = new Map<string, string>(
     ["Thanit (Mimi) Montrikittiphant Online", "Take Action"],
     ["Pornnapha (Mint) Montrikittiphant", "Isaac Newton"],
     ["Pornnapha (Mint) Montrikittiphant Online", "Isaac Newton"],
-    ["Smit (Tito) Kanjanapas", ROOM_THINK_OUTSIDE_THE_BOX],
+    ["Smit (Tito) Kanjanapas", "OMG"],
+    ["Smit (Tito) Kanjanapas Online", "OMG"],
     ["Kevin (Kev) Y. Hsieh", ROOM_THINK_OUTSIDE_THE_BOX],
     ["Kevin (Kev) Y. Hsieh Online", ROOM_THINK_OUTSIDE_THE_BOX],
     ["Rachata (Mek) Sakpuaram", "Iconic (TV)"],
@@ -159,6 +184,11 @@ const PRIORITY_PREFERRED_ROOM_BY_TUTOR = new Map<string, string>(
     ["Rachata (Mek) Sakpuaram Online", "Iconic (TV)"],
     ["Rasna (Ras) Rajkitkul", "Never Ever (TV)"],
     ["Rasna (Ras) Rajkitkul Online", "Never Ever (TV)"],
+    // Owner rule 2026-11-20: Ek and Tito get first claim on their own rooms.
+    ["Apivit (Ek) Sirithana", "Trust the Process"],
+    ["Apivit (Ek) Sirithana Online", "Trust the Process"],
+    ["Smit (Tito) Kanjanapas", "OMG"],
+    ["Smit (Tito) Kanjanapas Online", "OMG"],
   ].flatMap(([name, room]) => tutorRuleAliases(name).map((alias) => [normalizeTutorName(alias), room])),
 );
 

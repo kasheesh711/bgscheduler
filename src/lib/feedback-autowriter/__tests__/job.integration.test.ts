@@ -14,6 +14,7 @@ import type { PostResult, SubmitFeedbackEvent, WiseFeedbackOps } from "../submit
 import { SonioxError } from "../soniox";
 import type { WiseFeedbackPostBody } from "../types";
 import { CLASS_ID, GOOD_FIELDS, NOW, SESSION_ID, answers, autoBlankSubmission, sessionDetail } from "./fixtures";
+import { extractAiSummary } from "../session";
 
 let handle: Awaited<ReturnType<typeof startTestDb>>;
 let db: Database;
@@ -40,13 +41,12 @@ const sol = (content: string): OpenRouterCallResult => ({
 });
 const luna = (content: string): OpenRouterCallResult => ({ ...sol(content), model: "openai/gpt-6-luna" });
 /** A v4 judge verdict that passes the draft, and the model reply carrying it. Rows seeded with `{ faithful, unsupported }` hold stored v3 verdicts. */
-const PASSING_VERDICT = { faithful: true, unsupported: [], misattributed: [], homeworkNotSet: [] };
+const PASSING_VERDICT = { faithful: true, unsupported: [], misattributed: [], missingHomework: [], homeworkNotSet: [] };
 const FAITHFUL_VERDICT = JSON.stringify(PASSING_VERDICT);
 /** What a draft both judge levels passed stores since v5; a bare `PASSING_VERDICT` on a row is a single-judge (v4) verdict. */
 const PASSING_STORED = { ...PASSING_VERDICT, levels: { medium: PASSING_VERDICT, high: PASSING_VERDICT } };
 /** One draft's model calls: the writer, then the judge at both levels. */
-const DRAFT_CALLS = ["post_class_feedback", "feedback_faithfulness", "feedback_faithfulness"];
-const GLM_MODEL = "z-ai/glm-5.3-flash";
+const DRAFT_CALLS = ["post_class_feedback"];
 
 /** Writer (Sol) + judge (GLM, both levels) replies for as many drafts as a test needs. */
 function fakeModel() {
@@ -203,33 +203,38 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions, feedback_autowriter_calls, wise_webhook_events`);
+  await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions, feedback_autowriter_calls, wise_webhook_events, feedback_autowriter_incidents`);
   await db.execute(sql`UPDATE feedback_autowriter_control SET mode = 'live', halted_at = NULL, halt_reason = NULL,
     disabled_tutors = '[]'::jsonb, lease_token = NULL, lease_until = NULL`);
 });
 
 describe("processSession (Postgres + fake Wise and models)", () => {
-  it("writes, judges, posts once and verifies a live session from a webhook", async () => {
+  it("writes, posts once and verifies a live session from a webhook", async () => {
     const wise = fakeWise();
     const model = fakeModel();
     const outcome = await processSession(deps(wise.ops, { callModel: model.callModel as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" });
     expect(outcome).toMatchObject({ result: "verified" });
     expect(wise.posts).toHaveLength(1);
     expect(model.calls).toEqual(DRAFT_CALLS);
-    expect(model.models).toEqual(["openai/gpt-6.1-sol", GLM_MODEL, GLM_MODEL]);
+    expect(model.models).toEqual(["openai/gpt-6.1-sol"]);
     const row = await readSessionRow(db, SESSION_ID);
     // Arm `sol` passes the widened CHECK constraints (migration 0100) on both tables.
     expect(row).toMatchObject({ state: "verified", arm: "sol", wiseTeacherUserId: KEVIN });
     expect(row?.leaseToken).toBeNull();
-    // Both judge levels passed the draft (v5), and the row says so.
-    expect(row?.metadata).toMatchObject({ judge: PASSING_STORED, pipeline: { judgeVersion: JUDGE_PROMPT_VERSION } });
+    // The draft is stored without a fabricated approval.
+    expect(row?.metadata).toMatchObject({ judge: null, pipeline: { judgeVersion: null, qualityReview: "deferred" } });
+    const hash = (row?.metadata.pipeline as { lessonEvidenceHash: string }).lessonEvidenceHash;
+    const [retained] = await db.select().from(schema.feedbackIsebEvidence)
+      .where(eq(schema.feedbackIsebEvidence.evidenceHash, hash));
+    expect(retained).toMatchObject({ wiseSessionId: SESSION_ID, atom: null, evidenceKind: "summary" });
+    expect(retained.lessonRecord).toBe(extractAiSummary(sessionDetail())?.text);
     const calls = await db.select().from(schema.feedbackAutowriterCalls);
     expect(calls.map((call) => `${call.role}:${call.arm}:${call.requestedModel}`).toSorted())
-      .toEqual([`judge:glm:${GLM_MODEL}`, `judge:glm:${GLM_MODEL}`, "writer:sol:openai/gpt-6.1-sol"]);
-    // Each judge call is recorded with its effort, as judge v5.
+      .toEqual(["writer:sol:openai/gpt-6.1-sol"]);
+    // No pre-post judge call is made.
     const judged = calls.filter((call) => call.role === "judge");
-    expect(judged.map((call) => (call.result as { effort?: unknown }).effort).toSorted()).toEqual(["high", "medium"]);
-    expect(judged.map((call) => call.promptVersion)).toEqual([JUDGE_PROMPT_VERSION, JUDGE_PROMPT_VERSION]);
+    expect(judged).toEqual([]);
+
     // "Somchai (Tom.Ja) Jaidee" is called Tom, never by the first name.
     const posted = wise.posts[0].answers.map((answer) => answer.answer).join("\n");
     expect(posted).toContain("Tom found");
@@ -258,7 +263,7 @@ describe("processSession (Postgres + fake Wise and models)", () => {
     expect(outcome).toMatchObject({ result: "verified" });
     expect(wise.posts).toHaveLength(1);
     // The writer's own model each time: a rate limit never sends the class on to the fallback writer.
-    expect(models).toEqual(["openai/gpt-6.1-sol", "openai/gpt-6.1-sol", "openai/gpt-6.1-sol", GLM_MODEL, GLM_MODEL]);
+    expect(models).toEqual(["openai/gpt-6.1-sol", "openai/gpt-6.1-sol", "openai/gpt-6.1-sol"]);
     // The two waits (4 s and 10 s, here at the low end of their ±30%) went through the injected wait.
     expect(waits.filter((ms) => ms === 2_800 || ms === 7_000)).toEqual([2_800, 7_000]);
     const row = await readSessionRow(db, SESSION_ID);
@@ -273,51 +278,32 @@ describe("processSession (Postgres + fake Wise and models)", () => {
       { ok: true, costUsd: "0.00200000", retry: 2 },
     ]);
     expect(calls.filter((call) => call.role === "writer" && !call.ok).map((call) => call.error)).toEqual(Array(2).fill(limited.error));
-    expect(calls.filter((call) => call.role === "judge")).toHaveLength(2);
+    expect(calls.filter((call) => call.role === "judge")).toHaveLength(0);
   });
 
-  it("alerts on the third judge failure in a row for a class written from the summary too", async () => {
+  it("never holds a class over OpenRouter credit (11 Oct 2026): it retries, and one pushed model_credit incident is raised", async () => {
+    const keyLimit: OpenRouterCallResult = { ok: false, error: "Key limit exceeded (monthly limit). Manage it using https://openrouter.ai/workspaces/default/keys/x $20.01 of $20.00 used",
+      httpStatus: 403, model: null, provider: null, finishReason: null, usage: null, latencyMs: 5 };
+    const incidents = () => db.select().from(schema.feedbackAutowriterIncidents);
+    // The summary path: the writer refused.
     await seedRow();
-    const timeout: OpenRouterCallResult = { ok: false, error: "timeout", httpStatus: null, model: null, provider: null, finishReason: null, usage: null, latencyMs: 5 };
-    const judgeDown = () => vi.fn(async (request: { schemaName: string }) => request.schemaName === "post_class_feedback" ? sol(writerJson) : timeout);
-    for (const failures of [1, 2, 3]) {
-      expect(await processSession(deps(fakeWise().ops, { callModel: judgeDown() as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" }), `${failures}`)
-        .toMatchObject({ result: "infra", detail: "judge:medium:timeout" });
+    for (const run of [1, 2]) {
+      expect(await processSession(deps(fakeWise().ops, { callModel: vi.fn(async () => keyLimit) as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" }), `${run}`)
+        .toMatchObject({ result: "infra" });
       const row = await readSessionRow(db, SESSION_ID);
-      expect(row, `${failures}`).toMatchObject({ state: "pending", evidence: "summary", reason: "infra:judge:medium:timeout", metadata: { judgeErrors: failures } });
-      if (failures < 3) expect(row?.metadata, `${failures}`).not.toHaveProperty("alertKind");
-      else expect(row?.metadata).toMatchObject({ alertKind: "judge_failing" });
+      expect(row, `${run}`).toMatchObject({ state: "pending", evidence: "summary" });
+      expect(row?.reason).toMatch(/^infra:sol:Key limit exceeded/u);
+      expect(row?.metadata).not.toHaveProperty("alertKind");
     }
-    // A writer failure is not the judge's: no count, no alert.
-    await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
-    await seedRow();
-    const writerDown = vi.fn(async () => timeout);
-    for (let run = 0; run < 4; run += 1) {
-      expect(await processSession(deps(fakeWise().ops, { callModel: writerDown as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
-        .toMatchObject({ result: "infra", detail: "sol:timeout" });
-    }
-    const row = await readSessionRow(db, SESSION_ID);
-    expect(row?.metadata).not.toHaveProperty("judgeErrors");
-    expect(row?.metadata).not.toHaveProperty("alertKind");
-  });
-
-  it("counts a judge that could not be asked apart on the summary path too, and says at which stage a run was rate limited", async () => {
-    await seedRow();
-    const run = (callModel: unknown) => processSession(deps(fakeWise().ops, { callModel: callModel as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" });
-    // The draft is written; the judge's route is rate limited through every retry.
-    expect(await run(vi.fn(async (request: { schemaName: string }) => request.schemaName === "post_class_feedback" ? sol(writerJson) : RATE_LIMITED)))
-      .toMatchObject({ result: "infra", detail: `judge:medium:${RATE_LIMITED.error}`, rateLimited: "judge" });
-    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({
-      state: "pending", evidence: "summary", metadata: { judgeErrors: 0, judgeUnreached: 1, judgeUnreachedCause: "rate_limited" },
-    });
-    // The writer's route rate limited: that stage is named, and nothing is counted against the judge.
-    expect(await run(vi.fn(async () => RATE_LIMITED))).toMatchObject({ result: "infra", detail: `sol:${RATE_LIMITED.error}`, rateLimited: "writer" });
-    const row = await readSessionRow(db, SESSION_ID);
-    expect(row?.metadata).toMatchObject({ judgeErrors: 0, judgeUnreached: 1 });
-    expect(row?.metadata).not.toHaveProperty("alertKind");
-    // A run that ends another way names no rate limit.
-    const timeout: OpenRouterCallResult = { ok: false, error: "timeout", httpStatus: null, model: null, provider: null, finishReason: null, usage: null, latencyMs: 5 };
-    expect(await run(vi.fn(async () => timeout))).not.toHaveProperty("rateLimited");
+    // A recovered writer posts without waiting for the unavailable judge.
+    const judgeRefused = vi.fn(async (request: { schemaName: string }) => request.schemaName === "post_class_feedback" ? sol(writerJson) : keyLimit);
+    expect(await processSession(deps(fakeWise().ops, { callModel: judgeRefused as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
+      .toMatchObject({ result: "verified" });
+    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({ state: "verified" });
+    const [incident, ...more] = await incidents();
+    expect(more).toEqual([]);
+    expect(incident).toMatchObject({ kind: "model_credit", severity: "critical", pushStatus: "pending", detail: expect.objectContaining({ cause: "exhausted" }) });
+    expect(incident.summary).not.toContain("https://");
   });
 
   it("does nothing at all while halted: no Wise read, no model call, no row", async () => {
@@ -564,7 +550,7 @@ describe("runSweep (Postgres + fake Wise and models)", () => {
     });
     const result = await runSweep(deps(wise.ops, { callModel: callModel as never }));
     expect(result.processed).toEqual({ not_claimed: 1 });
-    expect(calls).toHaveLength(3); // one draft (writer + both judge levels), the second session never started
+    expect(calls).toHaveLength(1); // one draft (writer + both judge levels), the second session never started
     expect(wise.posts).toHaveLength(0);
     expect((await readSessionRow(db, "6a0000000000000000000077"))?.state).toBe("pending");
   });
@@ -742,7 +728,7 @@ describe("runSweep: a lasting rate limit, and the order it starts its rows in (P
     expect(wise.started.map((id) => id.slice(-2))).toEqual(["57", "58"]);
     // It was no "row without a model call": its transcript was ready, and it was written and judged in this sweep.
     expect(soniox.polled).toEqual(["job-58"]);
-    expect(log).toEqual(["writer:57", "judge:57", "judge:57", "writer:58", "judge:58", "judge:58"]);
+    expect(log).toEqual(["writer:57", "writer:58"]);
     expect(result.processed).toEqual({ would_submit: 2 });
     expect(await readSessionRow(db, RUNNING)).toMatchObject({ state: "would_submit", evidence: "transcript", metadata: { draftEvidence: "transcript" } });
   });
@@ -795,32 +781,6 @@ describe("runSweep: a lasting rate limit, and the order it starts its rows in (P
     expect(result.processed).toEqual({ would_submit: 3, awaiting_recording: 1 });
   });
 
-  it("switches the in-run retries off for the judge only, once a class ends still rate limited at the judge: the writer keeps them", async () => {
-    await updateControl(db, { mode: "shadow" }, "t@x.com");
-    await seedClass(FIRST, 10);
-    await seedClass(SECOND, 11);
-    const wise = wiseForMany();
-    const log: string[] = [];
-    const limitedWriters = new Set([SECOND]);
-    // The judge's route is rate limited throughout. The second class's writer is rate limited once, then answers.
-    const callModel = vi.fn(async (request: { schemaName: string }) => {
-      const id = wise.current();
-      log.push(`${request.schemaName === "post_class_feedback" ? "writer" : "judge"}:${id.slice(-2)}`);
-      if (request.schemaName !== "post_class_feedback") return RATE_LIMITED;
-      return limitedWriters.delete(id) ? RATE_LIMITED : sol(writerJson);
-    });
-    const waits: number[] = [];
-    const result = await runSweep(deps(wise.ops, { callModel: callModel as never, sleep: async (ms) => { waits.push(ms); }, random: () => 0.5 }));
-    // The first class: its draft, then both judge levels through all their retries (four requests each). The second:
-    // its writer is still tried again (two requests, one wait) — and each judge level is asked once.
-    expect(log).toEqual(["writer:41", ...Array(8).fill("judge:41"), "writer:42", "writer:42", "judge:42", "judge:42"]);
-    expect(waits.filter((ms) => RETRY_WAITS.includes(ms))).toEqual([4_000, 4_000, 10_000, 10_000, 25_000, 25_000, 4_000]);
-    expect(result.processed).toEqual({ infra: 2 });
-    for (const id of [FIRST, SECOND]) {
-      expect(await readSessionRow(db, id), id).toMatchObject({ state: "pending", reason: `infra:judge:medium:${RATE_LIMITED.error}` });
-    }
-  });
-
   it("switches the in-run retries off for the writers only, once a class ends still rate limited at the writer: the judge keeps them", async () => {
     await updateControl(db, { mode: "shadow" }, "t@x.com");
     await seedClass(FIRST, 10);
@@ -847,9 +807,9 @@ describe("runSweep: a lasting rate limit, and the order it starts its rows in (P
     // The first class spends its three retries on the writer's limit; the second is asked once. The third is written,
     // and its rate-limited judge level is still tried again: the draft passes in this sweep.
     expect(log).toEqual([
-      ...Array(4).fill("writer:41"), "writer:42", "writer:43", "judge-medium:43", "judge-high:43", "judge-medium:43",
+      ...Array(4).fill("writer:41"), "writer:42", "writer:43",
     ]);
-    expect(waits.filter((ms) => RETRY_WAITS.includes(ms))).toEqual([...RETRY_WAITS, 4_000]);
+    expect(waits.filter((ms) => RETRY_WAITS.includes(ms))).toEqual(RETRY_WAITS);
     expect(result.processed).toEqual({ infra: 2, would_submit: 1 });
     expect(await readSessionRow(db, THIRD)).toMatchObject({ state: "would_submit", arm: "sol" });
   });
@@ -958,12 +918,12 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
     const unfaithful = vi.fn(async (request: { schemaName: string; model: string }) => {
       models.push(request.model);
       if (request.schemaName !== "post_class_feedback") return glm(JSON.stringify({ ...PASSING_VERDICT, faithful: false, unsupported: ["scored 95%"] }));
-      return request.model === "openai/gpt-6-luna" ? luna(writerJson) : sol(writerJson);
+      return request.model === "openai/gpt-6-luna" ? luna("not JSON") : sol("not JSON");
     });
     const held = await processSession(transcriptDeps(fakeWise().ops, fakeSoniox().client, { callModel: unfaithful as never }), { wiseSessionId: SESSION_ID, trigger: "cron" });
     expect(held).toMatchObject({ result: "awaiting_recording", detail: "summary_draft_held" });
     // Both summary drafts were tried (Sol, then the Luna fallback), each judged at both levels, before the handover.
-    expect(models).toEqual(["openai/gpt-6.1-sol", GLM_MODEL, GLM_MODEL, "openai/gpt-6-luna", GLM_MODEL, GLM_MODEL]);
+    expect(models).toEqual(["openai/gpt-6.1-sol", "openai/gpt-6-luna"]);
     expect(await readSessionRow(db, SESSION_ID)).toMatchObject({ state: "awaiting_recording", evidence: "transcript" });
 
     await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
@@ -998,7 +958,7 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
     expect(outcome).toMatchObject({ result: "verified" });
     expect(soniox.created).toEqual([expect.objectContaining({ audioUrl: "https://files.wiseapp.live/rec.mp4" })]);
     expect(soniox.removed).toEqual([]); // kept for review (triage), at most 72 h
-    expect(models).toEqual(["openai/gpt-6.1-sol", GLM_MODEL, GLM_MODEL]);
+    expect(models).toEqual(["openai/gpt-6.1-sol"]);
     expect(prompts[0]).toContain("Lesson transcript:");
     expect(prompts[0]).toContain("TUTOR: Today we add fractions");
     expect(prompts[0]).toContain("STUDENT: I got three quarters");
@@ -1006,35 +966,31 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
     const row = await readSessionRow(db, SESSION_ID);
     expect(row).toMatchObject({ state: "verified", evidence: "transcript", arm: "sol", sonioxTranscriptionId: "job-1" });
     // Stamped with what produced it.
-    expect(row?.metadata).toMatchObject({ pipeline: { promptVersion: PROMPT_VERSION, judgeVersion: JUDGE_PROMPT_VERSION, arm: "sol", evidence: "transcript" } });
+    expect(row?.metadata).toMatchObject({ pipeline: { promptVersion: PROMPT_VERSION, judgeVersion: null, qualityReview: "deferred", arm: "sol", evidence: "transcript" } });
     expect(row?.metadata).toMatchObject({ transcript: { speakerMethod: "zoom_alignment", audioMinutes: 60 } });
+    const hash = (row?.metadata.pipeline as { lessonEvidenceHash: string }).lessonEvidenceHash;
+    const [retained] = await db.select().from(schema.feedbackIsebEvidence)
+      .where(eq(schema.feedbackIsebEvidence.evidenceHash, hash));
+    expect(retained).toMatchObject({ wiseSessionId: SESSION_ID, atom: null, evidenceKind: "transcript" });
+    expect(retained.lessonRecord).toContain("TUTOR: Today we add fractions");
+    expect(retained.lessonRecord).toContain("STUDENT: I got three quarters");
     const calls = await db.select().from(schema.feedbackAutowriterCalls).where(eq(schema.feedbackAutowriterCalls.role, "transcriber"));
     expect(calls).toHaveLength(1);
     expect(Number(calls[0].costUsd)).toBeCloseTo(0.1);
   });
 
-  it("falls back to Luna when one judge level rejects Sol's transcript draft, instead of holding the class", async () => {
+  it("keeps a transcript class transcribing over OpenRouter credit, without counting a writer failure (no summary fallback)", async () => {
     await seedRow({ state: "awaiting_recording", evidence: "transcript" });
-    const wise = fakeWise({ details: [sessionDetail(RECORDING)] });
-    const soniox = fakeSoniox();
-    const models: string[] = [];
-    let judged = 0;
-    const callModel = vi.fn(async (request: { model: string; schemaName: string }) => {
-      models.push(request.model);
-      if (request.schemaName === "post_class_feedback") return request.model === "openai/gpt-6-luna" ? luna(writerJson) : sol(writerJson);
-      judged += 1;
-      // Only the first judge call (Sol's draft at one level) flags it: the other level's pass does not save the draft.
-      return glm(JSON.stringify(judged === 1 ? { ...PASSING_VERDICT, faithful: false, unsupported: ["scored 95%"] } : PASSING_VERDICT));
-    });
-    expect(await processSession(transcriptDeps(wise.ops, soniox.client, { callModel: callModel as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
-      .toMatchObject({ result: "verified" });
-    expect(models).toEqual(["openai/gpt-6.1-sol", GLM_MODEL, GLM_MODEL, "openai/gpt-6-luna", GLM_MODEL, GLM_MODEL]);
-    expect(wise.posts).toHaveLength(1);
-    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({
-      state: "verified", evidence: "transcript", arm: "luna", metadata: { pipeline: { arm: "luna", evidence: "transcript" } },
-    });
-    const writers = await db.select().from(schema.feedbackAutowriterCalls).where(eq(schema.feedbackAutowriterCalls.role, "writer"));
-    expect(writers.map((call) => call.arm).toSorted()).toEqual(["luna", "sol"]);
+    const keyLimit: OpenRouterCallResult = { ok: false, error: "Insufficient credits", httpStatus: 402, model: null, provider: null, finishReason: null, usage: null, latencyMs: 5 };
+    for (const run of [1, 2, 3, 4]) {
+      const outcome = await processSession(transcriptDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, fakeSoniox().client, { callModel: vi.fn(async () => keyLimit) as never }),
+        { wiseSessionId: SESSION_ID, trigger: "webhook" });
+      expect(outcome, `${run}`).toMatchObject({ result: "infra" });
+      const row = await readSessionRow(db, SESSION_ID);
+      expect(row, `${run}`).toMatchObject({ state: "transcribing", evidence: "transcript", reason: "infra:sol:Insufficient credits" });
+      expect(Number(row?.metadata.writerErrors ?? 0), `${run}`).toBe(0);
+    }
+    expect(await db.select().from(schema.feedbackAutowriterIncidents)).toHaveLength(1);
   });
 
   it("leaves a slow transcription for the next run, which finishes it", async () => {
@@ -1119,12 +1075,12 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
       expect(model.calls, label).toEqual(DRAFT_CALLS);
       expect(wise.posts, label).toHaveLength(1);
       expect(wise.posts[0].answers.map((answer) => answer.answer).join("\n"), label).not.toContain("The older draft");
-      // The older GLM draft is replaced by one Sol writes now, judged at both levels.
+      // The older GLM draft is replaced by a current draft with quality review deferred.
       expect(await readSessionRow(db, SESSION_ID), label).toMatchObject({
         arm: "sol",
         metadata: {
-          judge: PASSING_STORED,
-          pipeline: { promptVersion: PROMPT_VERSION, judgeVersion: JUDGE_PROMPT_VERSION, arm: "sol", evidence: "transcript" },
+          judge: null,
+          pipeline: { promptVersion: PROMPT_VERSION, judgeVersion: null, qualityReview: "deferred", arm: "sol", evidence: "transcript" },
         },
       });
     }
@@ -1138,6 +1094,31 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
     const soniox = fakeSoniox();
     await processSession(transcriptDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client), { wiseSessionId: SESSION_ID, trigger: "cron" });
     expect(soniox.created).toHaveLength(1);
+  });
+
+  it("writes from the transcript when Soniox hears one voice but Zoom's timing names each phrase (zoom_timing)", async () => {
+    await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+    const merged = lessonTokens().map((token) => ({ ...token, speaker: "1" }));
+    const at = (ms: number) => new Date(ms).toISOString().slice(11, 23);
+    const cues = lessonTokens().map((token, index) => `${index + 1}\n${at(token.start_ms)} --> ${at(token.end_ms)}\n` +
+      `${token.speaker === "1" ? "Kevin (Kev) Y. Hsieh Online" : "Somchai (Tom.Ja) Jaidee"}: words`).join("\n\n");
+    const prompts: string[] = [];
+    const callModel = vi.fn(async (request: { schemaName: string; messages: Array<{ content: string }> }) => {
+      prompts.push(request.messages.map((message) => message.content).join("\n"));
+      return request.schemaName === "post_class_feedback" ? sol(writerJson) : glm(FAITHFUL_VERDICT);
+    });
+    const outcome = await processSession(
+      transcriptDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, fakeSoniox({ tokens: merged }).client,
+        { callModel: callModel as never, fetchText: async () => `WEBVTT\n\n${cues}\n` }),
+      { wiseSessionId: SESSION_ID, trigger: "webhook" },
+    );
+    expect(outcome).toMatchObject({ result: "verified" });
+    expect(prompts[0]).toContain("TUTOR: Today we add fractions");
+    expect(prompts[0]).toContain("STUDENT: I got three quarters");
+    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({
+      state: "verified", evidence: "transcript",
+      metadata: { transcript: { speakerMethod: "zoom_timing", labelled: 100, shares: { tutor: 55, student: 45, other: 0 } } },
+    });
   });
 
   it("holds the class when it cannot tell tutor from student", async () => {
@@ -1250,6 +1231,235 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
     const failing = async () => { throw new Error("HTTP 503"); };
     expect(await processSession(transcriptDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, fakeSoniox().client, { fetchText: failing }), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
       .toMatchObject({ result: "transcribing", detail: "zoom_transcript_pending" });
+  });
+
+  describe("English lessons from Zoom's captions (FEEDBACK_AUTOWRITER_ZOOM_ENGLISH)", () => {
+    const EARLIER = "6a00000000000000000000e1";
+    const at = (ms: number) => new Date(ms).toISOString().slice(11, 23);
+    /** Zoom's captions of a whole English lesson (50 of its 60 minutes), the tutor and the student by name. */
+    const englishCaptions = (extra = "") => {
+      const cues: string[] = [];
+      for (let minute = 0; minute < 50; minute += 1) {
+        const start = minute * 60_000;
+        cues.push(`${at(start)} --> ${at(start + 25_000)}\nKevin (Kev) Y. Hsieh Online: Today we add fractions with unlike denominators and simplify.`);
+        cues.push(`${at(start + 31_000)} --> ${at(start + 55_000)}\nSomchai (Tom.Ja) Jaidee: I got three quarters with the common denominator.`);
+      }
+      return `WEBVTT\n\n${cues.join("\n\n")}\n${extra}`;
+    };
+    /** An earlier lesson of the same class, transcribed by Soniox (or written from Zoom's captions). */
+    const seedEarlier = async (transcript: Record<string, unknown>, options: {
+      teacher?: string; classId?: string; endedAt?: Date; reason?: string; sessionId?: string;
+    } = {}) => {
+      const wiseSessionId = options.sessionId ?? EARLIER;
+      await ensureSessionRow(db, {
+        wiseSessionId, wiseClassId: options.classId ?? CLASS_ID, wiseTeacherUserId: options.teacher ?? KEVIN,
+        scheduledEndAt: options.endedAt ?? new Date("2026-09-21T09:30:00.000Z"), deadlineAt: new Date("2026-09-23T16:59:59.999Z"), trigger: "test",
+      });
+      await db.update(S).set({ state: "verified", evidence: "transcript", reason: options.reason ?? null, metadata: { transcript } })
+        .where(eq(S.wiseSessionId, wiseSessionId));
+    };
+    /** The reason a class went to Soniox, after one look at it with a recording ready. */
+    const sonioxBecause = async (overrides: Partial<AutowriterDeps> = {}, detail = sessionDetail(RECORDING)) => {
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const soniox = fakeSoniox();
+      await processSession(zoomDeps(fakeWise({ details: [detail] }).ops, soniox.client, overrides), { wiseSessionId: SESSION_ID, trigger: "webhook" });
+      const metadata = (await readSessionRow(db, SESSION_ID))?.metadata as { zoomEnglish?: { reason?: string }; transcript?: { source?: string } };
+      return { created: soniox.created.length, reason: metadata.zoomEnglish?.reason ?? null, source: metadata.transcript?.source ?? null };
+    };
+    const zoomDeps = (ops: WiseFeedbackOps, soniox: ReturnType<typeof fakeSoniox>["client"], overrides: Partial<AutowriterDeps> = {}) =>
+      transcriptDeps(ops, soniox, { zoomEnglish: true, fetchText: async () => englishCaptions(), ...overrides });
+
+    it("writes an English lesson from Zoom's captions, with no Soniox job", async () => {
+      await seedEarlier({ thaiShare: 0, speakerMethod: "zoom_alignment" });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const wise = fakeWise({ details: [sessionDetail(RECORDING)] });
+      const soniox = fakeSoniox();
+      const prompts: string[] = [];
+      const callModel = vi.fn(async (request: { schemaName: string; messages: Array<{ content: string }> }) => {
+        prompts.push(request.messages.map((message) => message.content).join("\n"));
+        return request.schemaName === "post_class_feedback" ? sol(writerJson) : glm(FAITHFUL_VERDICT);
+      });
+      expect(await processSession(zoomDeps(wise.ops, soniox.client, { callModel: callModel as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
+        .toMatchObject({ result: "verified" });
+      expect(soniox.created).toEqual([]);
+      expect(prompts[0]).toContain("TUTOR: Today we add fractions with unlike denominators and simplify.");
+      expect(prompts[0]).toContain("STUDENT: I got three quarters with the common denominator.");
+      expect(wise.posts).toHaveLength(1);
+      const row = await readSessionRow(db, SESSION_ID);
+      expect(row).toMatchObject({ state: "verified", evidence: "transcript", sonioxTranscriptionId: null });
+      expect(row?.metadata).toMatchObject({
+        transcript: { source: "zoom", speakerMethod: "zoom_alignment", thaiShare: 0 },
+        pipeline: { evidence: "transcript" },
+      });
+      expect(await db.select().from(schema.feedbackAutowriterCalls).where(eq(schema.feedbackAutowriterCalls.role, "transcriber"))).toHaveLength(0);
+    });
+
+    it("sends a class to Soniox, and keeps it there, when its last Soniox transcript had Thai in it or it has none", async () => {
+      // Only a lesson written from Zoom's captions: that is not a Soniox measurement of the class's language.
+      await seedEarlier({ thaiShare: 0, source: "zoom" });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const soniox = fakeSoniox();
+      expect(await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
+        .toMatchObject({ result: "verified" });
+      expect(soniox.created).toHaveLength(1);
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({
+        zoomEnglish: { route: "soniox", reason: "no_class_history" }, transcript: { source: "soniox" },
+      });
+
+      await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
+      await seedEarlier({ thaiShare: 0.05 });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const second = fakeSoniox();
+      await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, second.client), { wiseSessionId: SESSION_ID, trigger: "webhook" });
+      expect(second.created).toHaveLength(1);
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({ zoomEnglish: { route: "soniox", reason: "class_thai" } });
+    });
+
+    it("sends Thai captions and captions with a third name to Soniox, which still uses them for the names", async () => {
+      await seedEarlier({ thaiShare: 0 });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const soniox = fakeSoniox();
+      const parent = "\n50:10.000 --> 50:20.000\nMom iPad: Thank you teacher\n";
+      expect(await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, { fetchText: async () => englishCaptions(parent) }),
+        { wiseSessionId: SESSION_ID, trigger: "webhook" })).toMatchObject({ result: "verified" });
+      expect(soniox.created).toHaveLength(1);
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({
+        zoomEnglish: { route: "soniox", reason: "unnamed_speaker" }, transcript: { source: "soniox", speakerMethod: "zoom_alignment" },
+      });
+    });
+
+    it("waits for captions not published yet, then Soniox after 20 minutes without waiting for Zoom again", async () => {
+      await seedEarlier({ thaiShare: 0 });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const failing = async () => { throw new Error("HTTP 404"); };
+      const soniox = fakeSoniox();
+      expect(await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, { fetchText: failing }), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
+        .toMatchObject({ result: "transcribing", detail: "zoom_transcript_pending" });
+      expect(soniox.created).toEqual([]);
+      const waiting = await readSessionRow(db, SESSION_ID);
+      expect(waiting).toMatchObject({ state: "transcribing", reason: "zoom_transcript_pending", sonioxTranscriptionId: null });
+      expect(waiting?.metadata).toHaveProperty("zoomWaitSince");
+
+      // 21 minutes after the first look, still no captions: Soniox, and no second wait for Zoom's names.
+      await db.update(S).set({
+        nextAttemptAt: sql`now() - interval '1 second'` as never,
+        metadata: { ...waiting!.metadata, zoomWaitSince: new Date(Date.now() - 21 * 60_000).toISOString() },
+      }).where(eq(S.wiseSessionId, SESSION_ID));
+      const tokens = lessonTokens().map((token) => token.speaker === "2" ? { ...token, text: " Three quarters." } : token);
+      const later = fakeSoniox({ tokens });
+      expect(await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, later.client, { fetchText: failing }), { wiseSessionId: SESSION_ID, trigger: "cron" }))
+        .toMatchObject({ result: "verified" });
+      expect(later.created).toHaveLength(1);
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({
+        zoomEnglish: { route: "soniox", reason: "zoom_transcript_missing" }, transcript: { source: "soniox", speakerMethod: "talk_share" },
+      });
+    });
+
+    it("sends a draft from Zoom's captions that has invalid fields to Soniox instead of a person", async () => {
+      await seedEarlier({ thaiShare: 0 });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const unfaithful = vi.fn(async (request: { schemaName: string; model: string }) => {
+        if (request.schemaName !== "post_class_feedback") return glm(JSON.stringify({ ...PASSING_VERDICT, faithful: false, unsupported: ["scored 95%"] }));
+        return request.model === "openai/gpt-6-luna" ? luna("not JSON") : sol("not JSON");
+      });
+      const soniox = fakeSoniox();
+      expect(await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, { callModel: unfaithful as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
+        .toMatchObject({ result: "awaiting_recording", detail: "zoom_draft_held" });
+      expect(soniox.created).toEqual([]);
+      const handed = await readSessionRow(db, SESSION_ID);
+      expect(handed).toMatchObject({ state: "awaiting_recording", reason: "zoom_draft_held", evidence: "transcript" });
+      expect(handed?.metadata).toMatchObject({ zoomEnglish: { route: "soniox", reason: "zoom_draft_held" }, transcript: { source: "zoom" } });
+      expect(handed?.metadata).not.toHaveProperty("alertKind");
+
+      // Due now: the next look transcribes with Soniox (the captions are not tried again).
+      await db.update(S).set({ nextAttemptAt: sql`now() - interval '1 second'` as never }).where(eq(S.wiseSessionId, SESSION_ID));
+      expect(await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client), { wiseSessionId: SESSION_ID, trigger: "cron" }))
+        .toMatchObject({ result: "verified" });
+      expect(soniox.created).toHaveLength(1);
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({ transcript: { source: "soniox" }, zoomEnglish: { route: "soniox" } });
+    });
+
+    it("counts only this tutor's own Soniox lessons of this class from the last 30 days, usable ones only", async () => {
+      // A substitute (another tutor) taught the earlier, English lesson: it says nothing about this tutor's lessons.
+      await seedEarlier({ thaiShare: 0 }, { teacher: GIFT });
+      expect(await sonioxBecause()).toEqual({ created: 1, reason: "no_class_history", source: "soniox" });
+      await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
+      // Another class of the same tutor.
+      await seedEarlier({ thaiShare: 0 }, { classId: "6a00000000000000000000c9" });
+      expect(await sonioxBecause()).toMatchObject({ created: 1, reason: "no_class_history" });
+      await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
+      // Held as too short: no evidence of how the class talks.
+      await seedEarlier({ thaiShare: 0 }, { reason: "recording_too_short" });
+      expect(await sonioxBecause()).toMatchObject({ created: 1, reason: "no_class_history" });
+      await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
+      // Ended just over 30 days before now (NOW − 30 days − 1 h) …
+      await seedEarlier({ thaiShare: 0 }, { endedAt: new Date(NOW.getTime() - 30 * 86_400_000 - 3_600_000) });
+      expect(await sonioxBecause()).toMatchObject({ created: 1, reason: "no_class_history" });
+      await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
+      // … and just inside them: written from the captions.
+      await seedEarlier({ thaiShare: 0 }, { endedAt: new Date(NOW.getTime() - 30 * 86_400_000 + 3_600_000) });
+      expect(await sonioxBecause()).toEqual({ created: 0, reason: null, source: "zoom" });
+    });
+
+    it("sends captions in several parts to Soniox at once, without waiting", async () => {
+      await seedEarlier({ thaiShare: 0 });
+      const parts = sessionDetail({ ...RECORDING, rawTranscript: [{ url: "https://files.wiseapp.live/a.vtt" }, { url: "https://files.wiseapp.live/b.vtt" }] });
+      expect(await sonioxBecause({}, parts)).toMatchObject({ created: 1, reason: "zoom_transcript_parts" });
+    });
+
+    it("keeps why Zoom's captions did not do even when the Soniox submit fails", async () => {
+      await seedEarlier({ thaiShare: 0.2 });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const failing = { ...fakeSoniox().client, create: vi.fn(async () => { throw new SonioxError("HTTP 402: no credit", 402); }) };
+      expect(await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, failing), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
+        .toMatchObject({ result: "infra" });
+      const row = await readSessionRow(db, SESSION_ID);
+      expect(row).toMatchObject({ state: "awaiting_recording", sonioxTranscriptionId: null, metadata: { zoomEnglish: { route: "soniox", reason: "class_thai" } } });
+    });
+
+    it("starts the counts again when a Zoom draft goes to Soniox, and sends the writer's third failure on the captions to Soniox", async () => {
+      await seedEarlier({ thaiShare: 0 });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript", metadata: { writerErrors: 1, judgeErrors: 2, judgeUnreached: 1 } });
+      const unfaithful = vi.fn(async (request: { schemaName: string; model: string }) => {
+        if (request.schemaName !== "post_class_feedback") return glm(JSON.stringify({ ...PASSING_VERDICT, faithful: false, unsupported: ["scored 95%"] }));
+        return request.model === "openai/gpt-6-luna" ? luna("not JSON") : sol("not JSON");
+      });
+      expect(await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, fakeSoniox().client, { callModel: unfaithful as never }), { wiseSessionId: SESSION_ID, trigger: "webhook" }))
+        .toMatchObject({ result: "awaiting_recording", detail: "zoom_draft_held" });
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({ writerErrors: 0, judgeErrors: 0, judgeUnreached: 0 });
+
+      await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
+      await seedEarlier({ thaiShare: 0 });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const timeout: OpenRouterCallResult = { ok: false, error: "timeout", httpStatus: null, model: null, provider: null, finishReason: null, usage: null, latencyMs: 5 };
+      const writerDown = vi.fn(async (request: { schemaName: string }) => request.schemaName === "post_class_feedback" ? timeout : glm(FAITHFUL_VERDICT));
+      const soniox = fakeSoniox();
+      const run = async () => {
+        await db.update(S).set({ nextAttemptAt: sql`now() - interval '1 second'` as never }).where(eq(S.wiseSessionId, SESSION_ID));
+        return processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, { callModel: writerDown as never }), { wiseSessionId: SESSION_ID, trigger: "cron" });
+      };
+      // Counted on the captions route too (not a transcript-first class), and retried …
+      expect(await run()).toMatchObject({ result: "infra" });
+      expect(await run()).toMatchObject({ result: "infra" });
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({ writerErrors: 2, transcript: { source: "zoom" } });
+      // … the third failure in a row: Soniox's transcript gets the class (not the summary), its count from zero.
+      expect(await run()).toMatchObject({ result: "awaiting_recording", detail: "zoom_writer_failed" });
+      expect(soniox.created).toEqual([]);
+      expect(await readSessionRow(db, SESSION_ID)).toMatchObject({
+        state: "awaiting_recording", evidence: "transcript", reason: "zoom_writer_failed",
+        metadata: { writerErrors: 0, zoomEnglish: { route: "soniox", reason: "zoom_writer_failed" }, writerFailure: expect.stringContaining("timeout") },
+      });
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).not.toHaveProperty("summaryFallback");
+    });
+
+    it("with the switch off, transcribes every class with Soniox as before", async () => {
+      await seedEarlier({ thaiShare: 0 });
+      await seedRow({ state: "awaiting_recording", evidence: "transcript" });
+      const soniox = fakeSoniox();
+      await processSession(zoomDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, { zoomEnglish: false }), { wiseSessionId: SESSION_ID, trigger: "webhook" });
+      expect(soniox.created).toHaveLength(1);
+      expect((await readSessionRow(db, SESSION_ID))?.metadata).not.toHaveProperty("zoomEnglish");
+    });
   });
 
   it("deletes a finished class's leftover Soniox job during the sweep once its review window is over", async () => {
@@ -1402,7 +1612,7 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
       evidence: "transcript",
       arm: "sol",
       fields: expect.objectContaining({ topics: GOOD_FIELDS.topics }),
-      metadata: { draftEvidence: "transcript", judge: { faithful: true } },
+      metadata: { draftEvidence: "transcript", judge: null },
     });
     // Not done yet: its transcript's review window has not started.
     expect((await readSessionRow(db, SESSION_ID))?.metadata).not.toHaveProperty("sonioxRetainUntil");
@@ -1431,11 +1641,8 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
     const lateDeps = transcriptDeps(wise.ops, soniox.client);
     lateDeps.callModel = vi.fn(async (request: { schemaName: string }) => {
       calls.push(request.schemaName);
-      if (request.schemaName === "post_class_feedback") return sol(writerJson);
-      // Both levels are in flight by the time either answers.
-      await new Promise((resolve) => setTimeout(resolve, 5));
       lateDeps.deadlineMs = Date.now() + 200_000;
-      return glm(FAITHFUL_VERDICT);
+      return sol(writerJson);
     }) as never;
     vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "commit-that-wrote-it");
     try {
@@ -1456,8 +1663,8 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
       sonioxTranscriptionId: "job-1", leaseToken: null,
       fields: expect.objectContaining({ topics: GOOD_FIELDS.topics }),
       metadata: {
-        draftEvidence: "transcript", judge: PASSING_STORED,
-        pipeline: { commitSha: "commit-that-wrote-it", promptVersion: PROMPT_VERSION, judgeVersion: JUDGE_PROMPT_VERSION, arm: "sol", evidence: "transcript" },
+        draftEvidence: "transcript", judge: null,
+        pipeline: { commitSha: "commit-that-wrote-it", promptVersion: PROMPT_VERSION, judgeVersion: null, qualityReview: "deferred", arm: "sol", evidence: "transcript" },
       },
     });
     expect(kept?.nextAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() + 9 * 60_000);
@@ -1621,7 +1828,7 @@ describe("second pass: Soniox transcript (Postgres + fakes)", () => {
       vi.unstubAllEnvs();
     }
     expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({
-      pipeline: { commitSha: "abc123", promptVersion: PROMPT_VERSION, judgeVersion: JUDGE_PROMPT_VERSION, arm: "sol", evidence: "summary" },
+      pipeline: { commitSha: "abc123", promptVersion: PROMPT_VERSION, judgeVersion: null, qualityReview: "deferred", arm: "sol", evidence: "summary" },
     });
   });
 
@@ -1752,9 +1959,6 @@ describe("transcript first (Postgres + fakes)", () => {
     const base = glm(content);
     return base.ok ? { ...base, model: config?.expectModel ?? request.model, provider: config?.expectProvider ?? base.provider } : base;
   };
-  const unfaithfulModel = () => vi.fn(async (request: { model: string; schemaName: string }) => request.schemaName === "post_class_feedback"
-    ? routed(request, writerJson)
-    : routed(request, JSON.stringify({ faithful: false, unsupported: ["scored 95%"], misattributed: [], homeworkNotSet: [] })));
   const promptRecorder = () => {
     const prompts: string[] = [];
     const callModel = vi.fn(async (request: { model: string; schemaName: string; messages: Array<{ content: string }> }) => {
@@ -1959,27 +2163,22 @@ describe("transcript first (Postgres + fakes)", () => {
       };
     };
     const writer = `writer:${AUTOWRITER_MODELS.writer.model}`;
-    const judge = `judge:${AUTOWRITER_MODELS.judge.model}`;
     const arm = AUTOWRITER_MODELS.writer.arm;
     const counted = async () => ((await readSessionRow(db, SESSION_ID))?.metadata as { writerErrors?: unknown }).writerErrors;
 
-    // 1. The writer times out: retried on the kept job (an infra failure never goes to the fallback writer).
-    const first = attempt([failedCall("timeout")]);
-    expect(await first.run()).toMatchObject({ result: "infra", detail: `${arm}:timeout` });
-    expect(first.model.seen).toEqual([writer]);
+    // 1. The writer times out, and so does the next writer it hands the class to (12 Oct): retried on the kept job.
+    const first = attempt([failedCall("timeout"), failedCall("timeout")]);
+    expect(await first.run()).toMatchObject({ result: "infra", detail: `${arm}:timeout; ${AUTOWRITER_MODELS.fallbackWriter.arm}:timeout` });
+    expect(first.model.seen).toEqual([writer, `writer:${AUTOWRITER_MODELS.fallbackWriter.model}`]);
     expect(await readSessionRow(db, SESSION_ID)).toMatchObject({
       state: "transcribing", evidence: "transcript", sonioxTranscriptionId: "job-1", metadata: { writerErrors: 1 },
     });
 
-    // 2. The writer answers and a judge level times out: a judge failure just retries (owner decision, 30 Sep) —
-    // and a run that ends in one starts the writer's count again.
-    const second = attempt([null, failedCall("timeout")]);
-    expect(await second.run()).toMatchObject({ result: "infra", detail: "judge:medium:timeout" });
-    expect(second.model.seen).toEqual([writer, judge, judge]);
-    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({ state: "transcribing", reason: "infra:judge:medium:timeout", metadata: { writerErrors: 0 } });
+    // Start a new run of writer failures.
+    await db.update(S).set({ metadata: { handover: "transcript_first", writerErrors: 0 } }).where(eq(S.wiseSessionId, SESSION_ID));
 
     // 3. Two writer failures in a row (a time-out, a provider error).
-    expect(await attempt([failedCall("timeout")]).run()).toMatchObject({ result: "infra", detail: `${arm}:timeout` });
+    expect(await attempt([failedCall("timeout"), failedCall("timeout")]).run()).toMatchObject({ result: "infra", detail: `${arm}:timeout; ${AUTOWRITER_MODELS.fallbackWriter.arm}:timeout` });
     expect(await attempt([failedCall("Provider returned error", 500)]).run()).toMatchObject({ result: "infra", detail: `${arm}:Provider returned error` });
     expect(await counted()).toBe(2);
 
@@ -2033,303 +2232,18 @@ describe("transcript first (Postgres + fakes)", () => {
     });
   });
 
-  it("never falls back for a judge failure, however often the judge fails: only the writer's failures count", async () => {
-    // Two writer failures already counted: under the first rule (writer or judge) the next failure fell back.
+  it("hands a writer's own time-out to the next writer in the same run, posts that draft and starts the count again (12 Oct)", async () => {
     await handedOver({ metadata: { ...HANDED_OVER, writerErrors: 2 } });
     const soniox = fakeSoniox();
-    const judgeReply = (content: string) => routed({ model: AUTOWRITER_MODELS.judge.model }, content);
-    // Model calls in order: the writer, then the judge at medium and at high (a level's second try comes last).
-    const failures: Array<[string, Array<OpenRouterCallResult | null>, string]> = [
-      ["medium times out", [null, failedCall("timeout")], "judge:medium:timeout"],
-      ["high times out", [null, null, failedCall("timeout")], "judge:high:timeout"],
-      ["high gives no verdict in two tries", [null, null, judgeReply("not json"), judgeReply("{}")], "judge:high:judge_unparseable"],
-      ["medium answers from another host", [null, { ...judgeReply(FAITHFUL_VERDICT), provider: "SomeOtherHost" } as OpenRouterCallResult], "judge:medium:provider_mismatch:SomeOtherHost"],
-      ["both time out", [null, failedCall("timeout"), failedCall("timeout")], "judge:medium:timeout"],
-    ];
-    for (const [label, replies, detail] of failures) {
-      const model = scriptedModel(replies);
-      expect(await processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, {
-        callModel: model.callModel as never, now: () => after(40),
-      }), webhook), label).toMatchObject({ result: "infra", detail });
-      const row = await readSessionRow(db, SESSION_ID);
-      // Retried on the kept job in 10 minutes; each run ended in a judge failure, so the writer's count is back to zero.
-      expect(row, label).toMatchObject({ state: "transcribing", evidence: "transcript", sonioxTranscriptionId: "job-1", metadata: { writerErrors: 0 } });
-      expect(row?.metadata, label).not.toHaveProperty("summaryFallback");
-    }
-    expect((await readSessionRow(db, SESSION_ID))?.retryCount).toBe(failures.length);
-    expect(soniox.created).toHaveLength(1);
-
-    // Once the judge answers, the class is posted from its transcript.
-    const wise = fakeWise({ details: [sessionDetail(RECORDING)] });
-    expect(await processSession(firstDeps(wise.ops, soniox.client, { now: () => after(90) }), webhook)).toMatchObject({ result: "verified" });
-    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({ state: "verified", evidence: "transcript", metadata: { judge: PASSING_STORED } });
-  });
-
-  it("counts a run in which a judge rejects Sol's draft and the Luna fallback then fails: it ends in a writer failure (owner decision, 30 Sep 17:00)", async () => {
-    await handedOver({ metadata: { ...HANDED_OVER, writerErrors: 1 } });
-    const soniox = fakeSoniox();
-    const unfaithful = routed({ model: AUTOWRITER_MODELS.judge.model }, JSON.stringify({ ...PASSING_VERDICT, faithful: false, unsupported: ["scored 95%"] }));
-    const writer = `writer:${AUTOWRITER_MODELS.writer.model}`;
-    const fallback = `writer:${AUTOWRITER_MODELS.fallbackWriter.model}`;
-    const judge = `judge:${AUTOWRITER_MODELS.judge.model}`;
-    // Sol delivers, one judge level rejects the draft, the other passes it; then Luna times out.
-    const rejectedThenFailed = () => scriptedModel([null, unfaithful, null, failedCall("timeout")]);
-    const first = rejectedThenFailed();
-    expect(await processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, { callModel: first.callModel as never, now: () => after(40) }), webhook))
-      .toMatchObject({ result: "infra", detail: `${AUTOWRITER_MODELS.fallbackWriter.arm}:timeout` });
-    expect(first.seen).toEqual([writer, judge, judge, fallback]);
-    // Sol did deliver a draft in this run, and the count still goes up: 1 → 2.
-    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({ state: "transcribing", metadata: { writerErrors: 2 } });
-    // The third such run in a row writes the class from the summary.
-    const second = rejectedThenFailed();
-    expect(await processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, { callModel: second.callModel as never, now: () => after(50) }), webhook))
-      .toMatchObject({ result: "summary_fallback", detail: "writer_failed" });
+    const model = scriptedModel([failedCall("timeout")]);
+    expect(await processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, {
+      callModel: model.callModel as never, now: () => after(40),
+    }), webhook)).toMatchObject({ result: "verified" });
+    expect(model.seen).toEqual([`writer:${AUTOWRITER_MODELS.writer.model}`, `writer:${AUTOWRITER_MODELS.fallbackWriter.model}`]);
     expect(await readSessionRow(db, SESSION_ID)).toMatchObject({
-      state: "pending", evidence: "summary", metadata: { writerErrors: 3, writerFailure: `${AUTOWRITER_MODELS.fallbackWriter.arm}:timeout`, summaryFallback: { cause: "writer_failed" } },
+      state: "verified", evidence: "transcript", arm: AUTOWRITER_MODELS.fallbackWriter.arm, metadata: { writerErrors: 0 },
     });
-  });
-
-  it("tells a person once when the judge has failed three runs in a row on a class, and keeps retrying it", async () => {
-    await handedOver();
-    const soniox = fakeSoniox();
-    const attempt = (replies: Array<OpenRouterCallResult | null>) => processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, {
-      callModel: scriptedModel(replies).callModel as never, now: () => after(40),
-    }), webhook);
-    /** The writer delivers; the judge times out at one level. */
-    const judgeFails = () => attempt([null, failedCall("timeout")]);
-    /** A sweep with nothing due: it only sends the digest. */
-    const digest = async () => {
-      const sweepDeps = firstDeps(fakeWise().ops, soniox.client);
-      const result = await runSweep(sweepDeps);
-      return { sent: result.alertsSent, emails: sweepDeps.emails, processed: result.processed };
-    };
-    const row = async () => (await readSessionRow(db, SESSION_ID))!;
-
-    // Two failures: counted, nobody told yet.
-    expect(await judgeFails()).toMatchObject({ result: "infra", detail: "judge:medium:timeout" });
-    expect(await judgeFails()).toMatchObject({ result: "infra", detail: "judge:medium:timeout" });
-    expect((await row()).metadata).toMatchObject({ judgeErrors: 2 });
-    expect((await row()).metadata).not.toHaveProperty("alertKind");
-    expect(await digest()).toMatchObject({ sent: 0, emails: [], processed: {} });
-
-    // The third in a row: one alert in the digest. The class is where it was — retried every 10 minutes, never a fallback.
-    expect(await judgeFails()).toMatchObject({ result: "infra", detail: "judge:medium:timeout" });
-    expect(await row()).toMatchObject({
-      state: "transcribing", evidence: "transcript", reason: "infra:judge:medium:timeout", sonioxTranscriptionId: "job-1", retryCount: 3,
-      metadata: { judgeErrors: 3, alertKind: "judge_failing", writerErrors: 0 },
-    });
-    expect((await row()).metadata).not.toHaveProperty("summaryFallback");
-    expect((await row()).nextAttemptAt!.getTime()).toBeGreaterThan(Date.now() + 9 * 60_000);
-    const third = await digest();
-    expect(third).toMatchObject({ sent: 1, processed: {} });
-    expect(third.emails).toHaveLength(1);
-    expect(third.emails[0].text).toContain("could not be checked 3 runs in a row");
-    expect(third.emails[0].text).toContain("infra:judge:medium:timeout");
-    expect((await row()).alertsSent).toHaveProperty("judge_failing");
-
-    // It keeps failing: counted, not reported again. A writer failure in between says nothing about the judge.
-    expect(await judgeFails()).toMatchObject({ result: "infra" });
-    expect(await attempt([failedCall("timeout")])).toMatchObject({ result: "infra", detail: `${AUTOWRITER_MODELS.writer.arm}:timeout` });
-    expect((await row()).metadata).toMatchObject({ judgeErrors: 4, writerErrors: 1 });
-    expect(await digest()).toMatchObject({ sent: 0, emails: [] });
-
-    // The judge answers: posted from the transcript, and the count is back at zero.
-    expect(await attempt([])).toMatchObject({ result: "verified" });
-    expect(await row()).toMatchObject({ state: "verified", evidence: "transcript", metadata: { judgeErrors: 0 } });
-    expect(soniox.created).toHaveLength(1);
-  });
-
-  it("drops a judge_failing alert that was not sent yet once the judge answers", async () => {
-    await handedOver({ metadata: { ...HANDED_OVER, judgeErrors: 2 } });
-    const soniox = fakeSoniox();
-    const attempt = (replies: Array<OpenRouterCallResult | null>) => processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, {
-      callModel: scriptedModel(replies).callModel as never, now: () => after(40),
-    }), webhook);
-    expect(await attempt([null, null, failedCall("timeout")])).toMatchObject({ result: "infra", detail: "judge:high:timeout" });
-    expect((await readSessionRow(db, SESSION_ID))?.metadata).toMatchObject({ judgeErrors: 3, alertKind: "judge_failing" });
-    // A webhook run (no digest of its own) gets through before the next sweep.
-    expect(await attempt([])).toMatchObject({ result: "verified" });
-    const sweepDeps = firstDeps(fakeWise().ops, soniox.client);
-    expect(await runSweep(sweepDeps)).toMatchObject({ alertsSent: 0 });
-    expect(sweepDeps.emails).toEqual([]);
-    expect((await readSessionRow(db, SESSION_ID))?.alertsSent).not.toHaveProperty("judge_failing");
-  });
-
-  describe("judge_failing: what counts, and when it alerts", () => {
-    const RATE_LIMIT = "z-ai/glm-5.3-flash is temporarily rate-limited upstream. Please retry shortly.";
-    const BLAME = /the judge model failed|failures of the judge model/u;
-    const soniox = () => fakeSoniox();
-    type Soniox = ReturnType<typeof fakeSoniox>;
-    /** One run on the class's kept Soniox job, with the model replies given in call order. */
-    const attempt = (client: Soniox, replies: Array<OpenRouterCallResult | null>, overrides: Partial<AutowriterDeps> = {}) =>
-      processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, client.client, {
-        callModel: scriptedModel(replies).callModel as never, now: () => after(40), ...overrides,
-      }), webhook);
-    /** The writer delivers, and every judge call gets `reply` (a rate-limited level is asked four times in a webhook run). */
-    const judged = (client: Soniox, reply: OpenRouterCallResult, overrides: Partial<AutowriterDeps> = {}) =>
-      processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, client.client, {
-        callModel: vi.fn(async (request: { model: string; schemaName: string }) =>
-          request.schemaName === "post_class_feedback" ? routed(request, writerJson) : reply) as never,
-        now: () => after(40), ...overrides,
-      }), webhook);
-    const judgeTimesOut = (client: Soniox, overrides: Partial<AutowriterDeps> = {}) => attempt(client, [null, failedCall("timeout")], overrides);
-    const judgeRateLimited = (client: Soniox) => judged(client, failedCall(RATE_LIMIT, 429));
-    /** A sweep with nothing due: it only sends the digest. */
-    const digest = async (client: Soniox) => {
-      const sweepDeps = firstDeps(fakeWise().ops, client.client);
-      const result = await runSweep(sweepDeps);
-      return { sent: result.alertsSent, suppressed: result.alertsSuppressed, emails: sweepDeps.emails, processed: result.processed };
-    };
-    const row = async () => (await readSessionRow(db, SESSION_ID))!;
-    /** Sol's draft is rejected at one judge level, passed at the other. */
-    const unfaithful = () => routed({ model: AUTOWRITER_MODELS.judge.model }, JSON.stringify({ ...PASSING_VERDICT, faithful: false, unsupported: ["scored 95%"] }));
-
-    it("counts the runs in which the judge could not be asked apart from its own failures: alone they alert only at six in a row, and the alert never blames the judge", async () => {
-      await handedOver();
-      const client = soniox();
-      // Three runs rate limited at the judge — through every in-run retry. Under the first rule this alerted.
-      for (const runs of [1, 2, 3]) {
-        expect(await judgeRateLimited(client), `${runs}`).toMatchObject({ result: "infra", detail: `judge:medium:${RATE_LIMIT}`, rateLimited: "judge" });
-        expect((await row()).metadata, `${runs}`).toMatchObject({ judgeErrors: 0, judgeUnreached: runs, judgeUnreachedCause: "rate_limited" });
-      }
-      expect((await row()).metadata).not.toHaveProperty("alertKind");
-      expect(await digest(client)).toMatchObject({ sent: 0, emails: [], processed: {} });
-
-      // No time left in our own function to start the judge (it needs its full 240 s, 45 s before the deadline) …
-      expect(await judged(client, failedCall("never asked"), { deadlineMs: Date.now() + 200_000 })).toMatchObject({ result: "infra", detail: "function_budget_exhausted" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 0, judgeUnreached: 4, judgeUnreachedCause: "out_of_time" });
-      // … and our OpenRouter account out of credit: neither is the judge's failure.
-      expect(await judged(client, failedCall("Insufficient credits", 402))).toMatchObject({ result: "infra", detail: "judge:medium:Insufficient credits" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 0, judgeUnreached: 5, judgeUnreachedCause: "account_or_connection" });
-      expect((await row()).metadata).not.toHaveProperty("alertKind");
-      expect(await digest(client)).toMatchObject({ sent: 0, emails: [] });
-
-      // The sixth in a row: one alert, saying what it was. The class retries as before.
-      expect(await judgeRateLimited(client)).toMatchObject({ result: "infra" });
-      expect(await row()).toMatchObject({
-        state: "transcribing", reason: `infra:judge:medium:${RATE_LIMIT}`, sonioxTranscriptionId: "job-1", retryCount: 6,
-        metadata: { judgeErrors: 0, judgeUnreached: 6, judgeUnreachedCause: "rate_limited", alertKind: "judge_failing", judgeFailingSince: after(40).toISOString() },
-      });
-      const sixth = await digest(client);
-      expect(sixth).toMatchObject({ sent: 1, processed: {} });
-      expect(sixth.emails).toHaveLength(1);
-      expect(sixth.emails[0].text).toContain("could not be checked 6 runs in a row (not a failure of the judge model: OpenRouter rate limited the judge's route)");
-      expect(sixth.emails[0].text).not.toMatch(BLAME);
-
-      // It goes on: counted, not reported again. Then the judge answers: both counts start again.
-      expect(await judgeRateLimited(client)).toMatchObject({ result: "infra" });
-      expect((await row()).metadata).toMatchObject({ judgeUnreached: 7 });
-      expect(await digest(client)).toMatchObject({ sent: 0, emails: [] });
-      expect(await attempt(client, [])).toMatchObject({ result: "verified" });
-      expect(await row()).toMatchObject({ state: "verified", metadata: { judgeErrors: 0, judgeUnreached: 0 } });
-      expect(client.created).toHaveLength(1);
-    });
-
-    it("alerts at three failures of the judge itself whatever else is counted, and at six runs of both kinds together", async () => {
-      // Two runs already lost to a rate limit: they do not bring the judge's own mark nearer.
-      await handedOver({ metadata: { ...HANDED_OVER, judgeUnreached: 2, judgeUnreachedCause: "rate_limited" } });
-      const client = soniox();
-      expect(await judgeTimesOut(client)).toMatchObject({ result: "infra", detail: "judge:medium:timeout" });
-      expect(await judgeTimesOut(client)).toMatchObject({ result: "infra" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 2, judgeUnreached: 2 });
-      expect((await row()).metadata).not.toHaveProperty("alertKind");
-      // The judge's third failure in a row: the alert, at five runs in all.
-      expect(await judgeTimesOut(client)).toMatchObject({ result: "infra" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 3, judgeUnreached: 2, alertKind: "judge_failing", judgeFailingSince: after(40).toISOString() });
-      const own = await digest(client);
-      expect(own.emails).toHaveLength(1);
-      expect(own.emails[0].text).toContain(
-        "could not be checked 5 runs in a row (failures of the judge model: 3; not its failure: 2 — the last time, OpenRouter rate limited the judge's route)",
-      );
-
-      // Two failures of the judge and four runs in which it could not be asked: six together, so the alert — and the
-      // judge is blamed for its two only.
-      await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
-      await handedOver({ metadata: { ...HANDED_OVER, judgeErrors: 2, judgeUnreached: 3, judgeUnreachedCause: "out_of_time" } });
-      const mixed = soniox();
-      expect(await judgeRateLimited(mixed)).toMatchObject({ result: "infra" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 2, judgeUnreached: 4, alertKind: "judge_failing" });
-      expect((await digest(mixed)).emails[0].text).toContain(
-        "could not be checked 6 runs in a row (failures of the judge model: 2; not its failure: 4 — the last time, OpenRouter rate limited the judge's route)",
-      );
-      // One alert per run of failures: the judge's third failure, later in the same run of them, raises no second one.
-      expect(await judgeTimesOut(mixed)).toMatchObject({ result: "infra" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 3, judgeUnreached: 4 });
-      expect(await digest(mixed)).toMatchObject({ sent: 0, emails: [] });
-    });
-
-    it("never counts 'in a row' across an answer of the judge: a verdict given before the run failed starts both counts again", async () => {
-      await handedOver({ metadata: { ...HANDED_OVER, judgeErrors: 2, judgeUnreached: 1 } });
-      const client = soniox();
-      // The judges rejected Sol's draft (they answered), then the Luna fallback timed out: the run ended at the writer.
-      expect(await attempt(client, [null, unfaithful(), null, failedCall("timeout")]))
-        .toMatchObject({ result: "infra", detail: `${AUTOWRITER_MODELS.fallbackWriter.arm}:timeout` });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 0, judgeUnreached: 0, writerErrors: 1 });
-      // So the next judge failure is the first of a new run of them, not the third: no alert.
-      expect(await judgeTimesOut(client)).toMatchObject({ result: "infra", detail: "judge:medium:timeout" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 1, judgeUnreached: 0 });
-      expect((await row()).metadata).not.toHaveProperty("alertKind");
-
-      // The same when the run itself ends at the judge after an answer: Sol's draft rejected, Luna's draft written,
-      // and its judge times out — one failure after an answer, not the third in a row.
-      await db.update(S).set({ metadata: { ...HANDED_OVER, judgeErrors: 2, judgeUnreached: 3 } }).where(eq(S.wiseSessionId, SESSION_ID));
-      expect(await attempt(client, [null, unfaithful(), null, null, failedCall("timeout")])).toMatchObject({ result: "infra", detail: "judge:medium:timeout" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 1, judgeUnreached: 0 });
-      expect((await row()).metadata).not.toHaveProperty("alertKind");
-      expect(await digest(client)).toMatchObject({ sent: 0, emails: [] });
-
-      // A writer failure with no verdict in the run says nothing about the judge: the counts stay.
-      expect(await attempt(client, [failedCall("timeout")])).toMatchObject({ result: "infra", detail: `${AUTOWRITER_MODELS.writer.arm}:timeout` });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 1, judgeUnreached: 0 });
-    });
-
-    it("alerts again for a new run of failures on the same class, under a relay key of its own", async () => {
-      await handedOver();
-      const client = soniox();
-      for (let run = 0; run < 3; run += 1) expect(await judgeTimesOut(client)).toMatchObject({ result: "infra" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 3, alertKind: "judge_failing", judgeFailingSince: after(40).toISOString() });
-      const first = await digest(client);
-      expect(first.emails).toHaveLength(1);
-      // The judge answers (it rejects Sol's draft; the fallback writer then fails), and fails three more times later on.
-      expect(await attempt(client, [null, unfaithful(), null, failedCall("timeout")], { now: () => after(60) })).toMatchObject({ result: "infra" });
-      expect(await digest(client)).toMatchObject({ sent: 0, emails: [] });
-      for (let run = 0; run < 3; run += 1) expect(await judgeTimesOut(client, { now: () => after(90) })).toMatchObject({ result: "infra" });
-      // A new episode: its own time, the kind re-armed, and a second email — which the relay does not take for the first.
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 3, alertKind: "judge_failing", judgeFailingSince: after(90).toISOString() });
-      const second = await digest(client);
-      expect(second.emails).toHaveLength(1);
-      expect(second.emails[0].to).toBe(first.emails[0].to);
-      expect(second.emails[0].idempotencyKey).not.toBe(first.emails[0].idempotencyKey);
-    });
-
-    it("sends an alert that was only recorded outside live mode once the autowriter is live and the class still fails", async () => {
-      await updateControl(db, { mode: "shadow" }, "t@x.com");
-      await handedOver();
-      const client = soniox();
-      const recorded = async () => (await row()).alertsSent.judge_failing;
-      for (let run = 0; run < 3; run += 1) expect(await judgeTimesOut(client)).toMatchObject({ result: "infra" });
-      // Shadow: recorded, not emailed.
-      expect(await digest(client)).toMatchObject({ sent: 0, suppressed: 1, emails: [] });
-      expect(await recorded()).toBe("suppressed:shadow");
-      // Still shadow: a fourth failure changes nothing.
-      expect(await judgeTimesOut(client)).toMatchObject({ result: "infra" });
-      expect(await recorded()).toBe("suppressed:shadow");
-      expect(await digest(client)).toMatchObject({ sent: 0, suppressed: 0, emails: [] });
-
-      // Live, and the judge still fails: the alert is armed again by that failure and emailed.
-      await updateControl(db, { mode: "live" }, "t@x.com");
-      expect(await judgeTimesOut(client)).toMatchObject({ result: "infra" });
-      expect((await row()).metadata).toMatchObject({ judgeErrors: 5, alertKind: "judge_failing", judgeFailingSince: after(40).toISOString() });
-      expect(await recorded()).toBeUndefined();
-      const live = await digest(client);
-      expect(live).toMatchObject({ sent: 1, suppressed: 0 });
-      expect(live.emails).toHaveLength(1);
-      expect(live.emails[0].text).toContain("could not be checked 5 runs in a row");
-      // Sent now: later failures of the same run of them do not send it again.
-      expect(await recorded()).not.toMatch(/^suppressed:/u);
-      expect(await judgeTimesOut(client)).toMatchObject({ result: "infra" });
-      expect(await digest(client)).toMatchObject({ sent: 0, emails: [] });
-    });
+    expect((await readSessionRow(db, SESSION_ID))?.metadata).not.toHaveProperty("summaryFallback");
   });
 
   it("starts a new count once a run stores a transcript draft", async () => {
@@ -2346,10 +2260,10 @@ describe("transcript first (Postgres + fakes)", () => {
     await handedOver({ reason: "thai_summary", metadata: { handover: "thai_summary" } });
     const soniox = fakeSoniox();
     for (let run = 1; run <= 4; run += 1) {
-      const model = scriptedModel([failedCall("timeout")]);
+      const model = scriptedModel([failedCall("timeout"), failedCall("timeout")]);
       expect(await processSession(firstDeps(fakeWise({ details: [sessionDetail(RECORDING)] }).ops, soniox.client, {
         callModel: model.callModel as never, now: () => after(40),
-      }), webhook), `run ${run}`).toMatchObject({ result: "infra", detail: `${AUTOWRITER_MODELS.writer.arm}:timeout` });
+      }), webhook), `run ${run}`).toMatchObject({ result: "infra", detail: `${AUTOWRITER_MODELS.writer.arm}:timeout; ${AUTOWRITER_MODELS.fallbackWriter.arm}:timeout` });
     }
     const row = await readSessionRow(db, SESSION_ID);
     expect(row).toMatchObject({ state: "transcribing", evidence: "transcript", retryCount: 4 });
@@ -2376,12 +2290,12 @@ describe("transcript first (Postgres + fakes)", () => {
       .toMatchObject({ result: "held", detail: "transcript_pass_unavailable" });
   });
 
-  it("still holds what the transcript shows: a recording or transcript too short for the class, a draft the judge rejects", async () => {
+  it("still holds a recording or transcript too short for the class", async () => {
     const cases: Array<[string, Parameters<typeof fakeSoniox>[0], Partial<AutowriterDeps>, RegExp]> = [
       ["recording too short", { audioDurationMs: 20 * 60_000 }, {}, /^recording_too_short$/u],
       ["transcript too short", { tokens: lessonTokens().slice(0, 4) }, {}, /^transcript_too_short$/u],
       // Whatever writes transcripts (and any fallback writer) had its draft rejected.
-      ["judge rejects the draft", {}, { callModel: unfaithfulModel() as never }, new RegExp(`^${AUTOWRITER_MODELS.writer.arm}:unfaithful:scored 95%`, "u")],
+
     ];
     for (const [label, sonioxOptions, overrides, reason] of cases) {
       await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
@@ -2394,27 +2308,25 @@ describe("transcript first (Postgres + fakes)", () => {
     }
   });
 
-  it("never goes back to the transcript after a fallback: a Thai summary or a held summary draft is held, a missing summary retries and alerts", async () => {
-    await seedRow({ metadata: FELL_BACK });
-    const model = fakeModel();
-    expect(await processSession(firstDeps(fakeWise({ details: [sessionDetail({ rawMeetingSummary: THAI_SUMMARY })] }).ops, fakeSoniox().client,
-      { callModel: model.callModel as never, now: () => after(190) }), cron))
-      .toMatchObject({ result: "held", detail: "thai_summary_no_transcript" });
-    expect(model.calls).toEqual([]);
-    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({ state: "held", evidence: "summary", metadata: { alertKind: "held" } });
-
-    await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
-    await seedRow({ metadata: FELL_BACK });
-    const held = await processSession(firstDeps(fakeWise().ops, fakeSoniox().client, { callModel: unfaithfulModel() as never, now: () => after(190) }), cron);
-    expect(held).toMatchObject({ result: "held" });
-    expect(held.detail).toContain("unfaithful");
-    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({ state: "held", evidence: "summary" });
-
+  it("writes a summary without judges, including Thai fallback and the retired hold switch", async () => {
+    vi.stubEnv("FEEDBACK_AUTOWRITER_HOLD_SUMMARY_ONLY", "true");
+    try {
+      for (const rawMeetingSummary of [undefined, THAI_SUMMARY]) {
+        await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
+        await seedRow({ metadata: FELL_BACK });
+        const model = fakeModel();
+        const wise = fakeWise({ details: [sessionDetail(rawMeetingSummary ? { rawMeetingSummary } : {})] });
+        expect(await processSession(firstDeps(wise.ops, fakeSoniox().client,
+          { callModel: model.callModel as never, now: () => after(190) }), cron))
+          .toMatchObject({ result: "verified" });
+        expect(model.calls).toEqual(["post_class_feedback"]);
+        expect(wise.posts).toHaveLength(1);
+      }
+    } finally { vi.unstubAllEnvs(); }
     await db.execute(sql`TRUNCATE TABLE feedback_autowriter_sessions`);
     await seedRow({ metadata: FELL_BACK });
     expect(await processSession(firstDeps(fakeWise({ details: [sessionDetail({ rawMeetingSummary: [] })] }).ops, fakeSoniox().client, { now: () => after(240) }), cron))
       .toMatchObject({ result: "retry", detail: "no_ai_summary" });
-    expect(await readSessionRow(db, SESSION_ID)).toMatchObject({ state: "pending", evidence: "summary", metadata: { alertKind: "no_summary" } });
   });
 
   it("raises no no-recording alert for a transcript-first class waiting for its recording (it falls back instead), but does for one stuck transcribing", async () => {
@@ -2500,7 +2412,6 @@ describe("Mimi style rollout (Postgres + fake Wise and models)", () => {
     } finally { vi.unstubAllEnvs(); }
   });
   it.each([
-    ["paragraph fields", writerJson],
     ["missing topics", JSON.stringify({ ...JSON.parse(writerJson), topics: undefined })],
   ])("holds %s after the fallback, even when the transcript handover is available", async (_label, content) => {
     vi.stubEnv("FEEDBACK_AUTOWRITER_MIMI_STYLE_ENABLED", "true");

@@ -25,6 +25,41 @@ function makeReq(pathname: string, isAuth = false, search = "", allowedPages?: s
 }
 
 describe("middleware — TCOV-06 part 2 (bypass paths)", () => {
+  it("exposes only token booking routes and keeps hiring administration private",async()=>{
+    for(const path of ["/hiring/book/token","/api/hiring/book/token","/hiring/brief/token","/api/hiring/brief/token/resume","/api/hiring/brief/token/paper","/api/hiring/brief/token/pdf-runtime/worker-legacy.mjs","/api/hiring/brief/token/rubric","/api/hiring/brief/token/decision","/hiring/paper-check/token","/api/hiring/paper-check/token","/api/hiring/paper-check/token/paper","/api/hiring/paper-check/token/runtime/worker-legacy.mjs"]) {
+      const response=await middleware(makeReq(path) as never,{} as never) as Response;
+      expect(response.status).toBe(200);expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    }
+    for(const path of ["/hiring","/api/hiring","/api/hiring/google/connect","/hiring/book/token/extra",
+      "/hiring/brief","/hiring/brief/token/extra","/api/hiring/brief/token","/api/hiring/brief/token/resume/extra","/api/hiring/brief/token/pdf-runtime","/api/hiring/brief/token/pdf-runtime/a/b","/api/hiring/brief/token/rubric/extra","/api/hiring/brief/token/decision/extra","/api/hiring/resume/token","/hiring/paper-check","/hiring/paper-check/token/extra","/api/hiring/paper-check/token/paper/extra","/api/hiring/paper-check/token/runtime/a/b"]) {
+      const response=await middleware(makeReq(path) as never,{} as never) as Response;
+      expect([307,401]).toContain(response.status);
+    }
+  });
+  it("exposes candidate onboarding links without exposing the HR workspace or case API", async () => {
+    for (const path of ["/hiring/onboarding/signed.token", "/hiring/onboarding/shortToken_-1", "/api/hiring/onboarding/shortToken_-1/line", "/api/hiring/onboarding/signed.token",
+      "/api/hiring/onboarding/signed.token/line", "/api/hiring/onboarding/line-callback"]) {
+      const response = await middleware(makeReq(path) as never, {} as never) as Response;
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    }
+    for (const path of ["/hiring/onboarding", "/api/hiring/onboarding", "/api/hiring/onboarding/line-callback/extra"]) {
+      const response = await middleware(makeReq(path) as never, {} as never) as Response;
+      expect(response.status).toBe(307);
+    }
+  });
+  it.each(["/api/integrations/progress-export", "/api/integrations/progress-mail"])("passes the exact Progress integration route to its secret check: %s", async pathname => {
+    const response = await middleware(makeReq(pathname) as never, {} as never) as Response;
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    expect(validateSessionAccess).not.toHaveBeenCalled();
+  });
+
+  it.each(["/api/integrations/progress-export/extra", "/api/integrations/progress-mail-extra", "/api/integrations/other"])("keeps sign-in for neighboring integration paths: %s", async pathname => {
+    const response = await middleware(makeReq(pathname) as never, {} as never) as Response;
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toContain("/login");
+  });
   it.each(["/class-capture", "/class-capture/draft", "/api/class-capture/sessions", "/api/class-capture/captures/draft"])("passes authenticated capture requests to fresh feature authorization: %s", async pathname => {
     const response = await middleware(makeReq(pathname, true, "", ["/progress-tests"]) as never, {} as never) as Response;
     expect(response.status).toBe(200);
@@ -66,7 +101,7 @@ describe("middleware — TCOV-06 part 2 (bypass paths)", () => {
     expect(response.headers.get("location")).toContain("/login");
   });
 
-  it.each(["/api/line/webhook", "/api/internal/sync-wise", "/api/auth/session", "/schedule/token"])("does not read account access on public route %s even with a cookie", async (pathname) => {
+  it.each(["/api/line/webhook", "/api/email/resend-webhook", "/api/internal/sync-wise", "/api/auth/session", "/schedule/token", "/feedback/abc.def"])("does not read account access on public route %s even with a cookie", async (pathname) => {
     await middleware(makeReq(pathname, true) as never, {} as never);
     expect(validateSessionAccess).not.toHaveBeenCalled();
   });
@@ -110,6 +145,12 @@ describe("middleware — TCOV-06 part 2 (bypass paths)", () => {
 
   it("/api/search/assistant bypasses middleware so the route can return API auth errors", async () => {
     const res = await middleware(makeReq("/api/search/assistant") as never, {} as never) as Response;
+
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("/api/email/resend-webhook bypasses middleware so Resend can post signed delivery events", async () => {
+    const res = await middleware(makeReq("/api/email/resend-webhook") as never, {} as never) as Response;
 
     expect(res.headers.get("location")).toBeNull();
   });
@@ -334,6 +375,15 @@ describe("middleware — admissions page + API gating", () => {
 
     expect(res.headers.get("location")).toBeNull();
   });
+
+  it.each(["/api/us-universities/search", "/us-universities/166027"])(
+    "allows an Admissions-only user to open the IPEDS reference at %s",
+    async (path) => {
+      const response = await middleware(makeReq(path, true, "", ["/admissions"]) as never, {} as never) as Response;
+      expect(response.status).toBe(200);
+      expect(response.headers.get("location")).toBeNull();
+    },
+  );
 
   it("root / redirects single-page admissions users to /admissions", async () => {
     const res = await middleware(

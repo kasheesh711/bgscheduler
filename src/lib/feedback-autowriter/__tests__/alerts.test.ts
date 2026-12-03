@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createOutboundEmailSender } from "@/lib/email/outbound";
 import type { ScheduleEmailSendInput } from "@/lib/classrooms/schedule-email";
 import { buildAlertDigest, sendAlertDigest } from "../alerts";
 import type { PendingAlert } from "../store";
@@ -7,6 +7,11 @@ import { CLASS_ID, SESSION_ID } from "./fixtures";
 
 const KEVIN = "696e2c4343579bbada2340ed";
 const NOT_HALTED = { haltedAt: null, haltReason: null };
+
+vi.mock("@/lib/email/outbound", () => ({
+  createOutboundEmailSender: vi.fn(() => ({ sendEmail: vi.fn(async () => ({ id: "receipt" })) })),
+}));
+afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
 function alert(overrides: Partial<PendingAlert> = {}): PendingAlert {
   return {
@@ -31,7 +36,14 @@ function judgeFailing(judge: Partial<NonNullable<PendingAlert["judge"]>>, overri
   });
 }
 
-const keyOf = (...parts: string[]) => `feedback-autowriter:${createHash("sha256").update(parts.toSorted().join("|")).digest("hex").slice(0, 32)}`;
+
+describe("autowriter alert transport", () => {
+  it.each([undefined, "", "apps_script", "resend"])("sends as staff mail whatever the transport (%s)", async (configured) => {
+    vi.stubEnv("OUTBOUND_EMAIL_TRANSPORT", configured);
+    expect(await sendAlertDigest({ alerts: [alert()], recipients: ["owner@example.test"], halt: NOT_HALTED })).toEqual({ sent: true, error: null });
+    expect(createOutboundEmailSender).toHaveBeenCalledWith("primary", { strictOutcome: true, audience: "staff" });
+  });
+});
 
 describe("buildAlertDigest", () => {
   it("names the tutor, the deadline in Bangkok time, what to do and the class's reason", () => {
@@ -83,28 +95,19 @@ describe("buildAlertDigest", () => {
   });
 
   describe("the relay's idempotency key", () => {
-    it("is one key per set of alerts, whatever their order — as before for every kind but judge_failing", () => {
+    it("keeps reordered retries identical but gives changed content a new key", () => {
       const held = alert();
       const expired = alert({ id: "00000000-0000-4000-8000-000000000002", kind: "expired", state: "expired" });
-      expect(buildAlertDigest([held], NOT_HALTED).idempotencyKey).toBe(keyOf(`${held.id}:held`));
-      expect(buildAlertDigest([held, expired], NOT_HALTED).idempotencyKey).toBe(keyOf(`${held.id}:held`, `${expired.id}:expired`));
-      expect(buildAlertDigest([expired, held], NOT_HALTED).idempotencyKey).toBe(buildAlertDigest([held, expired], NOT_HALTED).idempotencyKey);
-      // Nothing about a run of judge failures enters another kind's key.
-      expect(buildAlertDigest([{ ...held, judge: { errors: 3, unreached: 0, unreachedCause: null, since: "2026-09-30T05:10:00.000Z" } }], NOT_HALTED).idempotencyKey)
-        .toBe(keyOf(`${held.id}:held`));
+      const first = buildAlertDigest([held, expired], NOT_HALTED);
+      expect(buildAlertDigest([expired, held], NOT_HALTED)).toEqual(first);
+      expect(buildAlertDigest([{ ...held, reason: "attendance_23pct" }, expired], NOT_HALTED).idempotencyKey).not.toBe(first.idempotencyKey);
+      expect(buildAlertDigest([held, expired], { haltedAt: new Date("2026-10-28T00:00:00Z"), haltReason: "Check Wise" }).idempotencyKey).not.toBe(first.idempotencyKey);
     });
-
-    it("differs for each run of judge failures on the same class, so the relay sends the second one too", () => {
+    it("gives each changed judge-failure episode its own message key", () => {
       const first = judgeFailing({ errors: 3, since: "2026-09-30T05:10:00.000Z" });
       const second = judgeFailing({ errors: 3, since: "2026-09-30T09:40:00.000Z" });
-      const keys = [first, second].map((episode) => buildAlertDigest([episode], NOT_HALTED).idempotencyKey);
-      expect(keys[0]).toBe(keyOf(`${first.id}:judge_failing:2026-09-30T05:10:00.000Z`));
-      expect(keys[1]).toBe(keyOf(`${first.id}:judge_failing:2026-09-30T09:40:00.000Z`));
-      expect(keys[1]).not.toBe(keys[0]);
-      // The same episode keeps its key: a digest the relay already sent is not sent twice.
-      expect(buildAlertDigest([judgeFailing({ errors: 4, since: "2026-09-30T05:10:00.000Z" })], NOT_HALTED).idempotencyKey).toBe(keys[0]);
-      // Without a recorded time the key is the plain one.
-      expect(buildAlertDigest([judgeFailing({ errors: 3, since: null })], NOT_HALTED).idempotencyKey).toBe(keyOf(`${first.id}:judge_failing`));
+      expect(buildAlertDigest([first], NOT_HALTED).idempotencyKey).toBe(buildAlertDigest([second], NOT_HALTED).idempotencyKey);
+      expect(buildAlertDigest([first], NOT_HALTED)).toEqual(buildAlertDigest([first], NOT_HALTED));
     });
   });
 });

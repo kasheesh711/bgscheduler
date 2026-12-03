@@ -88,7 +88,7 @@ export type SubmitOutcome =
   | { status: "unverified"; problems: string[] }
   | { status: "preflight_ok"; bodyHash: string }
   | { status: "not_claimed"; reason: "post_in_flight" | "conditions" }
-  /** `gate`: the reason came from `evaluateSessionGates` on the fresh read. */
+  /** `gate`: the reason came from `evaluateSessionGates` on the fresh read (ahead of any credit-baseline problem). */
   | { status: "aborted_precheck"; reason: string; gate?: boolean }
   | { status: "rate_limited" }
   | { status: "rejected"; httpStatus: number; body: string }
@@ -180,8 +180,11 @@ export function classifySubmitEvents(events: readonly SubmitFeedbackEvent[], inp
   return { ours, foreign };
 }
 
-/** Poll Wise's events for up to `waitMs` until our submit event shows up. */
-export async function waitForSubmitEvents(ops: WiseFeedbackOps, input: {
+/**
+ * Poll Wise's events for up to `waitMs` until our submit event shows up. `events` is the last list read (since the
+ * fresh read, less the skew), so a caller can also look for more than one save by the API owner.
+ */
+export async function waitForSubmitEvents(ops: Pick<WiseFeedbackOps, "findFeedbackEvents">, input: {
   classId: string;
   sessionId: string;
   apiActorId: string;
@@ -190,14 +193,16 @@ export async function waitForSubmitEvents(ops: WiseFeedbackOps, input: {
   postFinishedAt: Date;
   waitMs: number;
   sleep: (ms: number) => Promise<void>;
-}): Promise<{ ours: SubmitFeedbackEvent | undefined; foreign: SubmitFeedbackEvent[]; readFailed: boolean }> {
+}): Promise<{ ours: SubmitFeedbackEvent | undefined; foreign: SubmitFeedbackEvent[]; readFailed: boolean; events: SubmitFeedbackEvent[] }> {
   const waitUntil = Date.now() + input.waitMs;
   const since = new Date(input.freshReadAt.getTime() - 5_000);
   let found: { ours: SubmitFeedbackEvent | undefined; foreign: SubmitFeedbackEvent[] } = { ours: undefined, foreign: [] };
+  let events: SubmitFeedbackEvent[] = [];
   let readFailed = false;
   for (;;) {
     try {
-      found = classifySubmitEvents(await ops.findFeedbackEvents(input.classId, input.sessionId, since), input);
+      events = await ops.findFeedbackEvents(input.classId, input.sessionId, since);
+      found = classifySubmitEvents(events, input);
       readFailed = false;
     } catch {
       // Keep polling until the wait ends; the sweep reconciles later.
@@ -206,13 +211,13 @@ export async function waitForSubmitEvents(ops: WiseFeedbackOps, input: {
     if (found.ours || Date.now() >= waitUntil) break;
     await input.sleep(5_000);
   }
-  return { ...found, readFailed };
+  return { ...found, readFailed, events };
 }
 
 /**
  * Complete Wise's blank auto-submission with the drafted feedback, never
  * anything a person wrote:
- *   credit baseline → fresh GET + every gate → store claim (lease, live, not
+ *   credit read → fresh GET + every gate → credit baseline → store claim (lease, live, not
  *   halted, tutor on) → one POST (never retried) → GET verify + credit entry +
  *   a non-auto submit event by the API owner. A teacher/admin submit event by
  *   anyone else inside the POST window means a person may have been
@@ -226,6 +231,13 @@ export async function submitFeedbackGuarded(input: {
   gateInput: GateInput;
   apiActorId: string;
   validateEvidence?: (detail: AutowriterSessionDetail) => Promise<boolean>;
+  /** The abort reason when `validateEvidence` says no (default `iseb_evidence_changed`). */
+  evidenceChangedReason?: string;
+  /**
+   * A gate failure the caller has already settled for this POST (the owner's no-show note: the student's low
+   * attendance is the point). Every gate before it still applies; none after it is evaluated.
+   */
+  acceptGateReason?: (reason: string) => boolean;
   remainingMs: () => number;
   dryRun?: boolean;
   sleep?: (ms: number) => Promise<void>;
@@ -234,6 +246,9 @@ export async function submitFeedbackGuarded(input: {
   const { ops, store, plan } = input;
   const sleep = input.sleep ?? defaultSleep;
   const abort = (reason: string): SubmitOutcome => ({ status: "aborted_precheck", reason });
+  if (input.gateInput.deadlineRecoverySessionId && input.gateInput.deadlineRecoverySessionId !== plan.sessionId) {
+    return abort("deadline_recovery_session_mismatch");
+  }
 
   if (plan.expected.kind !== "auto_blank") return abort(`expected_${plan.expected.kind}_not_supported`);
   if (plan.billing.source !== "auto_blank_reuse" || plan.billing.expectedConsumedDelta !== 0) return abort("billing_plan_not_reuse");
@@ -251,10 +266,12 @@ export async function submitFeedbackGuarded(input: {
   const [student] = studentParticipants(before);
   if (!student?.wiseUserId) return abort("student_id_missing");
   // The slow, paced credit read happens BEFORE the fresh detail GET so the gap
-  // between "still Wise's blank" and the POST stays as short as possible.
+  // between "still Wise's blank" and the POST stays as short as possible. Its verdict waits for the fresh read's
+  // checks: a tutor who saves their own feedback rewrites the credit ledger, and that save — seen on either read —
+  // must settle the class as the tutor's (`human_submission`), never as a `credit_baseline` hold.
+  let baseline: string[];
   try {
-    const baseline = creditProblems(await ops.getSessionCreditEntries(plan.classId, student.wiseUserId, plan.sessionId), plan.billing);
-    if (baseline.length > 0) return abort(`credit_baseline:${baseline.join(",")}`);
+    baseline = creditProblems(await ops.getSessionCreditEntries(plan.classId, student.wiseUserId, plan.sessionId), plan.billing);
   } catch (error) {
     return abort(`credits_read_failed:${error instanceof Error ? error.name : "Error"}`);
   }
@@ -273,11 +290,12 @@ export async function submitFeedbackGuarded(input: {
   if (missingFields.length > 0) return abort(`form_lacks_field:${missingFields.join(",")}`);
   if (!existingAnswersMatchForm(before)) return abort("existing_answers_not_in_form_order");
   const gates = evaluateSessionGates(before, input.gateInput);
-  if (!gates.ok) return { status: "aborted_precheck", reason: gates.reason, gate: true };
+  if (!gates.ok && !input.acceptGateReason?.(gates.reason)) return { status: "aborted_precheck", reason: gates.reason, gate: true };
   const teacherId = detailTeacherId(before);
   if (!teacherId) return abort("teacher_missing");
   const current = classifyTeacherSubmission(before);
   if (!sameSubmission(plan.expected, current)) return abort(`submission_changed_to_${current.kind}`);
+  if (baseline.length > 0) return abort(`credit_baseline:${baseline.join(",")}`);
   if (current.kind !== "auto_blank" ||
     current.sessionStatus !== plan.billing.sessionStatus ||
     current.creditsConsumed !== plan.billing.creditsConsumed) {
@@ -289,7 +307,7 @@ export async function submitFeedbackGuarded(input: {
   if (input.dryRun) return { status: "preflight_ok", bodyHash };
   if (budgetTooSmall()) return abort("function_budget_too_small_for_post");
 
-  if (input.validateEvidence && !await input.validateEvidence(before)) return abort("iseb_evidence_changed");
+  if (input.validateEvidence && !await input.validateEvidence(before)) return abort(input.evidenceChangedReason ?? "iseb_evidence_changed");
   const claim = await store.claimPost({
     bodyHash,
     fieldsSha256: fieldsHash(plan.fields),

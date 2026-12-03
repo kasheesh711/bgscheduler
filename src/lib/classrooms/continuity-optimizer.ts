@@ -1,7 +1,8 @@
 import type { AssignmentResultRow, ExternalRoomBlock } from "./assignment-engine";
 import type { ClassroomRoomDefinition } from "./rooms";
-import { assignmentTutorKey, CONTINUITY_GAP_MINUTES, physicalRoom, policyForTutor, roomQualityMetrics, type TutorRoomPolicies } from "./room-policy";
-import { isOnsiteSessionType } from "./session-mode";
+import { assignmentTutorKey, connectedRoomBlocks, physicalRoom, policyForTutor, roomQualityMetrics, type TutorRoomPolicies } from "./room-policy";
+import { roomProximityScore } from "./floor-plan";
+import { isRoomPublishSessionType } from "./session-mode";
 
 export const CONTINUITY_MAX_NODES = 10_000;
 export const CONTINUITY_MAX_DEPTH = 4;
@@ -31,7 +32,7 @@ export function optimizeClassroomContinuity(input: Input) {
   const byId = new Map(rows.map(row => [row.wiseSessionId, row]));
   const roomByName = new Map(rooms.map(room => [physicalRoom(room.name), room]));
   const placed = rows.filter(row => ["assigned", "needs_review"].includes(row.status) && roomByName.has(physicalRoom(row.assignedRoom)));
-  const retained = (row: AssignmentResultRow) => isOnsiteSessionType(row.sessionType) ? row.currentWiseLocation : null;
+  const retained = (row: AssignmentResultRow) => row.status !== "remote" && isRoomPublishSessionType(row.sessionType) ? row.currentWiseLocation : null;
   const locked = (row: AssignmentResultRow) => input.locked(row) || input.frozenSessionIds?.has(row.wiseSessionId)
     || row.status !== "assigned" || Boolean(retained(row) && !row.wiseClassId);
   const candidates = new Map(placed.map(row => [row.wiseSessionId, rooms.filter(room =>
@@ -45,32 +46,16 @@ export function optimizeClassroomContinuity(input: Input) {
   const scoredRows = (plan: Map<string, string>) => rows.map(row => ({ ...row, assignedRoom: plan.get(row.wiseSessionId) ?? row.assignedRoom }));
   const score = (plan: Map<string, string>) => {
     const metrics = roomQualityMetrics(scoredRows(plan), input.policies);
-    let changed = 0, preference = 0;
+    let overflow = 0, changed = 0, preference = 0;
     for (const [id, room] of plan) {
+      if (roomByName.get(physicalRoom(room))?.category === "overflow_only") overflow++;
       if (input.savedRooms?.has(id) && physicalRoom(input.savedRooms.get(id)!) !== physicalRoom(room)) changed++;
       preference += input.preferenceCost(byId.get(id)!, roomByName.get(physicalRoom(room))!);
     }
-    return [rows.filter(row => row.status === "no_room").length, metrics.roomChanges, metrics.outsideUsualRooms, changed, metrics.distinctTeacherRooms, preference];
+    return [rows.filter(row => row.status === "no_room").length, metrics.roomChanges, overflow, metrics.outsideUsualRooms, changed, metrics.distinctTeacherRooms, preference];
   };
-  const groups = new Map<string, AssignmentResultRow[]>();
-  for (const row of rows) {
-    const key = assignmentTutorKey(row);
-    groups.set(key, [...(groups.get(key) ?? []), row]);
-  }
-  const chains: AssignmentResultRow[][] = [];
-  for (const group of [...groups.values()].sort((a, b) => assignmentTutorKey(a[0]).localeCompare(assignmentTutorKey(b[0])))) {
-    group.sort((a, b) => a.startMinute - b.startMinute || a.endMinute - b.endMinute || a.wiseSessionId.localeCompare(b.wiseSessionId));
-    let chain: AssignmentResultRow[] = [];
-    for (const row of group) {
-      const prior = chain.at(-1);
-      if (!positions.has(row.wiseSessionId) || (prior && (row.startMinute < prior.endMinute || row.startMinute - prior.endMinute > CONTINUITY_GAP_MINUTES))) {
-        if (chain.length) chains.push(chain);
-        chain = [];
-      }
-      if (positions.has(row.wiseSessionId)) chain.push(row);
-    }
-    if (chain.length) chains.push(chain);
-  }
+  const chains = connectedRoomBlocks(rows.filter(row => positions.has(row.wiseSessionId)))
+    .sort((a, b) => assignmentTutorKey(a[0]).localeCompare(assignmentTutorKey(b[0])));
   // First try the entire chain; pairs allow partial improvements when a long chain cannot fit.
   const roots = [...chains.filter(chain => chain.length > 1).sort((a, b) => b.length - a.length || a[0].startMinute - b[0].startMinute),
     ...chains.flatMap(chain => chain.slice(1).map((row, i) => [chain[i], row])), ...placed.map(row => [row])];
@@ -138,5 +123,6 @@ export function optimizeClassroomContinuity(input: Input) {
 export function usualRoomPreferenceCost(row: AssignmentResultRow, room: ClassroomRoomDefinition, policies?: TutorRoomPolicies): number {
   const policy = policyForTutor(row, policies);
   const rank = policy?.rooms.findIndex(name => physicalRoom(name) === physicalRoom(room.name)) ?? -1;
-  return rank >= 0 ? rank * 100 : policy?.rooms.length ? 1_000 : 0;
+  return rank >= 0 && rank < 2 ? rank * 100 : policy?.rooms.length
+    ? 1_000 + roomProximityScore(policy.rooms[0], room.name) / 100_000 : 0;
 }

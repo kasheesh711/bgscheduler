@@ -72,13 +72,22 @@ describe("data-health cron registry", () => {
     expect(mismatches).toEqual([]);
   });
 
-  it("excludes only the annual student promotions job from Data Health one-click runs", () => {
+  it("excludes retired jobs and scheduled-only reports from manual runs", () => {
     const registry: readonly CronJobDefinition[] = CRON_JOBS;
     const excluded = registry.filter((job) => job.manualRunDisabledReason !== undefined);
 
-    expect(excluded.map((job) => job.key)).toEqual(["student_promotions_july_1"]);
+    expect(excluded.map((job) => job.key).sort()).toEqual(["hiring_print_pack", "hiring_recruitment", "progress_tests", "progress_tests_digest", "progress_tests_processing", "student_promotions_july_1"]);
     // The reason is the refusal message a caller sees, so it must say something.
     expect(excluded.every((job) => (job.manualRunDisabledReason ?? "").trim().length > 0)).toBe(true);
+  });
+
+  it("keeps all source Progress jobs paused", () => {
+    for (const key of ["progress_tests", "progress_tests_digest", "progress_tests_processing"] as const) {
+      const job = getCronJobDefinition(key)!;
+      expect(job.paused).toBe(true);
+      expect(job.manualOnly).toBe(true);
+      expect(isManuallyRunnable(job)).toBe(false);
+    }
   });
 
   it("offers a manual run only for live, dispatchable jobs", () => {
@@ -95,6 +104,7 @@ describe("data-health cron registry", () => {
     afterEach(() => vi.unstubAllEnvs());
 
     function stubFeatureFlags(enabled: boolean) {
+      vi.stubEnv("PROGRESS_LINE_REMINDERS_ENABLED", enabled ? "true" : undefined);
       vi.stubEnv("WISE_CLASSROOM_AUTOMATION_ENABLED", enabled ? "true" : undefined);
       vi.stubEnv("FEEDBACK_AUTOWRITER_ENABLED", enabled ? "true" : undefined);
       vi.stubEnv("FEEDBACK_ATOM_COLLECTOR_ENABLED", enabled ? "true" : undefined);

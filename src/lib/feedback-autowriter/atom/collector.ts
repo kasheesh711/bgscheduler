@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/lib/db";
 import * as s from "@/lib/db/schema";
 import { createWiseClient, WiseApiError } from "@/lib/wise/client";
@@ -8,12 +8,12 @@ import { isPreviewEnvironment } from "@/lib/preview-policy";
 import { isIsebClass } from "../format";
 import { describeClass } from "../prompt";
 import { rosterTutor } from "../roster";
-import { recordIncident } from "../incidents";
+import { recordIncident, refreshOpenIncident } from "../incidents";
 import { sqlStateOf } from "../db-errors";
 import { atomSubject, bangkokDate, evidenceHash } from "./evidence";
 import { openAtomReadClient, type AtomReadClient } from "./browser";
+import type { AtomLesson, AtomSkippedRecord } from "./types";
 import { AtomCollectionError } from "./normalize";
-import type { AtomLesson } from "./types";
 import { fetchAtomLessonTimetable, isCancelledWiseSession } from "./wise";
 import { configuredAtomTrial } from "./trial";
 import { withAtomTimeout } from "./deadline";
@@ -49,9 +49,41 @@ export function atomFailureCause(error: unknown): string {
   if (/occurrences conflict/iu.test(message)) return "timetable_conflict";
   if (/pagination|advertised session page|page count contradicts/iu.test(message)) return "pagination_incomplete";
   if (/time budget/iu.test(message) || error.name === "TimeoutError" || error.name === "AbortError") return "time_budget";
-  if (/invalid, duplicate or out-of-date|duplicate, missing, or invalid session/iu.test(message)) return "invalid_session";
+  if (/duplicate (?:wise )?session/iu.test(message)) return "duplicate_session";
+  if (/invalid or out-of-date wise session|missing or invalid session/iu.test(message)) return "invalid_session";
   if (/invalid wise calendar date/iu.test(message)) return "invalid_date";
   return /^[A-Za-z]{1,40}$/u.test(error.name) ? error.name : "unknown";
+}
+
+/** What a person does about a failed run, by its code (the alert is pushed, so it says so in one line). */
+export function atomNextStep(code: string): string {
+  switch (code) {
+    case "authentication_failed": return "Next: check the Atom login (ATOM_USERNAME / ATOM_PASSWORD) by signing in to Atom with it.";
+    case "response_changed": return "Next: Atom changed a page or response; the collector needs updating before Atom data returns.";
+    case "source_contradiction": return "Next: a student's Atom data belongs to someone else or another subject; check that student's Atom link on the Atom review page.";
+    default: return "Next: usually passing (Wise or Atom slow); act only if the next runs fail too.";
+  }
+}
+
+/**
+ * Causes (`atomFailureCause` labels) that usually clear on the next run, 15 minutes later: Wise throttling or a Wise
+ * 5xx, a slow read, a listing that changed between pages. A run whose every failure is one of these pages only when
+ * the previous run failed too (12 Oct 2026: a single Wise 429 at 19:36 raised a critical alert although every run
+ * after it succeeded). Anything else pages at once.
+ */
+export function isTransientAtomFailure(code: string, cause: string | null): boolean {
+  return code === "collection_failed" && /^(?:wise_http_429|wise_http_5\d\d|time_budget|duplicate_session|pagination_incomplete)$/u.test(cause ?? "");
+}
+
+/**
+ * Whether the run started before this one failed (an abandoned run counts as failed: the stale sweep runs before this
+ * run's insert). Any run counts, an owner's probe or trial included: a failed one pages a run earlier (the safe side).
+ */
+async function previousRunFailed(db: Database, runId: string): Promise<boolean> {
+  const rows = await db.select({ status: RUN.status }).from(RUN)
+    .where(sql`${RUN.startedAt} < (select started_at from feedback_atom_sync_runs where id = ${runId}) and ${RUN.id} <> ${runId}`)
+    .orderBy(desc(RUN.startedAt)).limit(1);
+  return rows[0]?.status === "failed";
 }
 
 export async function runAtomCollector(input: {
@@ -80,6 +112,8 @@ export async function runAtomCollector(input: {
   }
   let client: AtomReadClient | null = null;
   const studentResults: Record<string, string> = {};
+  // Records left out because their list entry and transcript disagree; the student's other activities are kept.
+  const skippedRecords: Record<string, AtomSkippedRecord[]> = {};
   // Assigned only through `fail`; the casts keep TS from narrowing these to their initial null.
   let failure = null as string | null;
   // The step in progress and a fixed cause label, so a failed run says where it stopped.
@@ -88,8 +122,14 @@ export async function runAtomCollector(input: {
   let failureCause = null as string | null;
   // Set once the run deadline passes. Work still in flight after that must not write evidence or change the outcome.
   let stopped = false;
+  // Sticky: one student's changed Atom page must still page when a later student only timed out (the last failure wins).
+  let nonTransient = false;
   const fail = (code: string, cause: string) => {
     if (stopped) return;
+    const transient = isTransientAtomFailure(code, cause);
+    // Keep the real failure's code, stage and cause for the alert: a later time-out must not overwrite it.
+    if (transient && nonTransient) return;
+    if (!transient) nonTransient = true;
     failure = code; failureStage = stage; failureCause = cause;
   };
   let snapshots = 0;
@@ -157,12 +197,13 @@ export async function runAtomCollector(input: {
         studentResults[studentId] = "collection_failed"; fail("collection_failed", "time_budget"); continue;
       }
       try {
-        const activities = await opened.collect(studentId, [...wanted]);
+        const { activities, skipped } = await opened.collect(studentId, [...wanted]);
         if (stopped) return;
         await db.insert(s.feedbackAtomSnapshots).values({
           runId, atomStudentId: studentId, sourceHash: evidenceHash(activities), activities, collectedAt: new Date(),
         });
         studentResults[studentId] = "succeeded";
+        if (skipped.length) skippedRecords[studentId] = skipped;
         snapshots += 1;
         activityCount += activities.length;
       } catch (error) {
@@ -186,20 +227,44 @@ export async function runAtomCollector(input: {
     try {
       await db.update(RUN).set({
         status: failure ? "failed" : "succeeded", finishedAt: new Date(), errorCode: failure,
-        counts: { snapshots: recorded.snapshots, activities: recorded.activities, catalog, studentResults, probe: Boolean(input.probe),
+        counts: { snapshots: recorded.snapshots, activities: recorded.activities, catalog, studentResults, skipped: skippedRecords, probe: Boolean(input.probe),
           trial: Boolean(input.trial), ...(failure ? { failureStage, failureCause } : {}) },
       }).where(eq(RUN.id, runId));
     } finally {
       await withAtomTimeout((client as AtomReadClient | null)?.close() ?? Promise.resolve(), 10_000, "close").catch(() => undefined);
     }
   }
-  if (failure) {
-    await recordIncident(db, {
+  // A run whose failures were all transient pages only when the run before it failed too (`isTransientAtomFailure`);
+  // a failed check of that run pages, rather than staying silent.
+  if (failure && (nonTransient || await previousRunFailed(db, runId).catch(() => true))) {
+    const incident = {
       dedupeKey: `atom-collection:${bangkokDate(now.toISOString())}:${failure}`,
-      kind: "atom_collection_failed", severity: "critical",
-      summary: `Atom collection needs attention: ${failure} (${failureStage}: ${failureCause}). Lesson-only feedback remains available.`,
-      detail: { runId, code: failure, stage: failureStage, cause: failureCause },
-    });
+      summary: `Atom collection needs attention: ${failure} (${failureStage}: ${failureCause}). Lesson-only feedback remains available. ` +
+        (nonTransient ? atomNextStep(failure)
+          : "Next: two runs in a row failed on a step that usually passes (Wise throttling or a slow read); check Data Health, and Wise if it keeps failing."),
+      detail: { runId, code: failure, stage: failureStage, cause: failureCause, studentResults },
+    };
+    if (!await recordIncident(db, { ...incident, kind: "atom_collection_failed", severity: "critical" })) {
+      await refreshOpenIncident(db, incident);
+    }
+  }
+  // One dashboard-only note per skipped record, ever: the data is Atom's to fix, and nothing is held meanwhile. After
+  // the critical incident, and never able to lose it.
+  try {
+    for (const [atomStudentId, records] of Object.entries(skippedRecords)) {
+      for (const record of records) {
+        await recordIncident(db, {
+          dedupeKey: `atom-record-skipped:${record.id}`, kind: "atom_record_skipped", severity: "info",
+          summary: `One Atom ${record.kind === "exam_topic" ? "exam topic" : record.kind} was left out: ` +
+            (record.cause.startsWith("unsupported_marking:") ? "its mark-based scoring is not supported. " : "its list entry and transcript disagree. ") +
+            "The student's other Atom work is still used; open the record in Atom to check it.",
+          detail: { runId, atomStudentId, activityId: record.id, kind: record.kind, cause: record.cause,
+            atomUrl: `https://app.atomlearning.com/tutor/transcript/${record.id}` },
+        });
+      }
+    }
+  } catch (error) {
+    console.error("[feedback-autowriter] Atom skipped-record note failed", error instanceof Error ? error.name : "Error");
   }
   return { ok: !failure, runId, snapshots: recorded.snapshots, activities: recorded.activities, catalogStudents: catalog.length, errorCode: failure,
     ...(failure ? { failureStage, failureCause } : {}) };

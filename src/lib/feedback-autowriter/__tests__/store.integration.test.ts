@@ -73,6 +73,14 @@ beforeEach(async () => {
 });
 
 describe("feedback autowriter store (Postgres)", () => {
+  it("persists Terra sessions and calls while rejecting unknown writer arms", async () => {
+    await db.update(schema.feedbackAutowriterSessions).set({ arm: "terra" }).where(eq(schema.feedbackAutowriterSessions.wiseSessionId, SESSION));
+    await db.insert(schema.feedbackAutowriterCalls).values({ wiseSessionId: SESSION, role: "writer", arm: "terra", requestedModel: "openai/gpt-6.1-terra", ok: true, promptVersion: PROMPT_VERSION });
+    expect((await readSessionRow(db, SESSION))?.arm).toBe("terra");
+    await expect(db.execute(sql`UPDATE feedback_autowriter_sessions SET arm = 'unknown' WHERE wise_session_id = ${SESSION}`)).rejects.toThrow();
+    await expect(db.execute(sql`UPDATE feedback_autowriter_calls SET arm = 'unknown' WHERE wise_session_id = ${SESSION}`)).rejects.toThrow();
+  });
+
   it("keeps Wise's class name from the first read that has one, never replacing it", async () => {
     const metadataOf = async (id: string) => (await readSessionRow(db, id))?.metadata;
     expect(await metadataOf(SESSION)).toEqual({});
@@ -525,7 +533,7 @@ describe("feedback autowriter store (Postgres)", () => {
     // A transcript draft of the current prompt and judge that both judge levels passed (v5) is posted as it is: its
     // window keeps running.
     const current = { promptVersion: PROMPT_VERSION, judgeVersion: JUDGE_PROMPT_VERSION };
-    const passing = { faithful: true, unsupported: [], misattributed: [], homeworkNotSet: [] };
+    const passing = { faithful: true, unsupported: [], misattributed: [], missingHomework: [], homeworkNotSet: [] };
     const both = { ...passing, levels: { medium: passing, high: passing } };
     const next = (await claimGeneration(db, SESSION, 60_000))!;
     await releaseGeneration(db, SESSION, next, {
@@ -633,20 +641,22 @@ describe("feedback autowriter store (Postgres)", () => {
 
 
 it("requeueing Mimi shadow drafts preserves the transcript window only for the active guide", async () => {
-  const passing = { faithful: true, unsupported: [], misattributed: [], homeworkNotSet: [] };
+  const passing = { faithful: true, unsupported: [], misattributed: [], missingHomework: [], homeworkNotSet: [] };
   const judge = { ...passing, levels: { medium: passing, high: passing } };
-  for (const [enabled, styleGuide, retained] of [
-    ["true", { id: "mimi", version: 1 }, true],
-    ["true", { id: "mimi", version: 0 }, false],
-    ["true", null, false],
-    ["false", { id: "mimi", version: 1 }, false],
+  for (const [enabled, styleGuide, retained, deferred] of [
+    ["true", { id: "mimi", version: 1 }, true, false],
+    ["true", { id: "mimi", version: 0 }, false, false],
+    ["true", null, false, false],
+    ["false", { id: "mimi", version: 1 }, false, false],
+    ["true", { id: "mimi", version: 1 }, true, true],
+    ["true", { id: "mimi", version: 0 }, false, true],
   ] as const) {
     vi.stubEnv("FEEDBACK_AUTOWRITER_MIMI_STYLE_ENABLED", enabled);
     try {
       await db.update(schema.feedbackAutowriterSessions).set({
         state: "would_submit", wiseTeacherUserId: "695369c028118f629edcbaf3",
-        metadata: { sonioxRetainUntil: "2026-10-01T00:00:00.000Z", draftEvidence: "transcript", judge,
-          pipeline: { promptVersion: PROMPT_VERSION, judgeVersion: JUDGE_PROMPT_VERSION, styleGuide } },
+        metadata: { sonioxRetainUntil: "2026-10-01T00:00:00.000Z", draftEvidence: "transcript", judge: deferred ? null : judge,
+          pipeline: { promptVersion: PROMPT_VERSION, judgeVersion: deferred ? null : JUDGE_PROMPT_VERSION, qualityReview: deferred ? "deferred" : null, styleGuide } },
       }).where(eq(schema.feedbackAutowriterSessions.wiseSessionId, SESSION));
       expect(await requeueShadowDrafts(db, new Date())).toBe(1);
       expect(Object.hasOwn((await readSessionRow(db, SESSION))!.metadata, "sonioxRetainUntil")).toBe(retained);

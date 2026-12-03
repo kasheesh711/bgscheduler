@@ -1,11 +1,49 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchLineFollowerIds, pushLineTextMessage, replyLineMessage } from "@/lib/line/client";
+import { fetchLineFollowerIds, fetchLineGroupSummary, lineChannelSecret, lineSchedulerEnabled, pushLineTextMessage, replyLineMessage } from "@/lib/line/client";
 
 describe("LINE client", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("sends a textV2 message that tags the given user in place of {person}", async () => {
+    vi.stubEnv("LINE_TUTOR_CHANNEL_ACCESS_TOKEN", "tutor-token");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ sentMessages: [{ id: "sent" }] })));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = `U${"a".repeat(32)}`;
+    await pushLineTextMessage({ to: "group", text: "{person} papers", tutorBot: true, mentionUserId: user });
+    await pushLineTextMessage({ to: "group", text: "plain", tutorBot: true });
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)).messages[0]);
+    expect(bodies[0]).toEqual({ type: "textV2", text: "{person} papers", substitution: { person: { type: "mention", mentionee: { type: "user", userId: user } } } });
+    expect(bodies[1]).toEqual({ type: "text", text: "plain" });
+  });
+
+  it("keeps tutor credentials separate and never falls back to the parent token", async () => {
+    vi.stubEnv("ENABLE_LINE_SCHEDULER", "true");
+    vi.stubEnv("LINE_CHANNEL_ACCESS_TOKEN", "parent-token");
+    vi.stubEnv("LINE_CHANNEL_SECRET", "parent-secret");
+    vi.stubEnv("LINE_TUTOR_CHANNEL_ACCESS_TOKEN", "tutor-token");
+    vi.stubEnv("LINE_TUTOR_CHANNEL_SECRET", "tutor-secret");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      groupId: "group", groupName: "Pilot", sentMessages: [{ id: "sent" }],
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(lineChannelSecret(true)).toBe("tutor-secret");
+    expect(lineChannelSecret()).toBe("parent-secret");
+    await pushLineTextMessage({ to: "group", text: "reminder", tutorBot: true });
+    await replyLineMessage({ replyToken: "reply", text: "registered", tutorBot: true });
+    await fetchLineGroupSummary("group", true);
+    expect(fetchMock.mock.calls).toHaveLength(3);
+    for (const call of fetchMock.mock.calls) {
+      expect((call as unknown as [string, RequestInit])[1].headers).toMatchObject({ Authorization: "Bearer tutor-token" });
+    }
+    vi.stubEnv("LINE_TUTOR_CHANNEL_ACCESS_TOKEN", "");
+    expect(lineSchedulerEnabled(true)).toBe(false);
+    expect(lineSchedulerEnabled()).toBe(true);
+    await expect(pushLineTextMessage({ to: "group", text: "reminder", tutorBot: true })).rejects.toThrow("LINE_TUTOR_CHANNEL_ACCESS_TOKEN");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("treats an accepted retry-key conflict as a successful push result", async () => {

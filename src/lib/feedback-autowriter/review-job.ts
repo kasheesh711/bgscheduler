@@ -1,12 +1,15 @@
 import { reviewIsebPosts } from "./iseb-review";
+import { raiseRecurringStyleProblems } from "./style-trends";
 import { randomBytes } from "node:crypto";
 import { and, between, count, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import type { Database } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
+import type { AutowriterCriticalCategory, AutowriterVerdictSeverity } from "@/lib/db/schema";
 import { sqlStateOf } from "./db-errors";
 import { UNMATCHED_API_CRITICAL_FROM, ingestFixEvents, type FixActorKind, type FixEventIngestResult } from "./fix-events";
 import { landedProblemCategory, normalizeFields, postMayHaveLanded, postedBilling, problemCodes, proveFirstShot, type FirstShotProof } from "./first-shot";
 import { countUndeliveredCritical, drainIncidentOutbox, recordIncident, type DrainResult, type IncidentPushChannels } from "./incidents";
+import { creditProblems, raiseCreditIncident, type OpenRouterBudget } from "./model-credit";
 import {
   ATTEMPT_AT_PATTERN,
   GATE_THRESHOLDS,
@@ -83,7 +86,7 @@ const HUMAN_FIX_KINDS = ["owner_web", "tutor", "other_staff"] as const;
 /** Saves by a person (or by our API user outside any post) that can make a class "written by the tutor first". */
 const PERSON_SAVE_KINDS = [...HUMAN_FIX_KINDS, "api_actor_unmatched"] as const;
 const ONSITE_REASONS = ["session_type_OFFLINE", "session_type_in_person_title"] as const;
-const ONLINE_TITLE_SQL = "^\\s*(online|live)\\y";
+export const ONLINE_TITLE_SQL = "^\\s*(online|live)\\y";
 const IN_PERSON_TITLE_SQL = "^\\s*(in[\\s-]?person|on[\\s-]?site)\\y";
 
 /** SQL: a first shot whose text may be in Wise (mirror of `postMayHaveLanded`). */
@@ -283,13 +286,19 @@ const ACTOR_LABEL: Record<string, string> = {
   api_actor_unmatched: "Wise API user (no recorded post)",
 };
 
-async function insertFlag(db: Database, input: {
+/**
+ * Insert one flag (once per idempotency key) and put the class back in the owner's review list. Returns true when
+ * this call created it. Shared with the nightly audit, which raises `agent` flags (`nightly/flags.ts`).
+ */
+export async function insertFlag(db: Database, input: {
   wiseSessionId: string;
-  source: "measured_fix" | "api_unmatched" | "system";
+  source: "measured_fix" | "api_unmatched" | "system" | "agent";
   idempotencyKey: string;
   note: string;
-  suggestedSeverity?: "critical" | null;
-  suggestedCategory?: "billing_status" | "should_not_have_posted" | null;
+  suggestedSeverity?: AutowriterVerdictSeverity | null;
+  suggestedCategory?: AutowriterCriticalCategory | null;
+  /** Who raised it; the review job's own system actor by default. */
+  createdBy?: string;
 }): Promise<boolean> {
   const inserted = await db.insert(FL).values({
     wiseSessionId: input.wiseSessionId,
@@ -297,7 +306,7 @@ async function insertFlag(db: Database, input: {
     suggestedSeverity: input.suggestedSeverity ?? null,
     suggestedCategory: input.suggestedCategory ?? null,
     note: input.note.slice(0, 500),
-    createdBy: REVIEW_SYSTEM_ACTOR,
+    createdBy: input.createdBy ?? REVIEW_SYSTEM_ACTOR,
     idempotencyKey: input.idempotencyKey,
   }).onConflictDoNothing().returning({ id: FL.id });
   if (inserted.length === 0) return false;
@@ -864,6 +873,8 @@ export interface ReviewJobDeps {
   now?: () => Date;
   draw?: () => number;
   provenTutorKeys?: ReadonlySet<string>;
+  /** Reads the OpenRouter key limit and account balance (`fetchOpenRouterBudget`); unset → no credit watch. */
+  modelBudget?: () => Promise<OpenRouterBudget>;
 }
 
 export interface ReviewJobResult {
@@ -885,6 +896,8 @@ export interface ReviewJobResult {
   incidents?: DrainResult;
   undeliveredCritical?: number;
   stepErrors?: string[];
+  /** What is short on OpenRouter credit this run (empty: nothing), and whether the account balance could be read. */
+  modelCredit?: { problems: string[]; accountRead: boolean };
 }
 
 /** Single-flight on the database clock; a `running` row older than REVIEW_RUN_STALE_MS is failed first. */
@@ -975,8 +988,20 @@ export async function runReviewJob(deps: ReviewJobDeps): Promise<ReviewJobResult
       }
     }
 
+    // OpenRouter credit, before it runs out (11 Oct 2026: the key's limit stopped every writer and judge for 14 hours).
+    // Before the style review, which may use most of what is left of the run's time.
+    const modelBudget = deps.modelBudget;
+    if (modelBudget) {
+      result.modelCredit = await step("model_credit", async () => {
+        const budget = await modelBudget();
+        const problems = creditProblems(budget, now);
+        await raiseCreditIncident(db, { problems, now, cause: "watch" });
+        return { problems, accountRead: budget.accountRemainingUsd !== null };
+      });
+    }
     if (process.env.FEEDBACK_AUTOWRITER_ISEB_REVIEW_ENABLED === "true") {
       await step("iseb_style_review", () => reviewIsebPosts(db, deps.deadlineMs ?? Date.now() + 75_000));
+      await step("style_trends", () => raiseRecurringStyleProblems(db, now));
     }
     // Incidents this run raised.
     await drain("incidents", now);

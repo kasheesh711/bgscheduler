@@ -2,6 +2,10 @@ import { randomUUID } from "crypto";
 
 const LINE_API_BASE = "https://api.line.me";
 
+export class LinePushError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 export interface LineProfile {
   userId: string;
   displayName?: string;
@@ -16,19 +20,20 @@ export interface LinePushResult {
   response: Record<string, unknown>;
 }
 
-export function lineSchedulerEnabled(): boolean {
+export function lineSchedulerEnabled(tutorBot = false): boolean {
   return process.env.ENABLE_LINE_SCHEDULER !== "false" &&
-    Boolean(process.env.LINE_CHANNEL_SECRET?.trim()) &&
-    Boolean(process.env.LINE_CHANNEL_ACCESS_TOKEN?.trim());
+    Boolean(lineChannelSecret(tutorBot)) &&
+    Boolean((tutorBot ? process.env.LINE_TUTOR_CHANNEL_ACCESS_TOKEN : process.env.LINE_CHANNEL_ACCESS_TOKEN)?.trim());
 }
 
-export function lineChannelSecret(): string | undefined {
-  return process.env.LINE_CHANNEL_SECRET?.trim();
+export function lineChannelSecret(tutorBot = false): string | undefined {
+  return (tutorBot ? process.env.LINE_TUTOR_CHANNEL_SECRET : process.env.LINE_CHANNEL_SECRET)?.trim();
 }
 
-function lineAccessToken(): string {
-  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN?.trim();
-  if (!token) throw new Error("LINE_CHANNEL_ACCESS_TOKEN is not configured");
+function lineAccessToken(tutorBot = false): string {
+  const name = tutorBot ? "LINE_TUTOR_CHANNEL_ACCESS_TOKEN" : "LINE_CHANNEL_ACCESS_TOKEN";
+  const token = process.env[name]?.trim();
+  if (!token) throw new Error(`${name} is not configured`);
   return token;
 }
 
@@ -114,25 +119,31 @@ export async function pushLineTextMessage(input: {
   text: string;
   retryKey?: string;
   signal?: AbortSignal;
+  tutorBot?: boolean;
+  /** Sends a textV2 message whose `{person}` placeholder becomes a tag of this LINE user. */
+  mentionUserId?: string;
 }): Promise<LinePushResult> {
   const retryKey = input.retryKey ?? randomUUID();
+  const message = input.mentionUserId
+    ? { type: "textV2", text: input.text, substitution: { person: { type: "mention", mentionee: { type: "user", userId: input.mentionUserId } } } }
+    : { type: "text", text: input.text };
   const response = await fetch(`${LINE_API_BASE}/v2/bot/message/push`, {
     signal: input.signal,
     method: "POST",
     headers: {
-      Authorization: `Bearer ${lineAccessToken()}`,
+      Authorization: `Bearer ${lineAccessToken(input.tutorBot)}`,
       "Content-Type": "application/json",
       "X-Line-Retry-Key": retryKey,
     },
     body: JSON.stringify({
       to: input.to,
-      messages: [{ type: "text", text: input.text }],
+      messages: [message],
     }),
   });
 
   const payload = asRecord(await response.json().catch(() => ({})));
   if (!response.ok && response.status !== 409) {
-    throw new Error(typeof payload.message === "string" ? payload.message : `LINE push returned HTTP ${response.status}`);
+    throw new LinePushError(typeof payload.message === "string" ? payload.message : `LINE push returned HTTP ${response.status}`, response.status);
   }
 
   const responsePayload: Record<string, unknown> = { ...payload };
@@ -164,11 +175,12 @@ export async function pushLineTextMessage(input: {
 export async function replyLineMessage(input: {
   replyToken: string;
   text: string;
+  tutorBot?: boolean;
 }): Promise<{ sentMessageId: string | null; response: Record<string, unknown> }> {
   const response = await fetch(`${LINE_API_BASE}/v2/bot/message/reply`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${lineAccessToken()}`,
+      Authorization: `Bearer ${lineAccessToken(input.tutorBot)}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -206,4 +218,52 @@ export async function sendLineRoomMessages(input: { to: string; replyToken?: str
   };
   if (input.replyToken) { try { await send(true); return; } catch { /* Expired reply token: stable-key push fallback. */ } }
   await send(false);
+}
+
+export async function fetchLineGroupSummary(groupId:string,tutorBot=false):Promise<{groupId:string;groupName:string}>{
+ const response=await fetch(`${LINE_API_BASE}/v2/bot/group/${encodeURIComponent(groupId)}/summary`,{headers:{Authorization:`Bearer ${lineAccessToken(tutorBot)}`},signal:AbortSignal.timeout(10000)});
+ const payload=asRecord(await response.json().catch(()=>({})));
+ if(!response.ok||payload.groupId!==groupId||typeof payload.groupName!=="string")throw new Error("The LINE group could not be verified.");
+ return {groupId,groupName:payload.groupName};
+}
+
+export async function fetchLineGroupMember(groupId: string, userId: string, tutorBot: boolean) {
+  const response = await fetch(`${LINE_API_BASE}/v2/bot/group/${encodeURIComponent(groupId)}/member/${encodeURIComponent(userId)}`, {
+    headers: { Authorization: `Bearer ${lineAccessToken(tutorBot)}` },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (response.status === 404) return null;
+  const payload = asRecord(await response.json().catch(() => ({})));
+  if (!response.ok || payload.userId !== userId) throw new Error("The LINE group member could not be checked.");
+  return { userId, displayName: typeof payload.displayName === "string" ? payload.displayName : null };
+}
+
+export async function fetchLineGroupRoster(groupId: string, tutorBot: boolean) {
+  const base = `${LINE_API_BASE}/v2/bot/group/${encodeURIComponent(groupId)}`;
+  const options = () => ({
+    headers: { Authorization: `Bearer ${lineAccessToken(tutorBot)}` },
+    signal: AbortSignal.timeout(10000),
+  });
+  const countResponse = await fetch(`${base}/members/count`, options());
+  const { count } = asRecord(await countResponse.json().catch(() => ({})));
+  if (!countResponse.ok || typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 500) {
+    throw new Error("The LINE group member count could not be verified.");
+  }
+  const ids = new Set<string>();
+  let next: string | undefined;
+  for (let page = 0; page < 6; page++) {
+    const url = new URL(`${base}/members/ids`);
+    if (next) url.searchParams.set("start", next);
+    const response = await fetch(url, options());
+    if (page === 0 && response.status === 403) return { count, ids: [], idsAvailable: false };
+    const data = asRecord(await response.json().catch(() => ({})));
+    if (!response.ok || !Array.isArray(data.memberIds) || data.memberIds.some((id) => typeof id !== "string" || !/^U[0-9a-f]{32}$/.test(id))) {
+      throw new Error("The LINE group member IDs could not be verified.");
+    }
+    for (const id of data.memberIds as string[]) ids.add(id);
+    if (data.next === undefined) return { count, ids: [...ids].sort(), idsAvailable: true };
+    if (typeof data.next !== "string" || !data.next || data.next === next) break;
+    next = data.next;
+  }
+  throw new Error("LINE returned an incomplete group roster.");
 }

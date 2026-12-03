@@ -1,0 +1,976 @@
+/* Candidate booking page. Its own look on purpose (owner request, 11 Nov 2026): it does not follow the app theme. */
+.page {
+  /* A focused field scrolls clear of the sticky bar at the bottom (Sol r26). */
+  scroll-padding-block: 16px 140px;
+  --paper: #f6f1e7;
+  --card: #fffdf8;
+  --ink: #14213d;
+  --ink-2: #24365c;
+  --muted: #5b6478;
+  --line: #e6decd;
+  --accent: #e4572e;
+  --accent-soft: #fdeee8;
+  --ok: #1f7a4d;
+  --ok-soft: #e7f4ec;
+  --err: #a1261c;
+  --err-soft: #fbeae7;
+  --serif: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
+  --mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  height: 100%;
+  /* One background however short the content is (Opus r5). */
+  min-height: 100dvh;
+  overflow-y: auto;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.hero {
+  position: relative;
+  overflow: hidden;
+  padding: 28px 20px 96px;
+  color: #fbf7ee;
+  background:
+    radial-gradient(60rem 22rem at 110% -20%, rgb(228 87 46 / 0.5), transparent 60%),
+    radial-gradient(40rem 20rem at -10% 120%, rgb(73 110 190 / 0.45), transparent 60%),
+    var(--ink);
+}
+.hero::after {
+  /* Fine paper grain, so the band is not a flat fill. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.08;
+  background-image: radial-gradient(#fff 1px, transparent 1px);
+  background-size: 14px 14px;
+  pointer-events: none;
+}
+.heroInner,
+.sheet {
+  position: relative;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+.brand::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px rgb(228 87 46 / 0.25);
+}
+.title {
+  margin-top: 18px;
+  /* Lining figures, so "R1" never reads as "Rı" in Cormorant (Opus r10). */
+  font-variant-numeric: lining-nums;
+  font-family: var(--serif);
+  font-size: clamp(38px, 9vw, 56px);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.01em;
+}
+.title em {
+  font-style: italic;
+  color: #ffc9b8;
+}
+.sheet {
+  margin-top: -64px;
+  padding: 0 12px 40px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 22px 18px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow:
+    0 1px 0 #fff inset,
+    0 24px 48px -24px rgb(20 33 61 / 0.35);
+  animation: rise 0.45s ease-out both;
+}
+@media (min-width: 640px) {
+  .hero {
+    padding: 44px 32px 120px;
+  }
+  .sheet {
+    margin-top: -80px;
+    padding-bottom: 64px;
+  }
+  .card {
+    padding: 32px;
+    gap: 28px;
+  }
+}
+.hero[data-brief] {
+  padding: 18px 20px 56px;
+}
+.hero[data-brief] .title {
+  margin-top: 10px;
+  font-size: clamp(32px, 7vw, 44px);
+}
+.hero[data-brief] + .sheet {
+  margin-top: -40px;
+}
+.hero[data-brief] + .sheet .card {
+  /* Keep the name on an opaque surface while the brief loads. */
+  animation: none;
+}
+@media (min-width: 1024px) {
+  .hero[data-brief] .heroInner,
+  .hero[data-brief] + .sheet {
+    max-width: 880px;
+  }
+}
+/* The head's paper check shows the paper beside the marks, so it uses the full width. */
+@media (min-width: 1024px) {
+  .hero[data-wide] .heroInner,
+  .hero[data-wide] + .sheet {
+    max-width: 1440px;
+  }
+}
+/* Inside the head's Hiring screen (embed=1) there is no hero: the sheet starts at the top and uses the pane's width. */
+.page[data-bare] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: transparent;
+}
+.page[data-bare] .sheet {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  max-width: none;
+  margin-top: 0;
+  padding: 0;
+}
+/* No frame, and the facts on one line, so the paper and the marks start near the top (Kevin: "so much white space"). */
+.page[data-bare] .card {
+  flex: 1;
+  min-height: 0;
+  gap: 14px;
+  padding: 14px 20px 32px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+.page[data-bare] .card > .facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 20px;
+}
+.page[data-bare] .card > .facts .answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.page[data-bare] .card > .facts .answers > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.page[data-bare] .card > .facts .answers dd {
+  margin: 0;
+}
+.page[data-bare] .card > .facts .ghost {
+  width: auto;
+  min-height: 44px;
+  padding: 0 14px;
+}
+.page[data-bare] .stepTitle {
+  font-size: 20px;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* Summary */
+.facts {
+  display: grid;
+  gap: 12px;
+}
+.fact {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.fact svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  color: var(--accent);
+}
+.factLabel,
+.eyebrow {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.subject {
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.plan {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(max-content, 1fr);
+  white-space: nowrap;
+  gap: 4px;
+}
+.plan span {
+  padding: 10px 12px;
+  border-radius: 12px 4px 4px 12px;
+  background: var(--ink);
+  color: #fbf7ee;
+  font-size: 13px;
+  font-weight: 600;
+}
+.plan span + span {
+  border-radius: 4px 12px 12px 4px;
+  background: var(--accent-soft);
+  color: #8a2c12;
+}
+.plan small {
+  display: block;
+  font-weight: 400;
+  opacity: 0.8;
+}
+.note {
+  font-size: 13px;
+  color: var(--muted);
+}
+/* The interviewer's page: label above each answer, line breaks kept. */
+.answers {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+}
+.answers dd {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.facts:global(#scores) {
+  scroll-margin-top: max(16px, env(safe-area-inset-top, 0px));
+}
+@media (max-width: 360px) {
+  .hero[data-brief] + .sheet .card {
+    padding-inline: 10px;
+  }
+}
+.field[data-sticky] {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: var(--paper);
+  box-shadow: 0 -4px 12px rgb(20 33 61 / 0.08);
+}
+.field[data-sticky] > .field {
+  gap: 4px;
+}
+.field[data-sticky] :is(.button, .ghost) {
+  min-height: 44px;
+  padding-inline: 12px;
+}
+.scoreProgress {
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line);
+  color: var(--ink);
+}
+.scoreProgress::-webkit-progress-bar {
+  background: var(--line);
+}
+.scoreProgress::-webkit-progress-value {
+  background: var(--ink);
+}
+.scoreProgress::-moz-progress-bar {
+  background: var(--ink);
+}
+.scoreSummary {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+  scroll-margin-top: max(4px, env(safe-area-inset-top, 0px));
+}
+.scoreSummary:focus {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.scoreSummary strong {
+  color: var(--ink);
+  font-size: 24px;
+}
+.scoreActions {
+  display: grid;
+  gap: 8px;
+}
+@media (min-width: 520px) {
+  .scoreActions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.scoreActions .ghost {
+  min-height: 44px;
+  text-align: center;
+}
+/* Give the scroll area room to put the sent receipt at the top. */
+.facts:has(.scoreActions) + .facts {
+  min-height: calc(100dvh - 140px);
+  align-content: start;
+}
+.decisionActions {
+  display: grid;
+  gap: 8px;
+  text-align: center;
+}
+.ghost.reject:not(:disabled) {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+/* Picker */
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.stepHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 0;
+}
+.stepTitle {
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+}
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ok);
+}
+.live::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ok);
+  animation: pulse 2s ease-out infinite;
+}
+@keyframes pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(31 122 77 / 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgb(31 122 77 / 0);
+  }
+}
+/* Four weeks of dates wrap into rows, so no date is hidden off-screen. */
+.days {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 8px;
+  padding: 2px 0 6px;
+}
+.day {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+  padding: 10px 2px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    background 0.15s,
+    border-color 0.15s;
+}
+.day:hover {
+  border-color: var(--ink);
+}
+.day[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fbf7ee;
+}
+.day b {
+  font-family: var(--serif);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+}
+.day span {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+.day i {
+  margin-top: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+  font-style: normal;
+  color: var(--accent);
+}
+.day[aria-pressed="true"] i {
+  color: #ffc9b8;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.tile {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    box-shadow 0.15s,
+    background 0.15s,
+    border-color 0.15s;
+}
+.tileLines {
+  display: grid;
+  gap: 2px;
+}
+/* The HR call uses three time-only tiles in a row. */
+.tilesCompact {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.tilesCompact .tile {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  padding: 12px 6px;
+}
+.tilesCompact .tileTime {
+  font-size: 18px;
+}
+.field {
+  display: grid;
+  gap: 8px;
+}
+.input {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 17px;
+}
+textarea.input {
+  padding: 12px 16px;
+}
+input[type="file"].input {
+  padding: 13px 16px;
+  font-size: 15px;
+}
+.input:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  border-color: var(--ink);
+}
+.tile:hover {
+  border-color: var(--ink);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 20px -14px rgb(20 33 61 / 0.5);
+}
+.tile:has(input:checked) {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fbf7ee;
+}
+.tile:has(input:checked)::after {
+  content: "✓";
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  box-shadow: 0 0 0 3px var(--card);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+.tileTime {
+  font-family: var(--mono);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+.tileLine {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+.tileLine span:last-child {
+  font-family: var(--mono);
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tile:has(input:focus-visible),
+.check:has(input:focus-visible),
+.pill:has(input:focus-visible),
+.day:focus-visible,
+.button:focus-visible,
+.ghost:focus-visible,
+.page a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Confirmations */
+.checks {
+  display: grid;
+  gap: 10px;
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.check:has(input:checked) {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+.box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  /* 3:1 against white (WCAG 1.4.11, Opus r13). */
+  border: 1.5px solid #8f8571;
+  border-radius: 7px;
+  background: #fff;
+  color: transparent;
+}
+.box svg {
+  width: 14px;
+  height: 14px;
+}
+.check:has(input:checked) .box {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: #fff;
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pill {
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pill:has(input:checked) {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fbf7ee;
+}
+.pill:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+/* Confirm bar: stays in view on a phone, where the list can be long. */
+.confirm {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: 10px;
+  margin: 0 -18px;
+  padding: 14px 18px;
+  border-block: 1px solid var(--line);
+  /* Solid: WebKit showed the content through a translucent bar (Opus r6). */
+  background: var(--card);
+}
+@media (min-width: 640px) {
+  .confirm {
+    margin: 0 -32px;
+    padding: 18px 32px;
+  }
+}
+.summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+.summary b {
+  font-family: var(--mono);
+}
+.button,
+.ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 20px;
+  border: 1px solid var(--ink);
+  border-radius: 16px;
+  background: var(--ink);
+  color: #fbf7ee;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    background 0.15s,
+    box-shadow 0.15s;
+}
+.button:hover:not(:disabled) {
+  background: var(--ink-2);
+  box-shadow: 0 12px 24px -12px rgb(20 33 61 / 0.6);
+}
+.button:active:not(:disabled),
+.ghost:active:not(:disabled) {
+  transform: scale(0.99);
+}
+.ghost {
+  min-height: 46px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15px;
+}
+.ghost:hover:not(:disabled) {
+  background: #f1ebde;
+}
+.button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: progress;
+}
+.button:disabled,
+.ghost:disabled {
+  border-color: #d9d2c2;
+  background: #ece6d8;
+  color: #8b8676;
+  cursor: not-allowed;
+}
+
+/* Messages */
+.alert,
+.success,
+.notice {
+  padding: 14px 16px;
+  border-radius: 16px;
+  font-size: 15px;
+}
+.alert {
+  background: var(--err-soft);
+  color: var(--err);
+}
+.success {
+  display: flex;
+  gap: 12px;
+  background: var(--ok-soft);
+  color: #135434;
+}
+.success svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+}
+.notice {
+  display: flex;
+  gap: 12px;
+  border: 1px dashed #cfc5ae;
+  background: #fbf7ee;
+  overflow-wrap: anywhere;
+}
+.notice svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  color: var(--accent);
+}
+.page a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
+}
+/* A link drawn as the main button (the interviewer's résumé link) keeps the button's own text colour. */
+.page a.button {
+  color: #fbf7ee;
+  text-decoration: none;
+}
+.help {
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+/* The LINE link is a full 44 px target, also when it stands alone on its line (Sol r29). */
+.help a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* Booked visit: a ticket. */
+.ticket {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  margin-top: 10px;
+  border-radius: 20px;
+  background: var(--ink);
+  color: #fbf7ee;
+  overflow: hidden;
+}
+.ticketDate {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-width: 92px;
+  padding: 18px 14px;
+  border-right: 2px dashed rgb(255 255 255 / 0.3);
+  background: rgb(255 255 255 / 0.06);
+}
+.ticketDate b {
+  font-variant-numeric: lining-nums tabular-nums;
+  font-family: var(--serif);
+  font-size: 46px;
+  font-weight: 600;
+  line-height: 0.95;
+}
+.ticketDate span {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+.ticketBody {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  font-size: 14px;
+}
+.ticketBody strong {
+  font-family: var(--mono);
+  font-size: 17px;
+  font-weight: 600;
+}
+.ticketRow span:first-child {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 600;
+}
+.move {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.booking {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  font-size: 14px;
+}
+.booking b {
+  font-family: var(--mono);
+}
+
+/* Loading */
+.skeleton {
+  display: grid;
+  gap: 12px;
+}
+.skeleton i {
+  height: 64px;
+  border-radius: 16px;
+  background: linear-gradient(90deg, #efe8d8 25%, #f8f3e8 50%, #efe8d8 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+.skeleton i:first-of-type {
+  width: 60%;
+  height: 28px;
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* The heading inside the pre-screen summary keeps the summary look. */
+
+.page[data-brief] {
+  scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+}
+.page[data-brief] .factLabel {
+  font-size: 12px;
+}
+.page[data-brief] .note {
+  font-size: 14px;
+}
+.page[data-brief] :is(.answers dd, .ghost, .success, .alert, textarea) {
+  font-size: 16px;
+}
+.page[data-brief] p.success {
+  display: block;
+}
+@media (forced-colors: active) {
+  /* The radio is hidden, so the chosen tile must carry the system selection colours. */
+  /* forced-color-adjust: none keeps the navy ring too, which cannot be seen on a dark canvas. */
+}
+/* Leave space for the sticky Send bar when the browser scrolls a control into view. */
+.page[data-brief] :is(input, select, textarea, button, summary) {
+  scroll-margin-bottom: 16px;
+}
+.page[data-brief] :is(a, button, select, textarea, summary, label):is(:focus, :has(> input:focus)) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.page:not([data-brief]) :is(input, select, textarea, button):focus-visible {
+  scroll-margin-bottom: 200px;
+}
+
+/* The candidate pages with a side rail (candidate.module.css .layout) use more of a wide screen. */
+@media (min-width: 1024px) {
+  .page:has([data-wide-layout]) .heroInner,
+  .page:has([data-wide-layout]) .sheet {
+    max-width: 1040px;
+  }
+  .page:has([data-wide-layout]) .card {
+    padding: 40px 44px;
+  }
+}
+@media (max-width: 359px) {
+  .title {
+    font-size: 34px;
+  }
+}
+
+/* A bar that ends the card fills to the card's bottom edge: no rule over an empty strip (Opus r10). */
+@media (max-width: 1023px) {
+  .card > [data-wide-layout]:last-child [data-confirm]:last-child {
+    margin-bottom: -22px;
+    border-bottom: 0;
+    border-radius: 0 0 24px 24px;
+  }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  .card > [data-wide-layout]:last-child [data-confirm]:last-child {
+    margin-bottom: -32px;
+  }
+}

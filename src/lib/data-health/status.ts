@@ -195,11 +195,15 @@ function runIsRunning(run: RunEvidence | null): boolean {
  * Health detail for a paused job. The reason is the effective job's
  * cadenceLabel, which effectiveCronJob sets when it pauses a job; the one
  * exception is the LINE credit digest, which keeps its own sentence because
- * pausing it retains the saved alert preferences. A paused job's cron still
- * fires and is audited as skipped, so the detail says runs are skipped.
+ * pausing it retains the saved alert preferences. A paused job in vercel.json
+ * still fires and is audited as skipped, so its detail says runs are skipped;
+ * a manual-only job has no schedule, so its reason stands alone (a job paused
+ * in the registry itself, such as a moved Progress Tests job, carries its
+ * reason as its cadenceLabel).
  */
 function pausedHealthDetail(job: CronJobDefinition): string {
   if (job.key === "line_credit_digest") return "Automatic credit alerts are paused; saved preferences are retained.";
+  if (job.manualOnly) return job.cadenceLabel;
   return `${job.cadenceLabel}; scheduled runs are skipped until it is enabled.`;
 }
 

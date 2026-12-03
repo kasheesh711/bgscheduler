@@ -1,0 +1,301 @@
+/* The simple role screens. Colours come from the .surface tokens in dashboard.module.css. */
+.screen { display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 980px; margin: 0 auto; padding: 16px 16px 48px; font-size: 15px; }
+.screen[data-heads-review] {
+  --role-navy: #14213d;
+  --serif: var(--font-cormorant, "Cormorant Garamond"), Georgia, serif;
+  font-size: 16px;
+}
+.section { display: flex; flex-direction: column; gap: 10px; }
+.heading { display: flex; align-items: center; gap: 8px; font-family: var(--serif); font-size: 24px; font-weight: 400; line-height: 1.1; }
+.count { display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--tint); color: var(--support); font-family: var(--sans); font-size: 12px; font-weight: 600; text-align: center; }
+.quiet { color: var(--muted); }
+.warn { color: var(--warn); font-size: 13px; font-weight: 500; }
+
+/* The day list leads. Dates and pending recommendations stay beside it on wide screens. */
+.hrScreen, .callWorkspace { width: 100%; max-width: 1640px; margin-inline: auto; }
+.hrScreen { padding-inline: clamp(16px, 2.4vw, 40px); gap: 28px; }
+.callWorkspace { display: grid; font-size: 15px; gap: 24px; align-items: start; padding: 16px clamp(16px, 2.4vw, 40px); }
+.hrScreen > .callWorkspace { padding: 0; }
+.callWorkspace > * { min-width: 0; }
+.sectionHead { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.callContext { display: grid; gap: 24px; }
+.week { display: grid; border-top: 1px solid var(--line); }
+.day.day { display: flex; align-items: center; justify-content: space-between; min-height: 44px; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
+.day:hover, .day[aria-pressed="true"] { background: var(--tint); }
+.day[aria-pressed="true"] { font-weight: 600; }
+.agenda > .card { border-width: 1px 0 0; border-radius: 0; padding-inline: 0; }
+.agenda > .card:last-child { border-bottom-width: 1px; }
+
+@media (min-width: 1120px) {
+  .callWorkspace { grid-template-columns: minmax(0, 1fr) minmax(260px, 21%); gap: 32px; }
+  .callContext { border-left: 1px solid var(--line); padding-left: 20px; }
+  .cards.queue { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .queue .actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+.callContext .card { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; }
+
+/* Cards */
+.cards { display: flex; flex-direction: column; gap: 10px; }
+.card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.cardMain { display: flex; flex-direction: column; gap: 3px; min-width: 0; grid-column: 2; }
+.card > .cardMain:first-child { grid-column: 1 / span 2; }
+.time { display: flex; flex-direction: column; min-width: 68px; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.time span { color: var(--muted); font-size: 12px; font-weight: 500; }
+.name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 18px; font-weight: 600; }
+.order { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--tint); color: var(--support); font-size: 12px; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--support); font-size: 14px; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--tint); color: var(--support); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.tag[data-tone="hire"] { background: color-mix(in oklch, var(--good) 14%, var(--paper)); color: var(--good); }
+.tag[data-tone="reject"] { background: color-mix(in oklch, var(--danger) 12%, var(--paper)); color: var(--danger); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; grid-column: 3; }
+.callContext .card .cardMain, .callContext .card .actions { grid-column: 1; justify-content: flex-start; }
+.reviewActions, .resume { grid-column: 1 / -1; }
+.reviewCard { background: #fffbf2; color: var(--role-navy); overflow-wrap: anywhere; }
+:global(.dark) .reviewCard { background: var(--paper); color: var(--ink); }
+.reviewCard { grid-template-columns: minmax(0, 1fr); }
+.reviewCard > .cardMain:first-child { grid-column: 1; }
+.reviewCard .actions { grid-column: 1; justify-content: flex-start; }
+.reviewCard .name { font-family: var(--serif); font-size: 25px; font-weight: 400; }
+.cards .name[tabindex] { scroll-margin-top: 16px; }
+.cards .name:focus { outline: 2px solid currentColor; outline-offset: 2px; }
+.reviewActions, .resume { min-width: 0; }
+.resume iframe { height: 75vh; }
+.resume a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* Buttons: at least 44px tall, for a phone or a tablet at the front desk. */
+.big.big, .uploads label { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 18px; border: 1px solid var(--stone-dark); border-radius: 999px; background: var(--paper); color: var(--ink); font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.big:hover:not(:disabled), .uploads label:hover { background: var(--tint); }
+.big.big[data-tone="hire"] { border-color: var(--good); background: var(--good); color: var(--paper); }
+.big.big[data-tone="reject"] { border-color: var(--danger); color: var(--danger); }
+.ghost.ghost { min-height: 44px; padding: 8px 14px; border-radius: 999px; color: var(--accent-text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+
+.screen[data-heads-review] .big { font-size: 16px; }
+
+.offers {
+  --offer-card: #fffbf2;
+  --offer-ink: #14213d;
+  --offer-coral: #b84434;
+  --offer-ring: #194c88;
+  gap: 12px;
+  max-width: none;
+  padding-block: 12px 24px;
+  padding-inline: 24px;
+  font-size: 16px;
+}
+:global(.dark) .offers {
+  --offer-card: var(--paper);
+  --offer-ink: var(--ink);
+  --offer-coral: #ffab9b;
+  --offer-ring: #b1cdff;
+}
+.offerTable { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; }
+.offerHead { color: var(--support); font-size: 14px; }
+.offerHead th { padding: 5px 10px; font-weight: 600; }
+.offerRow { background: var(--offer-card); color: var(--offer-ink); }
+.offerRow > :is(th, td) { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
+.offerRow:last-child > :is(th, td) { border-bottom: 1px solid var(--line); }
+.offerRow[data-state="done"] { background: var(--paper); }
+.offerRow[data-state="done"] > :is(th, td) { padding-block: 3px; }
+.offerTutor { overflow-wrap: anywhere; font-family: var(--serif); font-size: 22px; font-weight: 650; line-height: 1.1; }
+.offerNote, .offerTaskNote { display: block; color: var(--support); font-family: var(--sans); font-size: 14px; font-weight: 400; line-height: 1.4; }
+:is(.offerNote, .offerTaskNote):empty { margin: 0; padding: 0; }
+.offerType { margin-inline-start: 8px; }
+.offerCaption { display: none; }
+.offerSigning time { font-weight: 600; }
+.offerRow[data-state="today"] .offerSigning,
+.offerEmail [data-tone="failed"], .offerEmail [data-tone="uncertain"] { color: var(--offer-coral); font-weight: 600; }
+.offerTag { color: var(--offer-coral); font-size: 14px; font-weight: 600; }
+.offers .offerControl {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--stone-dark);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.offers .offerControl[data-primary] { border-color: #14213d; background: #14213d; color: #fff; }
+.offers .offerQuietControl {
+  justify-content: flex-start;
+  padding-inline: 4px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+:global(.dark) .offers .offerControl[data-primary] { border-color: #adc6f0; }
+.offers .offerControl:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.offers .offerControl:focus-visible, .offers label.offerControl:focus-within,
+.offerNext [tabindex="-1"]:focus, .offerTemplates .card:focus, .offers > section:focus {
+  outline: 2px solid var(--offer-ring);
+  outline-offset: 2px;
+}
+.offers .offerControl[aria-disabled="true"], .offers label.offerControl:has(input[aria-disabled="true"]) { cursor: wait; }
+.offerTemplates > summary { margin-bottom: 4px; }
+.offerTemplates > summary::before { margin-right: 8px; content: "▸"; }
+.offerTemplates[open] > summary::before { content: "▾"; }
+.offerTemplates .card { background: var(--offer-card); }
+.offerTemplates .name { font-family: var(--serif); font-size: 22px; }
+
+@media (max-width: 719px) {
+  .offers { padding-inline: 16px; }
+  .offerTable, .offerTable tbody { display: block; }
+  .offerTable .offerHead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .offerRow {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px 8px;
+    margin-bottom: 8px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow-wrap: anywhere;
+  }
+  .offerRow:last-child { margin-bottom: 0; }
+  .offerTable .offerRow > :is(th, td) { min-width: 0; padding: 0; border: 0; }
+  .offerTutor, .offerSigning, .offerNext { grid-column: 1 / -1; }
+  .offerTutor .offerNote { display: inline; margin-left: 8px; }
+  .offerSigning { grid-row: 2; }
+  .offerSigning .offerNote { display: inline; margin-left: 6px; }
+  .offerNext { grid-row: 3; }
+  .offerEmail, .offerPdf, .offerForm { grid-row: 4; }
+  .offerCaption { display: block; color: var(--support); font-size: 14px; }
+  .offerRow[data-sent-age] .offerSigning { grid-column: 1; }
+  .offerRow[data-sent-age] .offerEmail { grid-area: 2 / 2 / 3 / -1; align-self: center; }
+  .offerRow[data-sent-age] .offerEmail .offerCaption,
+  .offerEmail:has([data-tone="failed"]) .offerCaption { display: none; }
+  .offerRow[data-state="done"] { padding-block: 7px; }
+  .offerTaskNote { font-size: 16px; }
+}
+
+@media (max-width: 480px) {
+  .offerTag, .offerNext, .offerPdf { font-size: 16px; }
+}
+
+@media (max-width: 719px) {
+  .card { grid-template-columns: auto minmax(0, 1fr); }
+  .reviewCard { grid-template-columns: minmax(0, 1fr); }
+  .actions { grid-column: 1 / -1; justify-content: stretch; }
+  .actions > * { flex: 1 1 auto; }
+}
+
+.dateTools, .date { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.date { font-size: 14px; }
+.date input { min-height: 44px; max-width: 100%; }
+.date input, .notes textarea { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--paper); color: var(--ink); }
+.notes { grid-column: 1 / -1; max-width: 44rem; }
+.notes textarea { display: block; width: 100%; margin: 4px 0 10px; resize: vertical; }
+.notes textarea:read-only { background: var(--tint); }
+
+/* Heads (Kevin, 24 Nov 2026): the head's list on the left and the open brief or paper check on the right, full width. */
+.workspace {
+  --role-navy: #14213d;
+  --serif: var(--font-cormorant, "Cormorant Garamond"), Georgia, serif;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 0 auto;
+  width: 100%;
+  min-height: 0;
+  font-size: 15px;
+}
+/* position: the rows' screen-reader text is absolutely placed; without it, it escapes the list and makes the page taller
+   than the window, so a click that focuses the pane scrolls the whole page (critic review, round 14). */
+.rail { position: relative; display: flex; flex-direction: column; gap: 24px; min-width: 0; padding: 16px 16px 40px; }
+@media (min-width: 1024px) {
+  .workspace { grid-template-columns: clamp(292px, 21vw, 340px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 0 640px; }
+  .rail { overflow-y: auto; border-right: 1px solid var(--line); }
+  /* Nothing in a head's list: the message takes the whole width, with no empty list column. */
+  .workspace[data-empty] { grid-template-columns: minmax(0, 1fr); }
+  .workspace[data-empty] .rail { display: none; }
+}
+.headMenu { display: flex; align-items: center; gap: 10px; color: var(--support); font-size: 14px; }
+.headMenu select { flex: 1; min-width: 0; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font-size: 16px; font-weight: 600; }
+.group { display: flex; flex-direction: column; gap: 6px; }
+.groupTitle { display: flex; align-items: center; gap: 8px; color: var(--role-navy); font-family: var(--serif); font-size: 22px; font-weight: 500; line-height: 1.15; }
+summary.groupTitle { min-height: 44px; cursor: pointer; }
+.group[data-tone="todo"] .groupTitle { color: var(--warn); }
+.items > li + li { border-top: 1px solid var(--line); }
+/* One row pattern: when on top; who and what under it; one verb (or the arrow) at the same place on the right. The whole
+   row is the link or the button, so the whole row takes the tap. */
+.item.item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; align-content: center; gap: 2px 10px; width: 100%; min-height: 64px; padding: 10px 12px; border-radius: 12px; color: var(--ink); text-align: left; text-decoration: none; }
+@media (hover: hover) { .item.item:hover { background: var(--tint); } }
+.item.item[data-urgent] { border-left: 3px solid var(--warn); border-radius: 0 12px 12px 0; }
+.item.item[aria-current="true"] { background: var(--role-navy); color: #fff; }
+.item[aria-current="true"] :is(.itemWhen, .itemDetail, .itemNote) { color: rgb(255 255 255 / 0.85); }
+.item[aria-current="true"] .tag { background: rgb(255 255 255 / 0.16); color: #fff; }
+.itemWhen { grid-column: 1 / -1; color: var(--support); font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1.25; }
+/* A line of parts with dots between them. Every part has its dot in its own left gap; the row starts one gap to the
+   left and the line cuts what is outside it, so a dot never starts or ends a line. A part of the when line stays whole. */
+.dots { overflow: hidden; }
+.dots > span { display: flex; flex-wrap: wrap; margin-left: -1em; }
+.dots > span > span { position: relative; max-width: 100%; padding-left: 1em; }
+.itemWhen > span > span { white-space: nowrap; }
+.dots .dot { position: absolute; left: 0; width: 1em; text-align: center; white-space: pre; }
+.itemAge { color: var(--warn); }
+.itemMain { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.itemName { font-size: 17px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.itemDetail { color: var(--support); font-size: 14px; }
+.itemNotes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 2px; }
+.itemNote { color: var(--warn); font-size: 14px; font-weight: 500; }
+.inlinePane { padding: 4px 0 16px; }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.paneFrame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--paper); }
+.paneFacts { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 20px 24px; overflow-y: auto; }
+.paneFacts iframe { width: 100%; height: 75vh; }
+.paneName { color: var(--role-navy); font-family: var(--serif); font-size: 32px; font-weight: 500; line-height: 1.1; }
+/* Navy cannot be seen on the dark surface. */
+:global(.dark) :is(.groupTitle, .paneName) { color: var(--ink); }
+:global(.dark) .item.item[aria-current="true"] { background: color-mix(in oklch, var(--ink) 18%, var(--paper)); color: var(--ink); }
+:global(.dark) .item[aria-current="true"] :is(.itemWhen, .itemDetail) { color: var(--support); }
+.item .tag { font-size: 13px; white-space: normal; border-radius: 8px; } /* wraps in its column; never widens the list */
+.skip { position: absolute; left: -9999px; }
+.skip:focus { position: static; align-self: flex-start; padding: 8px 12px; border-radius: 8px; background: var(--role-navy); color: #fff; font-weight: 600; }
+.pane:focus-visible, .rail:focus-visible { outline: 2px solid var(--role-navy); outline-offset: -2px; }
+.workspace .count { font-size: 13px; }
+.reviewMain { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.itemVerb { min-width: 76px; padding: 8px 12px; border: 1.5px solid var(--role-navy); border-radius: 999px; color: var(--role-navy); font-size: 15px; font-weight: 700; line-height: 1.2; text-align: center; white-space: nowrap; }
+/* Filled: the job waits for her now. Outlined: Prepare, before a mock. */
+.item[data-urgent] .itemVerb { background: var(--role-navy); color: #fff; }
+.item[aria-current="true"] .itemAge { color: #ffd9a8; }
+.item[aria-current="true"] .itemVerb { border-color: #fff; background: transparent; color: #fff; }
+.item[aria-current="true"][data-urgent] .itemVerb { background: #fff; color: var(--role-navy); }
+:global(.dark) .itemVerb { border-color: var(--ink); color: var(--ink); }
+:global(.dark) .item[data-urgent] .itemVerb { background: var(--ink); color: var(--paper); }
+:global(.dark) .item[aria-current="true"] .itemAge { color: var(--warn); }
+/* A phone: larger words, and a row that fills the width. */
+@media (max-width: 1023px) {
+  .itemWhen, .itemDetail, .itemNote { font-size: 15px; }
+  .itemName { font-size: 19px; }
+  .itemVerb { min-width: 84px; padding: 10px 14px; font-size: 16px; }
+}
+.paneFacts a { display: inline-flex; align-items: center; min-height: 44px; color: var(--role-navy); }
+:global(.dark) .paneFacts a { color: var(--ink); }
+/* A closed group shows it can open. */
+summary.groupTitle { list-style: none; }
+summary.groupTitle::-webkit-details-marker { display: none; }
+summary.groupTitle::after { content: "▸"; margin-left: auto; color: var(--muted); font-family: var(--sans); font-size: 14px; }
+details[open] > summary.groupTitle::after { content: "▾"; }
+.opening { padding: 12px 20px; }
+.inlinePane .paneFacts { padding-inline: 0; }
+.saved { margin: 0; padding: 6px 10px; border-radius: 8px; background: color-mix(in oklch, var(--good) 14%, var(--paper)); color: var(--good); font-size: 14px; font-weight: 600; }
+/* On a phone the row above already names the candidate. */
+.inlinePane .paneName { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pane .reviewWho { display: none; }
+/* The phone packet reader fills its full-screen dialog. */
+.paneFacts dialog iframe { height: 100%; }
+.itemGo { padding-inline: 8px; color: var(--support); font-size: 28px; line-height: 1; }
+.item[aria-current="true"] .itemGo { color: rgb(255 255 255 / 0.85); }
+/* The sender's record of Gift's sign-offs. */
+.giftDecided { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.giftDecided li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.giftDecided .name { font-size: 16px; }

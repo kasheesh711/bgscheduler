@@ -1,4 +1,8 @@
+vi.mock("@/lib/line/progress-reminders",()=>({sendProgressLineReminders:vi.fn()}));
+import {sendProgressLineReminders} from "@/lib/line/progress-reminders";
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/post-class-feedback/deduction-report", () => ({ sendDeductionReport: vi.fn() }));
+import { sendDeductionReport } from "@/lib/post-class-feedback/deduction-report";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
 
@@ -8,6 +12,8 @@ vi.mock("@/lib/wise/client", () => ({ createWiseClient: vi.fn() }));
 // Branches that predate this test (the autowriter and workspace-jobs ones are dynamic imports inside run-job).
 vi.mock("@/lib/feedback-autowriter/dispatch", () => ({ runAutowriterJob: vi.fn(), runAutowriterReviewJob: vi.fn() }));
 vi.mock("@/lib/feedback-autowriter/atom/collector", () => ({ collectAtomOnServer: vi.fn() }));
+vi.mock("@/lib/hiring/worker", () => ({ deliverBookingMessages: vi.fn() }));
+vi.mock("@/lib/hiring/resume-files", () => ({ runResumeRetention: vi.fn() }));
 vi.mock("@/lib/post-class-feedback/nightly-reminders", () => ({ nightlyWorkerOutcome: vi.fn(), runNightlyReminders: vi.fn() }));
 vi.mock("@/lib/progress-tests/workspace/jobs", () => ({ processJobs: vi.fn() }));
 vi.mock("@/lib/room-booking/refresh", () => ({ runRoomRefresh: vi.fn() }));
@@ -18,7 +24,6 @@ vi.mock("@/lib/wise-activity/sync", () => ({
   WiseActivitySyncAlreadyRunningError: class WiseActivitySyncAlreadyRunningError extends Error {},
 }));
 vi.mock("@/lib/sales-dashboard/data", () => ({ importActiveSalesDashboardProjectionSource: vi.fn(), importRefreshableSalesSources: vi.fn() }));
-vi.mock("@/lib/competitor-intelligence/sync", () => ({ runCompetitorIntelligenceSync: vi.fn() }));
 vi.mock("@/lib/credit-control/run-sync-request", () => ({ runCreditControlSyncRequest: vi.fn() }));
 vi.mock("@/lib/post-class-feedback/sync", () => ({ runPostClassFeedbackSync: vi.fn() }));
 vi.mock("@/lib/post-class-feedback/notifications", () => ({ processDuePostClassNotificationRetries: vi.fn(), sendPostClassAdminDigest: vi.fn() }));
@@ -51,13 +56,14 @@ import { deliverNextDayClassroomSchedules, prepareNextDayClassrooms } from "@/li
 import { CLASSROOM_OPERATIONS_OWNER } from "@/lib/classrooms/operations-policy";
 import { runClassroomPublishRecovery } from "@/lib/classrooms/publish-worker";
 import { runWeekendClassroomCheck } from "@/lib/classrooms/weekend-check";
-import { runCompetitorIntelligenceSync } from "@/lib/competitor-intelligence/sync";
 import { runCreditControlSyncRequest } from "@/lib/credit-control/run-sync-request";
 import { withCronInvocationAudit } from "@/lib/data-health/cron-audit";
 import { CRON_JOBS, getCronJobDefinition, manuallyRunnableCronJobs, type CronJobDefinition } from "@/lib/data-health/cron-registry";
 import { runDataHealthJob } from "@/lib/data-health/run-job";
 import { getDb } from "@/lib/db";
 import { collectAtomOnServer } from "@/lib/feedback-autowriter/atom/collector";
+import { deliverBookingMessages } from "@/lib/hiring/worker";
+import { runResumeRetention } from "@/lib/hiring/resume-files";
 import { runAutowriterJob, runAutowriterReviewJob } from "@/lib/feedback-autowriter/dispatch";
 import { runCronWatchdog } from "@/lib/internal/cron-watchdog";
 import { syncLeaveRequests } from "@/lib/leave-requests/sync";
@@ -90,13 +96,14 @@ type ManualRunKey = Exclude<(typeof CRON_JOBS)[number], { manualRunDisabledReaso
 
 /** One primary entry point per key Data Health can run; `satisfies` turns a missing branch into a type error. */
 const DISPATCH_TARGETS = {
+  progress_line_reminders: sendProgressLineReminders,
+  post_class_deduction_report: sendDeductionReport,
   feedback_atom: collectAtomOnServer,
   feedback_autowriter: runAutowriterJob,
   feedback_autowriter_review: runAutowriterReviewJob,
   post_class_feedback_nightly: runNightlyReminders,
   tutor_sit_ins: runSitInWorker,
   tutor_sit_ins_digest: processSitInJobs,
-  progress_tests_processing: processWorkspaceJobs,
   classroom_publish_recovery: runClassroomPublishRecovery,
   room_booking: runRoomRefresh,
   classroom_weekend_check: runWeekendClassroomCheck,
@@ -105,10 +112,7 @@ const DISPATCH_TARGETS = {
   sales_dashboard: importRefreshableSalesSources,
   unearned_revenue: runUnearnedRevenueSync,
   onsite_foot_traffic: runOnsiteFootTrafficSync,
-  competitor_intelligence: runCompetitorIntelligenceSync,
   credit_control: runCreditControlSyncRequest,
-  progress_tests: runProgressTestSyncRequest,
-  progress_tests_digest: sendProgressTestAdminDigest,
   post_class_feedback: runPostClassFeedbackSync,
   post_class_feedback_backfill: runPostClassBackfillJob,
   post_class_feedback_digest: sendPostClassAdminDigest,
@@ -123,6 +127,8 @@ const DISPATCH_TARGETS = {
   cron_watchdog: runCronWatchdog,
   room_utilization: syncRoomUtilizationSessions,
   line_backlog_recovery: runLineBacklogRecovery,
+  hiring_delivery: deliverBookingMessages,
+  hiring_resume_retention: runResumeRetention,
 } satisfies Record<ManualRunKey, unknown>;
 
 // Widened view: on the as-const tuple only one member declares manualRunDisabledReason (TS2339).
@@ -147,6 +153,7 @@ function admissionsResult(runType: "daily" | "weekly", skipped = false): Admissi
 
 /** Gives every entry point an outcome its branch maps below 400. */
 function applyDefaults(): void {
+  vi.mocked(sendDeductionReport).mockResolvedValue({ status: "sent" } as never);
   vi.mocked(withCronInvocationAudit).mockImplementation(async (_input, handler) => handler());
   vi.mocked(getDb).mockReturnValue(SENTINEL_DB as never);
   vi.mocked(createWiseClient).mockReturnValue({} as never);
@@ -168,7 +175,6 @@ function applyDefaults(): void {
   vi.mocked(syncWiseActivityEvents).mockResolvedValue({} as never);
   vi.mocked(importRefreshableSalesSources).mockResolvedValue([] as never);
   vi.mocked(importActiveSalesDashboardProjectionSource).mockResolvedValue(null as never);
-  vi.mocked(runCompetitorIntelligenceSync).mockResolvedValue({ status: "success" } as never);
   vi.mocked(runPostClassFeedbackSync).mockResolvedValue(PC_SYNC as never);
   vi.mocked(processDuePostClassNotificationRetries).mockResolvedValue(PC_RETRIES);
   vi.mocked(processPostClassAiReviews).mockResolvedValue(PC_AI);
@@ -191,6 +197,7 @@ function applyDefaults(): void {
   vi.mocked(runPostClassBackfillJob).mockResolvedValue({ batches: 1 } as never);
   vi.mocked(runDailyNotifications).mockResolvedValue(admissionsResult("daily"));
   vi.mocked(runWeeklyDigest).mockResolvedValue(admissionsResult("weekly"));
+  vi.mocked(sendProgressLineReminders).mockResolvedValue({sent:0,failed:0});
   vi.mocked(sendLineCreditDigest).mockResolvedValue({ status: "sent" } as never);
   vi.mocked(runLineBacklogRecovery).mockResolvedValue({ inserted: 0 } as never);
 }
@@ -303,24 +310,12 @@ describe("runDataHealthJob", () => {
     expect(runUnearnedRevenueSync).toHaveBeenCalledWith({ triggerType: "manual", actorEmail: OWNER });
   });
 
-  it("returns the progress-test sync response verbatim for a manual run by the actor", async () => {
-    const upstream = NextResponse.json({ skipped: true, reason: "already_running" }, { status: 202 });
-    vi.mocked(runProgressTestSyncRequest).mockResolvedValueOnce(upstream as never);
-
-    const response = await runDataHealthJob("progress_tests", OWNER);
-
-    expect(runProgressTestSyncRequest).toHaveBeenCalledWith({ triggerType: "manual", actorEmail: OWNER });
-    expect(response).toBe(upstream);
-  });
-
-  it("maps the progress-test admin digest status like its cron route", async () => {
-    vi.mocked(sendProgressTestAdminDigest)
-      .mockResolvedValueOnce({ status: "failed" } as never)
-      .mockResolvedValueOnce({ status: "skipped" } as never);
-
-    expect((await runDataHealthJob("progress_tests_digest", OWNER)).status).toBe(500);
-    expect((await runDataHealthJob("progress_tests_digest", OWNER)).status).toBe(200);
-    expect(sendProgressTestAdminDigest).toHaveBeenCalledWith();
+  it.each(["progress_tests", "progress_tests_digest", "progress_tests_processing"] as const)("blocks the retired source job %s", async (key) => {
+    const response = await runDataHealthJob(key, OWNER);
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(await response.json())).toContain("Progress checks moved.");
+    expect(runProgressTestSyncRequest).not.toHaveBeenCalled();
+    expect(sendProgressTestAdminDigest).not.toHaveBeenCalled();
   });
 
   it("maps the LINE credit digest status like its cron route", async () => {

@@ -28,7 +28,7 @@ import {
   type JudgeOutput,
   type StoredJudgeVerdict,
 } from "./judge";
-import { callOpenRouter, callWithRateLimitRetries, isRateLimited, type OpenRouterCallResult } from "./openrouter";
+import { callOpenRouter, callWithRateLimitRetries, isCreditExhausted, isRateLimited, type OpenRouterCallResult } from "./openrouter";
 import {
   FEEDBACK_JSON_SCHEMA,
   PROMPT_VERSION,
@@ -40,6 +40,7 @@ import {
   type SpeakerLabels,
 } from "./prompt";
 import type { AiSummary, ModelArm } from "./types";
+import { repairRejectedDraft, type DraftRepair } from "./repair";
 import { finalizeFields, parseModelOutput, validateFeedbackDraft, type ModelOutput } from "./validate";
 
 export interface PipelineSession {
@@ -82,7 +83,9 @@ export interface CallRecord {
 }
 
 export type PipelineResult =
-  | { kind: "draft"; arm: ModelArm; output: ModelOutput; fields: FeedbackFieldAnswers; judge: StoredJudgeVerdict; styleGuide?: StyleGuideStamp; formatGuide?: StyleGuideStamp; atomEvidence?: AtomLessonEvidence }
+  | { kind: "draft"; arm: ModelArm; output: ModelOutput; fields: FeedbackFieldAnswers; judge: StoredJudgeVerdict | null; styleGuide?: StyleGuideStamp; formatGuide?: StyleGuideStamp; atomEvidence?: AtomLessonEvidence;
+    /** Set when the judges rejected the written draft and passed it with these cuts (`repairRejectedDraft`). */
+    repair?: DraftRepair["removed"] }
   | { kind: "held"; reasons: string[] }
   /**
    * Retried later. `stage`: whose call failed or could not start — the writer's, or the judge's (the writer had
@@ -93,9 +96,10 @@ export type PipelineResult =
    * was still rate limited when the run gave up on it — a sweep then makes no in-run retries at that stage for its
    * other classes. `judgeAnswered`: earlier in this run the judges gave their verdict on a draft (they rejected the
    * first writer's, and the run went on to the fallback writer) — so the judge's failures in a row ended there, however
-   * the run then ended (`judgeFailed` in job.ts).
+   * the run then ended (`judgeFailed` in job.ts). `creditExhausted`: our OpenRouter key or account has no credit left
+   * (`isCreditExhausted`) — every class fails alike until someone tops up, so job.ts raises one pushed incident.
    */
-  | { kind: "infra"; error: string; modelFailure: boolean; stage: "writer" | "judge"; rateLimited?: true; judgeAnswered?: true };
+  | { kind: "infra"; error: string; modelFailure: boolean; stage: "writer" | "judge"; rateLimited?: true; judgeAnswered?: true; creditExhausted?: true };
 
 /**
  * In-run retries of a rate-limited call, per stage: the writers' route and the judge's are limited apart, so a sweep
@@ -114,13 +118,19 @@ export type RateLimitRetries = Record<"writer" | "judge", boolean>;
 export function isInfraFailure(call: Extract<OpenRouterCallResult, { ok: false }>): boolean {
   if (call.error === "finish_reason_error" || call.error === "finish_reason_missing") return true;
   if (call.error.startsWith("finish_reason_") || call.error === "empty_content") return false;
-  if (call.httpStatus === 403) return false;
+  if (call.httpStatus === 403) return isCreditExhausted(call);
   if (call.httpStatus === 400 && /context|too long|maximum.{0,20}tokens|token limit/iu.test(call.error)) return false;
   return true;
 }
 
 /** Each judge level gets one immediate second try per draft before the session is retried later. */
 const JUDGE_ATTEMPTS = 2;
+
+/**
+ * After a writer's own time-out, the next writer leaves the judges their full time-out plus this much: the records of
+ * its call are written before the judges start.
+ */
+export const HANDOVER_JUDGE_SLACK_MS = 5_000;
 
 /** The infra error for our own function running out of time before a model call: not a failure of the models. */
 export const FUNCTION_BUDGET_EXHAUSTED = "function_budget_exhausted";
@@ -140,10 +150,12 @@ function callFailure(
   call: Extract<OpenRouterCallResult, { ok: false }>,
   shortened: boolean,
   stage: "writer" | "judge",
-): PipelineResult {
-  const ours = (call.httpStatus !== null && ACCOUNT_STATUSES.has(call.httpStatus)) || call.error.startsWith("network_")
+): Extract<PipelineResult, { kind: "infra" }> {
+  const credit = isCreditExhausted(call);
+  const ours = credit || (call.httpStatus !== null && ACCOUNT_STATUSES.has(call.httpStatus)) || call.error.startsWith("network_")
     || (call.error === "timeout" && shortened);
-  return { kind: "infra", error: `${who}:${call.error}`, modelFailure: !ours, stage, ...(isRateLimited(call) ? { rateLimited: true as const } : {}) };
+  return { kind: "infra", error: `${who}:${call.error}`, modelFailure: !ours, stage, ...(isRateLimited(call) ? { rateLimited: true as const } : {}),
+    ...(credit ? { creditExhausted: true as const } : {}) };
 }
 
 type Stop = { stop: PipelineResult };
@@ -159,16 +171,22 @@ export function routeMismatch(config: AutowriterModelRoute, call: OpenRouterCall
 type CallModel = typeof callOpenRouter;
 
 /**
- * Sol writes → deterministic validation → GLM judge (faithfulness) at `medium` and `high` → accepted.
+ * Production uses `deferQualityReview`: validate the writer output and return it without calling a judge.
+ * Offline replays keep the full path: writer → validation → GLM judge at `medium` and `high`.
  * Any content failure falls back to Luna (validated and judged the same
  * way), for a summary and a transcript alike: every route has zero data
  * retention. Infra failures stop immediately so the session is retried later —
  * except that a rate-limited call is first tried again in this run (a few
  * seconds apart, while the function's time allows): still rate limited after
- * that, it is the same infra failure as before.
+ * that, it is the same infra failure as before; and that a writer's own
+ * time-out passes to the next writer (when there is one), which must leave the
+ * judges their full time-out: when its draft does not pass, the run ends as
+ * that time-out — unless the judges stopped it first.
  */
 export async function runWritingPipeline(input: {
   apiKey: string;
+  /** Production posts the valid draft; the internal audit assesses quality later. Offline replays can still judge it here. */
+  deferQualityReview?: boolean;
   session: PipelineSession;
   /** Explicit override for offline replay only; production resolves the disabled-by-default switch. */
   styleGuide?: FeedbackStyleGuide | null;
@@ -220,6 +238,8 @@ export async function runWritingPipeline(input: {
    * The one place a model is called — writer, fallback writer and each judge level alike. `record` stores one
    * attempt; the returned `record` stores the last one, with what the pipeline made of its reply. `abandon` (a judge
    * level): asked before each retry wait and again after it; true once a retry can no longer change the outcome.
+   * `reserveMs`: time the call (with its rate-limit retries) leaves free before the deadline margin — the judges' full
+   * time-out plus `HANDOVER_JUDGE_SLACK_MS`, for a writer called after another writer timed out.
    */
   const run = async (
     config: AutowriterModelConfig,
@@ -228,8 +248,10 @@ export async function runWritingPipeline(input: {
     preferredTimeoutMs: number,
     record: (call: OpenRouterCallResult, result: Record<string, unknown>) => Promise<void>,
     abandon?: () => boolean,
+    reserveMs = 0,
   ) => {
-    const availableMs = input.remainingMs() - AUTOWRITER_CALL_DEADLINE_MARGIN_MS;
+    const remainingMs = () => input.remainingMs() - reserveMs;
+    const availableMs = remainingMs() - AUTOWRITER_CALL_DEADLINE_MARGIN_MS;
     // A judge never starts without its full time-out: cut short by our deadline it could not finish (owner decision,
     // 30 Sep). A writer may start with less (at least 30 s).
     if (role === "judge" ? availableMs < preferredTimeoutMs : availableMs < 30_000) return { kind: "budget" as const };
@@ -251,7 +273,7 @@ export async function runWritingPipeline(input: {
         maxTokens: 32_000,
         timeoutMs,
       },
-      remainingMs: input.remainingMs,
+      remainingMs,
       retries: input.rateLimitRetries?.[role],
       abandon,
       sleep: input.sleep,
@@ -290,6 +312,17 @@ export async function runWritingPipeline(input: {
   // Every writer is on a zero-retention route, so transcripts get the fallback too.
   // Each tutor's own order: Sol then Luna, or Luna then Sol for the tutors added on 2 Oct (`writersFor`).
   const writers: AutowriterModelConfig[] = input.writers ? [...input.writers] : writersFor(session.canonicalTutorKey);
+  // Drafts every judge level rejected, with the judging of their own writer, for the repair after the loop.
+  const rejected: Array<{
+    arm: ModelArm; output: ModelOutput; verdict: StoredJudgeVerdict; generation: string;
+    judgeDraft: (draftOutput: ModelOutput, judgedGeneration: string) => Promise<
+      { kind: "return"; result: PipelineResult } | { kind: "judged"; verdict: StoredJudgeVerdict | null; problems: string[] }>;
+  }> = [];
+  // A writer that timed out on its full time-out (Luna at reasoning `max` on a long transcript, 12 Oct) says nothing
+  // about the text: the next writer, if there is one, gets its turn in this run, in the time the judges do not need.
+  // When its draft does not pass (or it fails too), the run still ends as that time-out — the writer's failure,
+  // retried and counted as before. A judge failure on its draft ends the run as a judge failure, like any other.
+  let timedOut: Extract<PipelineResult, { kind: "infra" }> | null = null;
   for (const writer of writers) {
     const written = await run(writer, "writer", buildFeedbackMessages({
       studentFullName: session.studentFullName,
@@ -307,14 +340,26 @@ export async function runWritingPipeline(input: {
     }), AUTOWRITER_WRITER_TIMEOUT_MS, (call, result) => input.record({
       wiseSessionId: session.wiseSessionId, role: "writer", arm: writer.arm, requestedModel: writer.model,
       promptVersion: PROMPT_VERSION, call, result: { ...result, evidence, ...(styleStamp ? { styleGuide: styleStamp } : {}), ...(formatStamp ? { formatGuide: formatStamp } : {}), ...(atomEvidence ? { atomEvidenceHash: atomEvidence.hash } : {}) },
-    }));
-    if (written.kind === "budget") return ended({ kind: "infra", error: FUNCTION_BUDGET_EXHAUSTED, modelFailure: false, stage: "writer" });
+    }), undefined, timedOut && !input.deferQualityReview ? AUTOWRITER_JUDGE_TIMEOUT_MS[evidence] + HANDOVER_JUDGE_SLACK_MS : 0);
+    if (written.kind === "budget") return ended(timedOut ?? { kind: "infra", error: FUNCTION_BUDGET_EXHAUSTED, modelFailure: false, stage: "writer" });
     const writeCall = written.call;
     const recordWriter = written.record;
 
     if (!writeCall.ok) {
       await recordWriter({ error: writeCall.error });
-      if (isInfraFailure(writeCall)) return ended(callFailure(writer.arm, writeCall, written.shortened, "writer"));
+      if (isInfraFailure(writeCall)) {
+        const failure = callFailure(writer.arm, writeCall, written.shortened, "writer");
+        // After a time-out the run ends as that time-out, still saying what stopped the next writer (a rate limit, no
+        // credit: its message reaches the reason and the credit incident).
+        if (timedOut) {
+          return ended({ ...timedOut, error: `${timedOut.error}; ${failure.error}`,
+            ...(failure.rateLimited ? { rateLimited: true as const } : {}), ...(failure.creditExhausted ? { creditExhausted: true as const } : {}) });
+        }
+        // The last writer's time-out ends the run at once, as before (no repair of an earlier draft in its place).
+        if (writeCall.error !== "timeout" || written.shortened || writer === writers.at(-1)) return ended(failure);
+        timedOut = failure;
+        continue;
+      }
       reasons.push(`${writer.arm}:${writeCall.error}`);
       continue;
     }
@@ -341,10 +386,19 @@ export async function runWritingPipeline(input: {
       priorFeedback: input.priorFeedback.filter((prior) => prior.key !== session.wiseSessionId),
     });
     const validationReasons = [...(validation.ok ? [] : validation.reasons), ...validateAtomStatisticClaims(fields, atomEvidence)];
-    await recordWriter(validationReasons.length ? { validation: validationReasons } : { validation: "ok" });
-    if (validationReasons.length) {
-      reasons.push(...validationReasons.map((reason) => `${writer.arm}:${reason}`));
+    const blockingReasons = input.deferQualityReview
+      ? validationReasons.filter((reason) => !/^(?:style:|markdown:|process_note:|ai_suspect:(?:short_required_field|borderline_total_length)$)/u.test(reason))
+      : validationReasons;
+    await recordWriter({ validation: validationReasons.length ? validationReasons : "ok",
+      ...(input.deferQualityReview ? { qualityReview: "deferred", blockingReasons } : {}) });
+    if (blockingReasons.length) {
+      reasons.push(...blockingReasons.map((reason) => `${writer.arm}:${reason}`));
       continue;
+    }
+    if (input.deferQualityReview) {
+      return { kind: "draft", arm: writer.arm, output: parsed.output, fields, judge: null,
+        ...(styleStamp ? { styleGuide: styleStamp } : {}), ...(formatStamp ? { formatGuide: formatStamp } : {}),
+        ...(atomEvidence ? { atomEvidence } : {}) };
     }
 
     // Judge v5 (owner decision, 30 Sep): every level in AUTOWRITER_JUDGE_EFFORTS judges the draft in parallel, on the
@@ -353,97 +407,143 @@ export async function runWritingPipeline(input: {
     // to give a verdict says nothing about the draft, so it never triggers the fallback writer.
     // Once one level has rejected the draft or stopped the run, nothing the other level does can let the draft pass:
     // it then makes no second try and no further in-run retry (`decided`, below).
-    const judgeMessages = buildJudgeMessages({
-      redactedSummary,
-      atomEvidence: modelAtomEvidence,
-      evidence,
-      speakerLabels: session.speakerLabels,
-      otherPeople,
-      classDetails: redactedClassDetails,
-      placeholderFields: {
-        topics: parsed.output.topics,
-        performance: parsed.output.performance,
-        improvement: parsed.output.improvement,
-        homework: parsed.output.homework,
-      },
-    });
     // The draft every level judged, so the dashboard counts a rejected draft once: the writer's generation id, or a
     // key of our own when the reply carries none (each level's call would otherwise count as a draft of its own).
-    const judgedGeneration = writeCall.generationId ?? `draft:${randomUUID()}`;
-    // A level has rejected this draft (an unfaithful verdict) or stopped the run. Set before that level's call is
-    // recorded, so the other level finds it however the two replies interleave.
-    let decided = false;
-    const stop = (result: PipelineResult): Stop => {
-      decided = true;
-      return { stop: result };
-    };
-    const judgeLevel = async (effort: JudgeEffort): Promise<{ verdict: JudgeOutput } | Stop | { leftOff: true }> => {
-      const config: AutowriterModelConfig = { ...AUTOWRITER_MODELS.judge, effort };
-      let failure = "";
-      for (let attempt = 0; attempt < JUDGE_ATTEMPTS; attempt += 1) {
-        // No second try once the other level has decided: whatever it gave, the draft would not pass.
-        if (attempt > 0 && decided) return { leftOff: true };
-        const judged = await run(config, "judge", judgeMessages, AUTOWRITER_JUDGE_TIMEOUT_MS[evidence], (call, result) => input.record({
-          wiseSessionId: session.wiseSessionId, role: "judge", arm: config.arm, requestedModel: config.model,
-          promptVersion: JUDGE_PROMPT_VERSION, call,
-          result: { effort, ...result, judgedArm: writer.arm, judgedGeneration, evidence, ...((formatGuide || atomEvidence) ? { lessonRecordHash: evidenceHash(session.summary.text) } : {}), ...(atomEvidence ? { atomEvidenceHash: atomEvidence.hash } : {}) },
-        }), () => decided);
-        if (judged.kind === "budget") return stop({ kind: "infra", error: FUNCTION_BUDGET_EXHAUSTED, modelFailure: false, stage: "judge" });
-        const judgeCall = judged.call;
-        const recordJudge = judged.record;
-        if (!judgeCall.ok) {
-          // A rate limit that was not tried again only because the other level had decided is no failure of this level.
-          const failed = !judged.abandoned && isInfraFailure(judgeCall)
-            ? stop(callFailure(`judge:${effort}`, judgeCall, judged.shortened, "judge"))
-            : null;
-          await recordJudge({ error: judgeCall.error });
-          if (failed) return failed;
-          if (judged.abandoned) return { leftOff: true };
-          failure = `judge_${judgeCall.error}`;
-          continue;
+    const writerGeneration = writeCall.generationId ?? `draft:${randomUUID()}`;
+    const judgeDraft = async (draftOutput: ModelOutput, judgedGeneration: string): Promise<
+      { kind: "return"; result: PipelineResult } | { kind: "judged"; verdict: StoredJudgeVerdict | null; problems: string[] }
+    > => {
+      const judgeMessages = buildJudgeMessages({
+        redactedSummary,
+        atomEvidence: modelAtomEvidence,
+        evidence,
+        speakerLabels: session.speakerLabels,
+        otherPeople,
+        classDetails: redactedClassDetails,
+        placeholderFields: {
+          topics: draftOutput.topics,
+          performance: draftOutput.performance,
+          improvement: draftOutput.improvement,
+          homework: draftOutput.homework,
+        },
+      });
+      // A level has rejected this draft (an unfaithful verdict) or stopped the run. Set before that level's call is
+      // recorded, so the other level finds it however the two replies interleave.
+      let decided = false;
+      const stop = (result: PipelineResult): Stop => {
+        decided = true;
+        return { stop: result };
+      };
+      const judgeLevel = async (effort: JudgeEffort): Promise<{ verdict: JudgeOutput } | Stop | { leftOff: true }> => {
+        const config: AutowriterModelConfig = { ...AUTOWRITER_MODELS.judge, effort };
+        let failure = "";
+        for (let attempt = 0; attempt < JUDGE_ATTEMPTS; attempt += 1) {
+          // No second try once the other level has decided: whatever it gave, the draft would not pass.
+          if (attempt > 0 && decided) return { leftOff: true };
+          const judged = await run(config, "judge", judgeMessages, AUTOWRITER_JUDGE_TIMEOUT_MS[evidence], (call, result) => input.record({
+            wiseSessionId: session.wiseSessionId, role: "judge", arm: config.arm, requestedModel: config.model,
+            promptVersion: JUDGE_PROMPT_VERSION, call,
+            result: { effort, ...result, judgedArm: writer.arm, judgedGeneration, evidence, ...((formatGuide || atomEvidence) ? { lessonRecordHash: evidenceHash(session.summary.text) } : {}), ...(atomEvidence ? { atomEvidenceHash: atomEvidence.hash } : {}) },
+          }), () => decided);
+          if (judged.kind === "budget") return stop({ kind: "infra", error: FUNCTION_BUDGET_EXHAUSTED, modelFailure: false, stage: "judge" });
+          const judgeCall = judged.call;
+          const recordJudge = judged.record;
+          if (!judgeCall.ok) {
+            // A rate limit that was not tried again only because the other level had decided is no failure of this level.
+            const failed = !judged.abandoned && isInfraFailure(judgeCall)
+              ? stop(callFailure(`judge:${effort}`, judgeCall, judged.shortened, "judge"))
+              : null;
+            await recordJudge({ error: judgeCall.error });
+            if (failed) return failed;
+            if (judged.abandoned) return { leftOff: true };
+            failure = `judge_${judgeCall.error}`;
+            continue;
+          }
+          const judgeMismatch = routeMismatch(config, judgeCall);
+          if (judgeMismatch) {
+            const stopped = stop({ kind: "infra", error: `judge:${effort}:${judgeMismatch}`, modelFailure: true, stage: "judge" });
+            await recordJudge({ error: judgeMismatch });
+            return stopped;
+          }
+          const verdict = parseJudgeOutput(judgeCall.content);
+          if (verdict && !verdict.faithful) decided = true;
+          // The three lists as returned, plus the flat `judgeProblems` list the hold reason and the dashboard use.
+          await recordJudge(verdict ? { ...verdict, problems: judgeProblems(verdict) } : { error: "judge_unparseable" });
+          if (verdict) return { verdict };
+          failure = "judge_unparseable";
         }
-        const judgeMismatch = routeMismatch(config, judgeCall);
-        if (judgeMismatch) {
-          const stopped = stop({ kind: "infra", error: `judge:${effort}:${judgeMismatch}`, modelFailure: true, stage: "judge" });
-          await recordJudge({ error: judgeMismatch });
-          return stopped;
-        }
-        const verdict = parseJudgeOutput(judgeCall.content);
-        if (verdict && !verdict.faithful) decided = true;
-        // The three lists as returned, plus the flat `judgeProblems` list the hold reason and the dashboard use.
-        await recordJudge(verdict ? { ...verdict, problems: judgeProblems(verdict) } : { error: "judge_unparseable" });
-        if (verdict) return { verdict };
-        failure = "judge_unparseable";
+        return stop({ kind: "infra", error: `judge:${effort}:${failure || "no_verdict"}`, modelFailure: true, stage: "judge" });
+      };
+      // Every level settles before anything is returned. A thrown error (the model client never throws) propagates as
+      // before; otherwise the first level (in effort order) that stopped decides the retry.
+      const outcomes = await Promise.allSettled(AUTOWRITER_JUDGE_EFFORTS.map(judgeLevel));
+      const levels: Partial<Record<JudgeEffort, JudgeOutput>> = {};
+      let stopped: PipelineResult | null = null;
+      for (const [index, level] of outcomes.entries()) {
+        if (level.status === "rejected") throw level.reason;
+        if ("stop" in level.value) stopped ??= level.value.stop;
+        else if ("verdict" in level.value) levels[AUTOWRITER_JUDGE_EFFORTS[index]] = level.value.verdict;
       }
-      return stop({ kind: "infra", error: `judge:${effort}:${failure || "no_verdict"}`, modelFailure: true, stage: "judge" });
-    };
-    // Every level settles before anything is returned. A thrown error (the model client never throws) propagates as
-    // before; otherwise the first level (in effort order) that stopped decides the retry.
-    const outcomes = await Promise.allSettled(AUTOWRITER_JUDGE_EFFORTS.map(judgeLevel));
-    const levels: Partial<Record<JudgeEffort, JudgeOutput>> = {};
-    let stopped: PipelineResult | null = null;
-    for (const [index, level] of outcomes.entries()) {
-      if (level.status === "rejected") throw level.reason;
-      if ("stop" in level.value) stopped ??= level.value.stop;
-      else if ("verdict" in level.value) levels[AUTOWRITER_JUDGE_EFFORTS[index]] = level.value.verdict;
-    }
-    if ([levels.medium, levels.high].some(verdict => verdict?.unsupported.some(problem => problem.startsWith("SOURCE_CONTRADICTION:")))) {
-      return { kind: "held", reasons: ["atom:source_contradiction", ...[levels.medium, levels.high].flatMap(verdict => verdict?.unsupported.filter(problem => problem.startsWith("SOURCE_CONTRADICTION:")) ?? [])] };
-    }
-    if (stopped) return ended(stopped);
-    // No level stopped: the judges decided this draft, passing or rejecting it.
-    judgeAnswered = true;
-    // Fail closed: a draft passes only on a verdict from every level (no cast: a level without one cannot be combined).
-    // A level that left off gave none — it left off because another level had rejected the draft (had that one
-    // stopped, the stop was returned above) — so the draft is rejected on the verdicts given.
-    const { medium, high } = levels;
-    const verdict = medium && high ? combineJudgeVerdicts({ medium, high }) : null;
-    if (!verdict?.faithful) {
+      if ([levels.medium, levels.high].some(verdict => verdict?.unsupported.some(problem => problem.startsWith("SOURCE_CONTRADICTION:")))) {
+        return { kind: "return", result: { kind: "held", reasons: ["atom:source_contradiction", ...[levels.medium, levels.high].flatMap(verdict => verdict?.unsupported.filter(problem => problem.startsWith("SOURCE_CONTRADICTION:")) ?? [])] } };
+      }
+      if (stopped) return { kind: "return", result: ended(stopped) };
+      // No level stopped: the judges decided this draft, passing or rejecting it.
+      judgeAnswered = true;
+      // Fail closed: a draft passes only on a verdict from every level (no cast: a level without one cannot be combined).
+      // A level that left off gave none — it left off because another level had rejected the draft (had that one
+      // stopped, the stop was returned above) — so the draft is rejected on the verdicts given.
+      const { medium, high } = levels;
+      const verdict = medium && high ? combineJudgeVerdicts({ medium, high }) : null;
       const problems = verdict ? judgeProblems(verdict) : [...new Set([medium, high].flatMap((given) => given ? judgeProblems(given) : []))];
-      reasons.push(`${writer.arm}:unfaithful:${problems.slice(0, 3).join(" | ").slice(0, 300)}`);
-      continue;
+      return { kind: "judged", verdict, problems };
+    };
+
+    const first = await judgeDraft(parsed.output, writerGeneration);
+    if (first.kind === "return") return first.result;
+    if (first.verdict?.faithful) {
+      return { kind: "draft", arm: writer.arm, output: parsed.output, fields, judge: first.verdict, ...(styleStamp ? { styleGuide: styleStamp } : {}), ...(formatStamp ? { formatGuide: formatStamp } : {}), ...(atomEvidence ? { atomEvidence } : {}) };
     }
-    return { kind: "draft", arm: writer.arm, output: parsed.output, fields, judge: verdict, ...(styleStamp ? { styleGuide: styleStamp } : {}), ...(formatStamp ? { formatGuide: formatStamp } : {}), ...(atomEvidence ? { atomEvidence } : {}) };
+    reasons.push(`${writer.arm}:unfaithful:${first.problems.slice(0, 3).join(" | ").slice(0, 300)}`);
+    // Kept for a repair once every writer has had its turn (only on a full verdict: both levels gave one).
+    if (first.verdict) rejected.push({ arm: writer.arm, output: parsed.output, verdict: first.verdict, judgeDraft, generation: writerGeneration });
   }
-  return { kind: "held", reasons };
+
+  // Owner decision (7 Oct): when every writer's draft was rejected, drop the claims the judges quoted and judge the
+  // trimmed draft again at every level — once, latest writer first. Tried after the fallback writer, never instead
+  // of it: a repair's judging cannot take the time the fallback writer needs, and a run that runs out of time here
+  // retries the class with the same order (7 Oct review of #170).
+  if (!(styleGuide || formatGuide)) {
+    for (const candidate of rejected.toReversed()) {
+      const repair = repairRejectedDraft(candidate.output, candidate.verdict);
+      if (!repair) continue;
+      const repairedFields = finalizeFields(repair.output, session.studentDisplayName);
+      const revalidated = validateFeedbackDraft({
+        output: repair.output,
+        fields: repairedFields,
+        studentFullName: session.studentFullName,
+        tutorNames: input.tutorNames,
+        lessonRecord: session.summary.text + (atomEvidence?.activities.length ? "\nAtom learning" : ""),
+        priorFeedback: input.priorFeedback.filter((prior) => prior.key !== session.wiseSessionId),
+      });
+      const revalidationReasons = [...(revalidated.ok ? [] : revalidated.reasons), ...validateAtomStatisticClaims(repairedFields, atomEvidence)];
+      if (revalidationReasons.length) {
+        reasons.push(...revalidationReasons.map((reason) => `${candidate.arm}:repair:${reason}`));
+        continue;
+      }
+      // No time left for a full judging: hold, as before repairs, rather than retry the whole class in a loop.
+      if (input.remainingMs() - AUTOWRITER_CALL_DEADLINE_MARGIN_MS < AUTOWRITER_JUDGE_TIMEOUT_MS[evidence]) {
+        reasons.push(`${candidate.arm}:repair:no_time`);
+        break;
+      }
+      const second = await candidate.judgeDraft(repair.output, `${candidate.generation}:repair`);
+      if (second.kind === "return") return second.result;
+      if (second.verdict?.faithful) {
+        return { kind: "draft", arm: candidate.arm, output: repair.output, fields: repairedFields, judge: second.verdict, repair: repair.removed, ...(atomEvidence ? { atomEvidence } : {}) };
+      }
+      reasons.push(`${candidate.arm}:repair:unfaithful:${second.problems.slice(0, 3).join(" | ").slice(0, 300)}`);
+      break;
+    }
+  }
+  return timedOut ? ended(timedOut) : { kind: "held", reasons };
 }

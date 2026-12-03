@@ -5,7 +5,6 @@ import type { PriorFeedbackComparison } from "@/lib/post-class-feedback/similari
 import type { FeedbackFieldAnswers } from "@/lib/post-class-feedback/types";
 import {
   AUTOWRITER_JUDGE_EFFORTS,
-  AUTOWRITER_JUDGE_TIMEOUT_MS,
   AUTOWRITER_MAX_TRANSCRIBE_ERRORS,
   AUTOWRITER_MAX_WRITER_ERRORS,
   AUTOWRITER_MODELS,
@@ -16,19 +15,16 @@ import {
   type AutowriterModelRoute,
 } from "./config";
 import {
-  JUDGE_JSON_SCHEMA,
   JUDGE_PROMPT_VERSION,
-  buildJudgeMessages,
-  combineJudgeVerdicts,
-  judgeProblems,
   parseJudgeOutput,
   type JudgeEffort,
   type JudgeOutput,
   type StoredJudgeVerdict,
 } from "./judge";
-import { callOpenRouter, callWithRateLimitRetries, type OpenRouterCallResult } from "./openrouter";
+import { judgeDraftAtEveryLevel } from "./judge-draft";
+import { callOpenRouter, type OpenRouterCallResult } from "./openrouter";
 import { runWritingPipeline, type PipelineResult } from "./pipeline";
-import { PROMPT_VERSION, chooseStudentDisplayName, classDetailsBlock, describeClass, redactForModel } from "./prompt";
+import { PROMPT_VERSION, chooseStudentDisplayName, describeClass } from "./prompt";
 import { AUTOWRITER_TEACHER_ALLOWLIST, AUTOWRITER_TUTORS, rosterTutor, type AutowriterTutor } from "./roster";
 import { mapWithConcurrency } from "./run";
 import {
@@ -47,7 +43,16 @@ import {
 } from "./session";
 import { sonioxCostUsd, type SonioxClient, type SonioxToken } from "./soniox";
 import { fieldsHash, type WiseFeedbackOps } from "./submit";
-import { buildTranscriptEvidence, parseZoomVtt, sonioxJobInput, thaiShare, type ZoomCue } from "./transcript";
+import {
+  buildTranscriptEvidence,
+  parseZoomVtt,
+  sonioxJobInput,
+  thaiShare,
+  zoomEnglishEvidence,
+  zoomEnglishPrecheck,
+  type TranscriptEvidence,
+  type ZoomCue,
+} from "./transcript";
 import { AUTOWRITER_MIN_SUMMARY_CHARACTERS, type SummaryFallbackCause } from "./types";
 import { finalizeFields, parseModelOutput } from "./validate";
 
@@ -83,10 +88,50 @@ export interface ReplaySample {
   recordingPublishedAt?: string | null;
 }
 
+/**
+ * A transcript collected earlier (the nightly audit's cache, `cache/<sid>/transcript.json`): the production job's,
+ * or a re-transcription's. Replaying from it needs no Soniox job at all.
+ */
+export interface CachedTranscript {
+  text: string;
+  tokens: SonioxToken[];
+  audioDurationMs: number | null;
+  source?: string;
+}
+
+/** A stand-in for a cache-only replay: not a Soniox client (no key, no network) — every call is refused. */
+export function refusingSoniox(): SonioxClient {
+  const refuse = async (): Promise<never> => {
+    throw new Error("soniox_disabled:replay_from_cache");
+  };
+  return { create: refuse, get: refuse, transcript: refuse, remove: refuse, list: refuse };
+}
+
 export interface ReplayDeps {
   wise: ReplayWiseReads;
+  /**
+   * Transcribes a class that has no cached transcript. A cache-only replay passes `refusingSoniox()`: no key, no
+   * network, and every call refused.
+   */
   soniox: SonioxClient;
   apiKey: string;
+  /** A cached transcript for the class: used instead of a Soniox job (`soniox.create` is never called for it). */
+  transcriptSource?: (wiseSessionId: string) => Promise<CachedTranscript | null>;
+  /** With a cache: a class without a cached transcript is `skip:no_cached_transcript` — no model call, no Soniox job. */
+  requireCachedTranscript?: boolean;
+  /**
+   * With `requireCachedTranscript`: instead of skipping a class with no cached transcript, take production's summary
+   * route for it (fallback `speakers_unclear`, the reason summary-only posts were written on 2 Oct). No Soniox job.
+   * Used to replay summary-only posts through a changed writer/judge.
+   */
+  summaryWhenNoCachedTranscript?: boolean;
+  /**
+   * Passes to run besides the transcript draft (summary draft and posted judge on by default). `zoomDraft` (off by
+   * default): English lessons from Zoom's captions — production's decision on the captions and the summary (not the
+   * class's Soniox history, which needs the database), a draft written from the captions when they qualify, and
+   * that draft judged at both levels against the Soniox transcript as well.
+   */
+  passes?: { summaryDraft?: boolean; postedJudge?: boolean; zoomDraft?: boolean };
   /** What a draft must not copy (production: `loadTutorPriorFeedback`). */
   priorFeedback: (tutor: AutowriterTutor) => Promise<PriorFeedbackComparison[]>;
   /** Zoom's WEBVTT (tests inject a fake). */
@@ -103,7 +148,7 @@ export interface ReplayDeps {
 }
 
 export interface ReplayCall {
-  purpose: "transcript_draft" | "summary_draft" | "posted_draft";
+  purpose: "transcript_draft" | "summary_draft" | "posted_draft" | "zoom_draft" | "zoom_vs_soniox";
   role: "writer" | "judge";
   model: string;
   /** The reasoning effort asked for; every draft is judged once per effort in `AUTOWRITER_JUDGE_EFFORTS`. */
@@ -164,6 +209,16 @@ export interface ReplayRecord {
   /** The posted draft, judged at both levels against the transcript (the verdict is their union). */
   posted: { source: string; verdict: StoredJudgeVerdict | null; problems: string[]; error: string | null } | null;
   calls: ReplayCall[];
+  /**
+   * `passes.zoomDraft`: `route` is `zoom` (written from the captions) or `soniox:<reason>`; the draft from the
+   * captions; and that draft judged at both levels against the Soniox transcript (when it is usable).
+   */
+  zoom?: {
+    route: string;
+    captionsThaiShare: number | null;
+    draft: ReplayDraft | null;
+    againstSoniox: { verdict: StoredJudgeVerdict | null; problems: string[]; error: string | null } | null;
+  } | null;
   /** Only with `keepTranscripts`. */
   transcript?: string;
 }
@@ -228,8 +283,8 @@ function lastVerdict(record: ReplayRecord, purpose: ReplayCall["purpose"], effor
 }
 
 function draftOf(result: PipelineResult, record: ReplayRecord, purpose: ReplayCall["purpose"], writerContents: string[], displayName: string): ReplayDraft {
-  const judgeHigh = result.kind === "draft" ? result.judge.levels.high : lastVerdict(record, purpose, "high");
-  const judgeMedium = result.kind === "draft" ? result.judge.levels.medium : lastVerdict(record, purpose, "medium");
+  const judgeHigh = result.kind === "draft" ? result.judge?.levels.high ?? null : lastVerdict(record, purpose, "high");
+  const judgeMedium = result.kind === "draft" ? result.judge?.levels.medium ?? null : lastVerdict(record, purpose, "medium");
   // The pipeline returns the first draft that passes, so the last writer call wrote it (or was the last to try).
   const writer = record.calls.filter((call) => call.purpose === purpose && call.role === "writer").at(-1);
   const writerModel = writer?.model ?? null;
@@ -326,9 +381,10 @@ async function zoomCues(deps: ReplayDeps, detail: AutowriterSessionDetail): Prom
 /**
  * The posted draft, judged as production judges a transcript draft — at every effort, on the same messages, passing
  * only when all do — against the transcript; names redacted as for any judge call. One try per level (a rate-limited
- * call is tried again first, as in production).
+ * call is tried again first, as in production). Shared with the nightly verification (`judgeDraftAtEveryLevel`).
  */
 async function judgePostedDraft(deps: ReplayDeps, record: ReplayRecord, input: {
+  purpose?: ReplayCall["purpose"];
   fields: FeedbackFieldAnswers;
   source: string;
   rendered: string;
@@ -336,52 +392,20 @@ async function judgePostedDraft(deps: ReplayDeps, record: ReplayRecord, input: {
   names: { studentFullName: string; studentAliases: readonly string[]; tutorNames: readonly string[] };
   classDetails: readonly string[];
 }): Promise<NonNullable<ReplayRecord["posted"]>> {
-  const redact = (text: string) => redactForModel(text, input.names);
-  const judge = AUTOWRITER_MODELS.judge;
-  const call = recordingCaller(deps, record, "posted_draft");
-  const messages = buildJudgeMessages({
-    redactedSummary: redact(input.rendered),
-    classDetails: classDetailsBlock(input.classDetails, input.names),
-    placeholderFields: {
-      topics: redact(input.fields.topics),
-      performance: redact(input.fields.performance),
-      improvement: redact(input.fields.improvement),
-      homework: redact(input.fields.homework),
-    },
+  const judged = await judgeDraftAtEveryLevel({
+    apiKey: deps.apiKey,
+    fields: input.fields,
+    record: input.rendered,
     evidence: "transcript",
     speakerLabels: input.speakerLabels,
-    otherPeople: [],
-  });
-  const replies = (await Promise.all(AUTOWRITER_JUDGE_EFFORTS.map((effort) => callWithRateLimitRetries({
-    call,
-    request: {
-      apiKey: deps.apiKey,
-      model: judge.model,
-      provider: judge.provider,
-      messages,
-      schemaName: "feedback_faithfulness",
-      schema: JUDGE_JSON_SCHEMA,
-      effort,
-      maxTokens: 32_000,
-      timeoutMs: AUTOWRITER_JUDGE_TIMEOUT_MS.transcript,
-    },
+    names: input.names,
+    classDetails: input.classDetails,
+    call: recordingCaller(deps, record, input.purpose ?? "posted_draft"),
     remainingMs: () => REPLAY_BUDGET_MS,
     sleep: deps.sleep,
     random: deps.random,
-  })))).map((made) => made.call);
-  const verdicts = replies.map((reply) => reply.ok ? parseJudgeOutput(reply.content) : null);
-  const failed = verdicts.findIndex((verdict) => !verdict);
-  if (failed >= 0) {
-    const reply = replies[failed];
-    return {
-      source: input.source, verdict: null, problems: [],
-      error: `judge:${AUTOWRITER_JUDGE_EFFORTS[failed]}:${reply.ok ? "judge_unparseable" : reply.error}`,
-    };
-  }
-  const verdict = combineJudgeVerdicts(Object.fromEntries(
-    AUTOWRITER_JUDGE_EFFORTS.map((effort, index) => [effort, verdicts[index]]),
-  ) as Record<JudgeEffort, JudgeOutput>);
-  return { source: input.source, verdict, problems: judgeProblems(verdict), error: null };
+  });
+  return { source: input.source, verdict: judged.verdict, problems: judged.problems, error: judged.error };
 }
 
 /**
@@ -400,6 +424,12 @@ export async function replayClass(deps: ReplayDeps, sample: ReplaySample): Promi
 
 async function replayInto(deps: ReplayDeps, sample: ReplaySample, record: ReplayRecord): Promise<void> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  // A cached transcript replaces the Soniox job; without one a cache-only replay skips the class before any call.
+  const cached = deps.transcriptSource ? await deps.transcriptSource(sample.wiseSessionId) : null;
+  if (!cached && deps.requireCachedTranscript && !deps.summaryWhenNoCachedTranscript) {
+    record.outcome = "skip:no_cached_transcript";
+    return;
+  }
   let detail: AutowriterSessionDetail;
   try {
     detail = parseAutowriterSessionDetail(await deps.wise.getSessionDetailById(sample.wiseSessionId));
@@ -450,19 +480,39 @@ async function replayInto(deps: ReplayDeps, sample: ReplaySample, record: Replay
   // 1. The transcript route, in production's order.
   let fallback: SummaryFallbackCause | null = null;
   const recording = recordingForTranscription(detail);
-  if (!recording.ok && recording.reason === "recording_not_ready" && sample.recordingPublishedAt) {
+  let transcribed: Awaited<ReturnType<typeof transcribe>> | null = null;
+  let sonioxEvidence: TranscriptEvidence | null = null;
+  if (cached) {
+    // Collected while the recording was still listed: Wise may have dropped it since. Its length still counts.
+    if (recording.ok && recordingTooShort(recording.durationSeconds, window.minutes)) {
+      record.outcome = "hold:recording_too_short";
+    } else {
+      transcribed = {
+        transcript: { text: cached.text, tokens: cached.tokens },
+        audioDurationMs: cached.audioDurationMs,
+        soniox: {
+          jobIds: [], attempts: 0, audioMinutes: cached.audioDurationMs === null ? null : round2(cached.audioDurationMs / 60_000),
+          costUsd: null, turnaroundSeconds: null, undeletedJobs: [], error: null,
+        },
+      };
+    }
+  } else if (deps.requireCachedTranscript && deps.summaryWhenNoCachedTranscript) {
+    // Cache-only replay of a summary-only post: production's route for it, never a Soniox job.
+    fallback = "speakers_unclear";
+  } else if (!recording.ok && recording.reason === "recording_not_ready" && sample.recordingPublishedAt) {
     // Published (production transcribes within the hour) but no longer listed by Wise: not replayable.
     record.outcome = "skip:recording_gone";
     return;
-  }
-  if (!recording.ok) {
+  } else if (!recording.ok) {
     fallback = recording.reason === "recording_multiple_parts" ? "recording_multiple_parts" : "no_recording";
   } else if (recordingTooShort(recording.durationSeconds, window.minutes)) {
     record.outcome = "hold:recording_too_short";
   } else {
-    const transcribed = await transcribe(deps, sonioxJobInput({
+    transcribed = await transcribe(deps, sonioxJobInput({
       wiseSessionId: sample.wiseSessionId, audioUrl: recording.url, detail, tutorNames: tutor.tutorNames, studentName: student.name,
     }));
+  }
+  if (transcribed) {
     record.soniox = transcribed.soniox;
     if (!transcribed.transcript) {
       fallback = "soniox_failed";
@@ -470,7 +520,9 @@ async function replayInto(deps: ReplayDeps, sample: ReplaySample, record: Replay
       const evidence = buildTranscriptEvidence({
         transcript: transcribed.transcript, audioDurationMs: transcribed.audioDurationMs, scheduledMinutes: window.minutes,
         zoomCues: await zoomCues(deps, detail), teacherName: detailTeacherName(detail), alsoTeacher: tutorSelfNames(detail),
+        studentNames: [student.name, ...(student.joinedAsGuest ? [student.joinedAsGuest] : [])],
       });
+      sonioxEvidence = evidence.tooShort || evidence.speakers.method === "unclear" ? null : evidence;
       record.speakers = { method: evidence.speakers.method, labels: evidence.speakerLabels, shares: evidence.speakers.shares };
       record.transcriptCharacters = evidence.rendered.length;
       if (deps.keepTranscripts) record.transcript = evidence.rendered;
@@ -515,7 +567,7 @@ async function replayInto(deps: ReplayDeps, sample: ReplaySample, record: Replay
       }
       // The draft actually posted for this class, judged against what was said — only on a transcript production
       // would write from (a short one, or one without clear speakers, could flag a sound draft).
-      if (sample.postedFields) {
+      if (sample.postedFields && deps.passes?.postedJudge !== false) {
         const unusable = evidence.tooShort ?? (evidence.speakers.method === "unclear" ? "speakers_unclear" : null);
         record.posted = unusable
           ? { source: sample.postedSource ?? "row", verdict: null, problems: [], error: `transcript_not_usable:${unusable}` }
@@ -527,8 +579,16 @@ async function replayInto(deps: ReplayDeps, sample: ReplaySample, record: Replay
     }
   }
 
+  // English lessons from Zoom's captions: what production would decide, and the draft it would write from them.
+  if (deps.passes?.zoomDraft && recording.ok) {
+    record.zoom = await zoomPass(deps, record, { detail, summaryText: summary?.text ?? null, recordingSeconds: recording.durationSeconds,
+      scheduledMinutes: window.minutes, studentNames: [student.name, ...names.studentAliases], session, tutor, priorFeedback, names,
+      classDetails, displayName, sonioxEvidence });
+  }
+
   // 2. A summary draft for every class: the fallback's evidence, and the comparison for the others.
-  if (usableSummary) {
+  const summaryPass = deps.passes?.summaryDraft !== false;
+  if (usableSummary && summaryPass) {
     const writerContents: string[] = [];
     const result = await runWritingPipeline({
       apiKey: deps.apiKey,
@@ -548,17 +608,82 @@ async function replayInto(deps: ReplayDeps, sample: ReplaySample, record: Replay
     // What the summary path does after a fallback (processLeased): never back to the transcript.
     record.afterFallback = !usableSummary ? "retry:no_summary"
       : thaiShare(usableSummary.text) >= AUTOWRITER_THAI_SUMMARY_SHARE ? "hold:thai_summary_no_transcript"
-        : record.summaryDraft?.outcome ?? "error:no_summary_draft";
+        : !summaryPass ? "skip:summary_draft_off"
+          : record.summaryDraft?.outcome ?? "error:no_summary_draft";
   }
+}
+
+/**
+ * The Zoom pass (`passes.zoomDraft`): production's decision on the captions (`zoomEnglishEvidence`) and the summary
+ * (`zoomEnglishPrecheck`, with the class's Soniox history taken as English: the replay has no database), then one try
+ * of production's pipeline on the captions, and its draft judged against the Soniox transcript too.
+ */
+async function zoomPass(deps: ReplayDeps, record: ReplayRecord, input: {
+  detail: AutowriterSessionDetail;
+  summaryText: string | null;
+  recordingSeconds: number | null;
+  scheduledMinutes: number;
+  studentNames: string[];
+  session: Omit<Parameters<typeof runWritingPipeline>[0]["session"], "summary">;
+  tutor: AutowriterTutor;
+  priorFeedback: PriorFeedbackComparison[];
+  names: { studentFullName: string; studentAliases: readonly string[]; tutorNames: readonly string[] };
+  classDetails: readonly string[];
+  displayName: string;
+  sonioxEvidence: TranscriptEvidence | null;
+}): Promise<NonNullable<ReplayRecord["zoom"]>> {
+  if ((input.detail.rawTranscript ?? []).length > 1) return { route: "soniox:zoom_transcript_parts", captionsThaiShare: null, draft: null, againstSoniox: null };
+  const url = zoomTranscriptUrl(input.detail);
+  const vtt = url ? await (deps.fetchText ?? fetchText)(url).catch(() => null) : null;
+  const teacherName = detailTeacherName(input.detail);
+  if (vtt === null || !teacherName) {
+    return { route: `soniox:${vtt === null ? "zoom_transcript_missing" : "speakers_unclear"}`, captionsThaiShare: null, draft: null, againstSoniox: null };
+  }
+  const zoom = zoomEnglishEvidence({
+    vtt, recordingSeconds: input.recordingSeconds, scheduledMinutes: input.scheduledMinutes, teacherName,
+    alsoTeacher: tutorSelfNames(input.detail), studentNames: input.studentNames,
+  });
+  const declined = zoomEnglishPrecheck({ summaryText: input.summaryText, classThaiShares: [0] }) ?? (zoom.ok ? null : zoom.reason);
+  const captionsThaiShare = zoom.ok ? zoom.evidence.meta.thaiShare : zoom.thaiShare;
+  if (declined || !zoom.ok) return { route: `soniox:${declined}`, captionsThaiShare, draft: null, againstSoniox: null };
+  const writerContents: string[] = [];
+  const result = await runWritingPipeline({
+    apiKey: deps.apiKey,
+    session: { ...input.session, summary: { text: zoom.evidence.rendered, meetingUUIDs: [] }, evidence: "transcript", speakerLabels: zoom.evidence.speakerLabels },
+    tutorNames: input.tutor.tutorNames,
+    priorFeedback: input.priorFeedback,
+    record: async () => {},
+    remainingMs: () => REPLAY_BUDGET_MS,
+    callModel: recordingCaller(deps, record, "zoom_draft", { writerContents }),
+    sleep: deps.sleep,
+    random: deps.random,
+  });
+  const draft = draftOf(result, record, "zoom_draft", writerContents, input.displayName);
+  const againstSoniox = result.kind === "draft" && input.sonioxEvidence
+    ? await judgePostedDraft(deps, record, {
+      purpose: "zoom_vs_soniox", fields: result.fields, source: "zoom_draft", rendered: input.sonioxEvidence.rendered,
+      speakerLabels: input.sonioxEvidence.speakerLabels, names: input.names, classDetails: input.classDetails,
+    })
+    : null;
+  return { route: "zoom", captionsThaiShare, draft, againstSoniox: againstSoniox && { verdict: againstSoniox.verdict, problems: againstSoniox.problems, error: againstSoniox.error } };
 }
 
 /** Replay classes a few at a time (Soniox jobs run in parallel; Wise reads are paced by the client). */
 export async function runReplay(deps: ReplayDeps, samples: readonly ReplaySample[], options: {
   concurrency?: number;
   onRecord?: (record: ReplayRecord, index: number) => void;
+  /** Stop starting classes once the model calls of finished classes cost this much (classes in flight still finish). */
+  maxModelUsd?: number;
 } = {}): Promise<ReplayRecord[]> {
+  let spentUsd = 0;
   return mapWithConcurrency(samples, Math.max(1, options.concurrency ?? 3), async (sample, index) => {
+    if (options.maxModelUsd !== undefined && spentUsd >= options.maxModelUsd) {
+      const skipped = { ...emptyRecord(sample), outcome: "skip:model_budget" };
+      options.onRecord?.(skipped, index);
+      return skipped;
+    }
     const record = await replayClass(deps, sample);
+    spentUsd += sum(record.calls.map((call) => call.costUsd));
     options.onRecord?.(record, index);
     return record;
   });
@@ -708,7 +833,7 @@ export function reasonCategory(reason: string): string {
 function verdictFlags(verdict: JudgeOutput | null): string {
   if (!verdict) return "—";
   if (verdict.faithful) return "faithful";
-  return `unfaithful (u${verdict.unsupported.length}/m${verdict.misattributed.length}/h${verdict.homeworkNotSet.length})`;
+  return `unfaithful (u${verdict.unsupported.length}/m${verdict.misattributed.length}/h${verdict.homeworkNotSet.length}/missing${verdict.missingHomework?.length ?? 0})`;
 }
 
 export interface ReplaySummary {
@@ -757,11 +882,26 @@ export interface ReplaySummary {
     flagged: number;
     misattributed: number;
     homeworkNotSet: number;
+    missingHomework: number;
     unsupported: number;
     /** Not judged: the transcript was too short or its speakers unclear. */
     notJudged: number;
     /** A judge call that failed or did not parse. */
     parseFailures: number;
+  };
+  /**
+   * `passes.zoomDraft`: where each class would go, and on the classes written from Zoom's captions how often that draft
+   * passed (checks + both judge levels) next to the Soniox draft of the same classes, and the Zoom draft judged
+   * against the Soniox transcript.
+   */
+  zoom: {
+    classes: number;
+    routes: Array<{ route: string; count: number }>;
+    written: number;
+    zoomDraftPassed: number;
+    sonioxDraftPassed: number;
+    againstSonioxJudged: number;
+    againstSonioxPassed: number;
   };
   acceptance: {
     transcriptHoldsAtMost15Percent: boolean | null;
@@ -859,11 +999,26 @@ export function summarizeReplay(records: readonly ReplayRecord[]): ReplaySummary
       };
     }),
     modelCostUsd: sum(calls.map((call) => call.costUsd)),
+    zoom: (() => {
+      const tried = records.filter((record) => record.zoom);
+      const written = tried.filter((record) => record.zoom?.route === "zoom");
+      const judged = written.filter((record) => record.zoom?.againstSoniox?.verdict);
+      return {
+        classes: tried.length,
+        routes: tally(tried.map((record) => record.zoom!.route)).map(([route, count]) => ({ route, count })),
+        written: written.length,
+        zoomDraftPassed: written.filter((record) => record.zoom?.draft?.outcome === "draft").length,
+        sonioxDraftPassed: written.filter((record) => record.transcriptDraft?.outcome === "draft").length,
+        againstSonioxJudged: judged.length,
+        againstSonioxPassed: judged.filter((record) => record.zoom?.againstSoniox?.verdict?.faithful).length,
+      };
+    })(),
     posted: {
       judged: posted.filter((entry) => !(entry.error?.startsWith("transcript_not_usable") ?? false)).length,
       flagged: posted.filter((entry) => entry.verdict && !entry.verdict.faithful).length,
       misattributed: posted.filter((entry) => (entry.verdict?.misattributed.length ?? 0) > 0).length,
       homeworkNotSet: posted.filter((entry) => (entry.verdict?.homeworkNotSet.length ?? 0) > 0).length,
+      missingHomework: posted.filter((entry) => (entry.verdict?.missingHomework?.length ?? 0) > 0).length,
       unsupported: posted.filter((entry) => (entry.verdict?.unsupported.length ?? 0) > 0).length,
       notJudged: posted.filter((entry) => entry.error?.startsWith("transcript_not_usable") ?? false).length,
       parseFailures: posted.filter((entry) => !entry.verdict && !(entry.error?.startsWith("transcript_not_usable") ?? false)).length,
@@ -944,9 +1099,18 @@ export function renderReplayMarkdown(input: { summary: ReplaySummary; records: r
     `## Posted drafts judged against the transcript (v${JUDGE_PROMPT_VERSION}: both levels)`,
     "",
     `Judged ${summary.posted.judged}; flagged ${summary.posted.flagged} (misattributed ${summary.posted.misattributed}, ` +
-      `homework not set ${summary.posted.homeworkNotSet}, unsupported ${summary.posted.unsupported}); not judged (transcript not usable) ` +
+      `homework not set ${summary.posted.homeworkNotSet}, homework missing ${summary.posted.missingHomework}, unsupported ${summary.posted.unsupported}); not judged (transcript not usable) ` +
       `${summary.posted.notJudged}; judge failed ${summary.posted.parseFailures}.`,
     "",
+    ...(summary.zoom.classes === 0 ? [] : [
+      "## English lessons from Zoom's captions",
+      "",
+      `Routes (captions + summary; the class's Soniox history is not replayed): ${summary.zoom.routes.map((route) => `${route.route} ${route.count}`).join(", ")}.`,
+      `Written from the captions: ${summary.zoom.written}. Passed (checks + both judge levels): Zoom draft ${summary.zoom.zoomDraftPassed}, ` +
+        `Soniox draft of the same classes ${summary.zoom.sonioxDraftPassed}. Zoom draft judged against the Soniox transcript: ` +
+        `${summary.zoom.againstSonioxPassed} faithful of ${summary.zoom.againstSonioxJudged}.`,
+      "",
+    ]),
     "## Costs",
     "",
     `- Soniox: ${summary.soniox.jobs} job(s), ${summary.soniox.audioMinutes} audio minutes, $${summary.soniox.costUsd.toFixed(3)}; ` +
@@ -956,8 +1120,8 @@ export function renderReplayMarkdown(input: { summary: ReplaySummary; records: r
     "",
     "## Per class",
     "",
-    "| Session | Tutor | Ended | Row | Outcome | Then | Audio min | Soniox $ | Turnaround | Speakers (T/S %) | Transcript writer | Judge high | Judge medium | Summary draft (writer) | Posted (source) |",
-    "|---|---|---|---|---|---|---:|---:|---:|---|---|---|---|---|---|",
+    "| Session | Tutor | Ended | Row | Outcome | Then | Audio min | Soniox $ | Turnaround | Speakers (T/S %) | Transcript writer | Judge high | Judge medium | Summary draft (writer) | Posted (source) | Zoom route: draft / vs Soniox |",
+    "|---|---|---|---|---|---|---:|---:|---:|---|---|---|---|---|---|---|",
     ...records.map((record) => [
       record.wiseSessionId,
       record.tutor ?? "—",
@@ -974,6 +1138,7 @@ export function renderReplayMarkdown(input: { summary: ReplaySummary; records: r
       verdictFlags(record.transcriptDraft?.judgeMedium ?? null),
       record.summaryDraft ? `${reasonCategory(record.summaryDraft.outcome)} (${record.summaryDraft.writerModel ?? "—"})` : "—",
       record.posted ? `${record.posted.verdict ? verdictFlags(record.posted.verdict) : reasonCategory(record.posted.error ?? "—")} (${record.posted.source})` : "—",
+      record.zoom ? `${record.zoom.route}${record.zoom.draft ? `: ${reasonCategory(record.zoom.draft.outcome)} / ${record.zoom.againstSoniox?.verdict ? verdictFlags(record.zoom.againstSoniox.verdict) : record.zoom.againstSoniox?.error ?? "—"}` : ""}` : "—",
     ].map((cell) => String(cell).replaceAll("|", "/")).join(" | ")).map((row) => `| ${row} |`),
     "",
     "Drafts, verdicts with their quotes and call records are in `records.json` next to this file (local, 0600); " +

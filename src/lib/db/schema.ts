@@ -1,10 +1,13 @@
 import type { WeekendReport } from "@/lib/classrooms/weekend-readiness";
+import type { TheaQuery } from "@/lib/line/thea-query";
 import type { RoomBotEvent, RoomEvidence } from "@/lib/room-booking/model";
 import type { CompletionEvidence, CoverageRevision, LeaveInterpretation, WorkStudent } from "@/lib/leave-requests/work-types";
 import {
   pgTable,
   bigserial,
+  bigint,
   type AnyPgColumn,
+  unique,
   primaryKey,
   uuid,
   text,
@@ -24,6 +27,396 @@ import { sql } from "drizzle-orm";
 import type { Week, OfficeNetwork } from "@/lib/tutor-attendance/model";
 import type { WiseTeacher } from "@/lib/wise/types";
 import type { CaptureConsent, CaptureSession, DraftFields } from "@/lib/class-capture/model";
+import type { HiringConfig, PreScreen, Subject, Stage } from "@/lib/hiring/model";
+import type { Assessment, PreScreenAssessment } from "@/lib/hiring/scoring";
+
+export const hiringSettings = pgTable("hiring_settings", {
+  id: text("id").primaryKey().default("default"),
+  config: jsonb("config").$type<HiringConfig>().notNull(),
+  revision: integer("revision").notNull().default(0),
+  updatedBy: text("updated_by").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  workerAt: timestamp("worker_at", { withTimezone: true }),
+  workerSummary:
+    jsonb("worker_summary").$type<
+      import("@/lib/hiring/model").HiringSourceSummary
+    >(),
+  workerError: text("worker_error"),
+});
+export const hiringCandidates = pgTable(
+  "hiring_candidates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    seekApplicationId: text("seek_application_id"),
+    /** The SEEK job of the first application. Null for a person only in the tracker. */
+    seekJobId: text("seek_job_id"),
+    sourceIds: jsonb("source_ids").$type<string[]>().notNull().default([]),
+    applicantId: text("applicant_id"),
+    trackerHash: text("tracker_hash"),
+    name: text("name").notNull(),
+    email: text("email"),
+    // The number HR calls. The candidate types it when booking the pre-screen call; SEEK text never holds one.
+    phone: text("phone"),
+    stage: text("stage").$type<Stage>().notNull().default("new"),
+    previouslyContacted: boolean("previously_contacted")
+      .notNull()
+      .default(false),
+    workRightsConfirmed: boolean("work_rights_confirmed"),
+    workRightsAnswer: text("work_rights_answer"),
+    visitSubject: text("visit_subject").$type<Subject>(),
+    preScreenRepliedAt: timestamp("pre_screen_replied_at", { withTimezone: true }),
+    preScreenResubmitted: boolean("pre_screen_resubmitted").notNull().default(false),
+    resumePath: text("resume_path"),
+    resumeName: text("resume_name"),
+    resumeType: text("resume_type"),
+    resumeSha256: text("resume_sha256"),
+    resumeSize: integer("resume_size"),
+    resumeStoredAt: timestamp("resume_stored_at", { withTimezone: true }),
+    profileText: text("profile_text").notNull().default(""),
+    profileHash: text("profile_hash"),
+    profileAssessment: jsonb("profile_assessment").$type<Assessment>(),
+    universityAssessment: jsonb("university_assessment").$type<
+      import("@/lib/hiring/prestige").Prestige
+    >(),
+    preScreen: jsonb("pre_screen").$type<PreScreen>(),
+    preScreenHash: text("pre_screen_hash"),
+    preScreenAssessment: jsonb("pre_screen_assessment").$type<PreScreenAssessment>(),
+    /** Set when a person drags this candidate in the pre-screen queue. Null keeps the automatic rank. */
+    queueManual: jsonb("queue_manual").$type<import("@/lib/hiring/limits").ManualPlace>(),
+    /** When the worker set this candidate aside as soft rejected (under the pass score, never emailed). */
+    softRejectedAt: timestamp("soft_rejected_at", { withTimezone: true }),
+    /** When a person or the worker brought a soft-rejected candidate back: the pass score no longer holds them. */
+    broughtBackAt: timestamp("brought_back_at", { withTimezone: true }),
+    /** The stage a soft-rejected row came from (new or review) and its note then: a restore returns it there as it was. */
+    softRejectedFrom: text("soft_rejected_from").$type<"new" | "review">(),
+    softRejectedNote: text("soft_rejected_note"),
+    callReview: jsonb("call_review").$type<import("@/lib/hiring/limits").CallReview>(),
+    /** A person's pre-screen score. The AI assessment stays unchanged. */
+    preScreenOverride: jsonb("pre_screen_override").$type<import("@/lib/hiring/limits").ScoreOverride>(),
+    subjects: jsonb("subjects").$type<Subject[]>().notNull().default([]),
+    paperPassedSubjects: jsonb("paper_passed_subjects")
+      .$type<Subject[]>()
+      .notNull()
+      .default([]),
+    paperWaiver: jsonb("paper_waiver").$type<{ subject: Subject; by: string; at: string; reason: string }>(),
+    paperPassedAt: timestamp("paper_passed_at", { withTimezone: true }),
+    paperRecordedBy: text("paper_recorded_by"),
+    inviteExpiresAt: timestamp("invite_expires_at", { withTimezone: true }),
+    reviewNote: text("review_note"),
+    revision: integer("revision").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hiring_seek_application_unique").on(t.seekApplicationId),
+    uniqueIndex("hiring_email_unique").on(t.email),
+    uniqueIndex("hiring_applicant_unique").on(t.applicantId),
+  ],
+);
+export const hiringStageEntries = pgTable("hiring_stage_entries", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  candidateId: uuid("candidate_id").notNull().references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  stage: text("stage").notNull(),
+  enteredAt: timestamp("entered_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [index("hiring_stage_entries_candidate").on(t.candidateId, t.enteredAt)]);
+
+// Staff (non-tutor) hiring, migration 0138. Apart from the tutor tables, so the tutor worker and outbox never reach these rows.
+export const hiringStaffRoles = pgTable("hiring_staff_roles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  seekJobId: text("seek_job_id").notNull(),
+  title: text("title").notNull(),
+  active: boolean("active").notNull().default(true),
+  mode: text("mode").$type<"meet" | "onsite">().notNull().default("meet"),
+  minutes: integer("minutes").notNull().default(30),
+  dayStartMinute: integer("day_start_minute").notNull().default(600),
+  dayEndMinute: integer("day_end_minute").notNull().default(1020),
+  /** Must be free for a time to be offered. */
+  calendars: jsonb("calendars").$type<string[]>().notNull(),
+  /** Get the Google invite (the candidate is never one). */
+  guests: jsonb("guests").$type<string[]>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [uniqueIndex("hiring_staff_roles_seek_job").on(t.seekJobId)]);
+
+export const hiringStaffCandidates = pgTable("hiring_staff_candidates", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  roleId: uuid("role_id").notNull().references(() => hiringStaffRoles.id),
+  seekApplicationId: text("seek_application_id"),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  stage: text("stage").$type<"new" | "invited" | "booked" | "passed" | "not_selected" | "no_show" | "cancelled">().notNull().default("new"),
+  invitedAt: timestamp("invited_at", { withTimezone: true }),
+  linkExpiresAt: timestamp("link_expires_at", { withTimezone: true }),
+  interviewStart: timestamp("interview_start", { withTimezone: true }),
+  interviewEnd: timestamp("interview_end", { withTimezone: true }),
+  moved: boolean("moved").notNull().default(false),
+  calendarEventId: text("calendar_event_id"),
+  meetUrl: text("meet_url"),
+  calendarError: text("calendar_error"),
+  resultNote: text("result_note"),
+  revision: integer("revision").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  uniqueIndex("hiring_staff_candidates_application").on(t.seekApplicationId),
+  uniqueIndex("hiring_staff_candidates_role_email").on(t.roleId, t.email),
+]);
+
+export const hiringStaffMessages = pgTable("hiring_staff_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull(),
+  candidateId: uuid("candidate_id").notNull().references(() => hiringStaffCandidates.id),
+  kind: text("kind").$type<"invite" | "confirmed" | "moved" | "cancelled">().notNull(),
+  toEmail: text("to_email").notNull(),
+  subject: text("subject").notNull(),
+  status: text("status").$type<"pending" | "sending" | "sent" | "failed" | "uncertain">().notNull().default("pending"),
+  error: text("error"),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [uniqueIndex("hiring_staff_messages_key").on(t.key), index("hiring_staff_messages_candidate").on(t.candidateId)]);
+
+export const hiringBookings = pgTable(
+  "hiring_bookings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => hiringCandidates.id),
+    // `call` is the HR pre-screen call a candidate books (migration 0129): interviewer key `hr-call`, no visit id.
+    kind: text("kind").$type<"paper" | "mock" | "call" | "contract">().notNull(),
+    subjects: jsonb("subjects").$type<Subject[]>().notNull(),
+    interviewerKey: text("interviewer_key"),
+    interviewerEmail: text("interviewer_email"),
+    lineGroupId: text("line_group_id"),
+    calendarOwner: text("calendar_owner").notNull(),
+    startTime: timestamp("start_time", { withTimezone: true }).notNull(),
+    endTime: timestamp("end_time", { withTimezone: true }).notNull(),
+    status: text("status")
+      .$type<"confirmed" | "cancelled" | "no_show">()
+      .notNull()
+      .default("confirmed"),
+    visitId: uuid("visit_id"),
+    rescheduleOf: uuid("reschedule_of").references(
+      (): AnyPgColumn => hiringBookings.id,
+    ),
+    evidence: jsonb("evidence").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("hiring_booking_time").on(t.interviewerKey, t.startTime),
+    index("hiring_booking_visit").on(t.visitId),
+    uniqueIndex("hiring_one_contract_booking").on(t.candidateId).where(sql`${t.kind} = 'contract' AND ${t.status} = 'confirmed'`),
+    check("hiring_booking_time_order", sql`${t.endTime}>${t.startTime}`),
+  ],
+);
+export const hiringOutbox = pgTable(
+  "hiring_outbox",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    key: text("key").notNull().unique(),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => hiringCandidates.id),
+    bookingId: uuid("booking_id").references(() => hiringBookings.id),
+    kind: text("kind")
+      .$type<"email" | "line" | "calendar" | "calendar_cancel">()
+      .notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: text("status")
+      .$type<
+        "pending" | "processing" | "sent" | "failed" | "uncertain" | "cancelled"
+      >()
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    firstAttemptAt: timestamp("first_attempt_at", { withTimezone: true }),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    receipt: jsonb("receipt").$type<Record<string, unknown>>(),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [index("hiring_outbox_work").on(t.status, t.nextAttemptAt)],
+);
+export const hiringRecruitmentDeliveries = pgTable("hiring_recruitment_deliveries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull().unique(),
+  bookingId: uuid("booking_id").references(() => hiringBookings.id),
+  groupId: text("group_id").notNull(),
+  notice: text("notice").notNull(),
+  message: text("message").notNull(),
+  status: text("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  firstAttemptAt: timestamp("first_attempt_at", { withTimezone: true }),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  receipt: jsonb("receipt").$type<Record<string, unknown>>(),
+  error: text("error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+}, t => [index("hiring_recruitment_work").on(t.status, t.nextAttemptAt)]);
+
+export const hiringAssessmentFiles = pgTable("hiring_assessment_files", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind").$type<"question_paper" | "mark_scheme" | "paper_scan" | "mock_rubric">().notNull(),
+  candidateId: uuid("candidate_id").references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  subject: text("subject").$type<Subject>(),
+  name: text("name").notNull(),
+  path: text("path").notNull().unique(),
+  size: integer("size").notNull(),
+  sha256: text("sha256"),
+  status: text("status").$type<"pending" | "ready">().notNull().default("pending"),
+  // A library file in use. One per subject and kind.
+  active: boolean("active").notNull().default(false),
+  uploadedBy: text("uploaded_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+type ResultStatus = "uploaded" | "marking" | "done" | "needs_check" | "failed";
+export const hiringPaperResults = pgTable("hiring_paper_results", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  candidateId: uuid("candidate_id").notNull().references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  bookingId: uuid("booking_id").references(() => hiringBookings.id, { onDelete: "set null" }),
+  subject: text("subject").$type<Subject>().notNull(),
+  source: text("source").$type<"ai" | "person" | "tracker">().notNull(),
+  status: text("status").$type<ResultStatus>().notNull(),
+  fileId: uuid("file_id").references(() => hiringAssessmentFiles.id, { onDelete: "set null" }),
+  // As the AI first produced them. Never changed afterwards.
+  aiMarks: jsonb("ai_marks").$type<import("@/lib/hiring/marking-sheet").PaperMarks>(),
+  marks: jsonb("marks").$type<import("@/lib/hiring/marking-sheet").PaperMarks>(),
+  markSchemeUsed: boolean("mark_scheme_used"),
+  history: jsonb("history").$type<import("@/lib/hiring/marking-sheet").PaperHistory>(),
+  model: text("model"),
+  promptVersion: text("prompt_version"),
+  costUsd: doublePrecision("cost_usd"),
+  costKnown: boolean("cost_known").notNull().default(true),
+  error: text("error"),
+  checkedBy: text("checked_by"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  changedBy: text("changed_by"),
+  changedAt: timestamp("changed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [unique("hiring_paper_one_subject").on(t.candidateId, t.subject)]);
+export const hiringMockResults = pgTable("hiring_mock_results", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  candidateId: uuid("candidate_id").notNull().references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  bookingId: uuid("booking_id").references(() => hiringBookings.id, { onDelete: "set null" }),
+  subject: text("subject").$type<Subject>().notNull(),
+  source: text("source").$type<"ai" | "person" | "tracker">().notNull(),
+  status: text("status").$type<ResultStatus>().notNull(),
+  fileId: uuid("file_id").references(() => hiringAssessmentFiles.id, { onDelete: "set null" }),
+  aiRubric: jsonb("ai_rubric").$type<import("@/lib/hiring/marking-sheet").MockRubric>(),
+  rubric: jsonb("rubric").$type<import("@/lib/hiring/marking-sheet").MockRubric>(),
+  history: jsonb("history").$type<import("@/lib/hiring/marking-sheet").MockHistory>(),
+  model: text("model"),
+  promptVersion: text("prompt_version"),
+  costUsd: doublePrecision("cost_usd"),
+  costKnown: boolean("cost_known").notNull().default(true),
+  error: text("error"),
+  checkedBy: text("checked_by"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  changedBy: text("changed_by"),
+  changedAt: timestamp("changed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [unique("hiring_mock_one_subject").on(t.candidateId, t.subject)]);
+export const hiringDecisions = pgTable("hiring_decisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  candidateId: uuid("candidate_id").notNull().references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  decision: text("decision").$type<"hire" | "reject">().notNull(),
+  status: text("status").$type<"draft" | "sent" | "replaced">().notNull().default("draft"),
+  reason: text("reason").notNull(),
+  emailSubject: text("email_subject").notNull(),
+  emailBody: text("email_body").notNull(),
+  outboxKey: text("outbox_key"),
+  decidedBy: text("decided_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+});
+export const hiringOnboarding = pgTable("hiring_onboarding", {
+  candidateId: uuid("candidate_id").primaryKey().references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  decisionId: uuid("decision_id").notNull().references(() => hiringDecisions.id, { onDelete: "cascade" }),
+  intake: jsonb("intake").notNull().$type<import("@/lib/hiring/onboarding").OnboardingIntake>(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  lineUserId: text("line_user_id").unique(),
+  lineName: text("line_name"),
+  signedAt: timestamp("signed_at", { withTimezone: true }),
+  invitedAt: timestamp("invited_at", { withTimezone: true }),
+  joinedAt: timestamp("joined_at", { withTimezone: true }),
+  tutorKey: text("tutor_key").unique().references(() => tutorContacts.canonicalKey),
+  tutorGroupReadyAt: timestamp("tutor_group_ready_at", { withTimezone: true }),
+});
+export const hiringProfileCards = pgTable("hiring_profile_cards", {
+  candidateId: uuid("candidate_id").primaryKey().references(() => hiringCandidates.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("pending").$type<"pending" | "running" | "made" | "failed">(),
+  attempts: integer("attempts").notNull().default(0),
+  canvaDesignId: text("canva_design_id"),
+  canvaEditUrl: text("canva_edit_url"),
+  facts: jsonb("facts"),
+  error: text("error"),
+  alertedAt: timestamp("alerted_at", { withTimezone: true }),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const expertsBaselines = pgTable("experts_baselines", {
+  groupId: text("group_id").primaryKey(),
+  tutorBot: boolean("tutor_bot").notNull(),
+  appCount: integer("app_count").notNull(),
+  capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+  capturedBy: text("captured_by").notNull(),
+});
+export const expertsMembers = pgTable("experts_members", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  groupId: text("group_id").notNull().references(() => expertsBaselines.groupId),
+  lineUserId: text("line_user_id"),
+  label: text("label"),
+  source: text("source").notNull().$type<"baseline" | "hire">(),
+  approvedAt: timestamp("approved_at", { withTimezone: true }).notNull(),
+  approvedBy: text("approved_by").notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+}, (t) => [unique("experts_members_group_user_unique").on(t.groupId, t.lineUserId)]);
+export const expertsCases = pgTable("experts_cases", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  groupId: text("group_id").notNull().references(() => expertsBaselines.groupId),
+  eventKey: text("event_key").notNull().unique(),
+  lineUserId: text("line_user_id"),
+  reason: text("reason").notNull().$type<"join" | "message" | "identity-missing" | "bot-left" | "revoked">(),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  resolvedBy: text("resolved_by"),
+  resolution: text("resolution"),
+  alertStatus: text("alert_status").notNull().default("pending").$type<"pending" | "sending" | "sent" | "review">(),
+  alertAttemptAt: timestamp("alert_attempt_at", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("experts_cases_one_open_user").on(t.groupId, t.lineUserId).where(sql`${t.resolvedAt} IS NULL`),
+  index("experts_cases_pending_alert").on(t.groupId, t.occurredAt).where(sql`${t.resolvedAt} IS NULL AND ${t.alertStatus} = 'pending'`),
+]);
+export const hiringAudit = pgTable("hiring_audit", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  candidateId: uuid("candidate_id").references(() => hiringCandidates.id),
+  actor: text("actor").notNull(),
+  action: text("action").notNull(),
+  detail: jsonb("detail")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default({}),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 
 // Short-lived onsite evidence. No relationship to feedback submission or payroll ledgers.
 export const classCaptures = pgTable("class_captures", {
@@ -353,6 +746,7 @@ export const postClassFeedbackProvenanceEnum = pgEnum("post_class_feedback_prove
 ]);
 
 export const postClassNotificationKindEnum = pgEnum("post_class_notification_kind", [
+  "deduction_report",
   "tutor_day_after",
   "tutor_deadline",
   "tutor_nightly",
@@ -5199,6 +5593,36 @@ export const lineGroupSettings = pgTable("line_group_settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Browser observations are evidence only; they never change a financial decision. */
+export const postClassFeedbackCaptures = pgTable("post_class_feedback_captures", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sessionId: uuid("session_id").notNull().references(() => postClassSessions.id, { onDelete: "restrict" }),
+  binding: jsonb("binding").$type<{ wiseSessionId: string; tutorKey: string; tutorName: string; students: string[]; subject: string; deadlineAt: string }>().notNull(),
+  deadlineAt: timestamp("deadline_at", { withTimezone: true }).notNull(),
+  observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+  capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+  mode: text("mode").$type<"deadline" | "current">().notNull(),
+  state: text("state").$type<"missing" | "present" | "uncheckable">().notNull(),
+  timing: text("timing").$type<"within_window" | "late" | "later_check">().notNull(),
+  note: text("note").notNull().default(""),
+  pathname: text("pathname"),
+  mime: text("mime"),
+  sha256: text("sha256"),
+  size: integer("size"),
+  uploadStatus: text("upload_status").$type<"pending" | "ready" | "failed" | "no_image">().notNull(),
+  uploadError: text("upload_error"),
+  uploadedBy: text("uploaded_by").notNull(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  uniqueIndex("pc_capture_key_idx").on(table.idempotencyKey),
+  index("pc_capture_session_deadline_idx").on(table.sessionId, table.deadlineAt),
+  check("pc_capture_mode_check", sql`${table.mode} in ('deadline', 'current')`),
+  check("pc_capture_state_check", sql`${table.state} in ('missing', 'present', 'uncheckable')`),
+  check("pc_capture_timing_check", sql`${table.timing} in ('within_window', 'late', 'later_check')`),
+  check("pc_capture_upload_check", sql`${table.uploadStatus} in ('pending', 'ready', 'failed', 'no_image')`),
+]);
+
 /**
  * Every schedule link delivered into a LINE group.
  *
@@ -6279,7 +6703,7 @@ export const feedbackAutowriterSessions = pgTable("feedback_autowriter_sessions"
   nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
   leaseToken: uuid("lease_token"),
   leaseUntil: timestamp("lease_until", { withTimezone: true }),
-  arm: text("arm").$type<"glm" | "luna" | "sol">(),
+  arm: text("arm").$type<"glm" | "luna" | "sol" | "terra">(),
   fields: jsonb("fields").$type<Record<string, string>>(),
   fieldsSha256: text("fields_sha256"),
   billing: jsonb("billing").$type<Record<string, unknown>>(),
@@ -6305,7 +6729,7 @@ export const feedbackAutowriterCalls = pgTable("feedback_autowriter_calls", {
   id: uuid("id").primaryKey().defaultRandom(),
   wiseSessionId: text("wise_session_id").notNull(),
   role: text("role").$type<"writer" | "judge" | "transcriber">().notNull(),
-  arm: text("arm").$type<"glm" | "luna" | "sol" | "soniox">().notNull(),
+  arm: text("arm").$type<"glm" | "luna" | "sol" | "terra" | "soniox">().notNull(),
   requestedModel: text("requested_model").notNull(),
   resolvedModel: text("resolved_model"),
   provider: text("provider"),
@@ -6339,6 +6763,27 @@ export const wiseWebhookEvents = pgTable("wise_webhook_events", {
 }, (table) => [
   uniqueIndex("wise_webhook_events_dedupe_idx").on(table.dedupeKey),
   index("wise_webhook_events_session_idx").on(table.wiseSessionId, table.receivedAt),
+]);
+
+/**
+ * Resend delivery webhooks (email.sent / delivered / bounced / complained /
+ * delivery_delayed / failed). One row per Svix message id; recipient and
+ * content are deliberately not stored — join on provider_message_id to the
+ * sending feature's own log when an address is needed.
+ */
+export const emailDeliveryEvents = pgTable("email_delivery_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  svixId: text("svix_id").notNull(),
+  provider: text("provider").notNull().default("resend"),
+  providerMessageId: text("provider_message_id"),
+  eventType: text("event_type").notNull(),
+  bounceType: text("bounce_type"),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("email_delivery_events_svix_idx").on(table.svixId),
+  index("email_delivery_events_message_idx").on(table.providerMessageId),
+  index("email_delivery_events_type_idx").on(table.eventType, table.receivedAt),
 ]);
 
 // ---------------------------------------------------------------------------
@@ -6485,6 +6930,7 @@ export const feedbackAutowriterIncidents = pgTable("feedback_autowriter_incident
     | "halt" | "correction_failed" | "critical_verdict" | "critical_flag" | "credit_entries_changed"
     | "api_actor_unmatched" | "first_shot_unverified" | "scan_failed"
     | "atom_collection_failed" | "style_review_flagged" | "style_review_unavailable" | "style_review_source_missing"
+    | "atom_record_skipped" | "style_problem_recurring" | "model_credit"
   >().notNull(),
   severity: text("severity").$type<"critical" | "info">().notNull(),
   wiseSessionId: text("wise_session_id"),
@@ -6606,6 +7052,18 @@ export const feedbackAutowriterRosterAccounts = pgTable("feedback_autowriter_ros
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
 }, (table) => [
   check("feedback_autowriter_roster_accounts_seen_check", sql`${table.lastSeenAt} >= ${table.firstSeenAt}`),
+]);
+
+/** Owner overrides of a tutor–student pair's lesson language (wise_class_id + tutor_key); clearing deletes the row. Display only until routing reads it (0116). */
+export const feedbackAutowriterPairLanguages = pgTable("feedback_autowriter_pair_languages", {
+  wiseClassId: text("wise_class_id").notNull(),
+  tutorKey: text("tutor_key").notNull(),
+  language: text("language").$type<"english" | "bilingual" | "thai">().notNull(),
+  setBy: text("set_by").notNull(),
+  setAt: timestamp("set_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.wiseClassId, table.tutorKey] }),
+  check("feedback_autowriter_pair_languages_language_check", sql`${table.language} IN ('english', 'bilingual', 'thai')`),
 ]);
 
 // ── Tutor Offboarding ────────────────────────────────────────────────
@@ -6880,3 +7338,78 @@ export const workforceCourseLifecycleEvents = pgTable("workforce_course_lifecycl
   index("workforce_lifecycle_student_subject_idx").on(t.studentId, t.subject, t.effectiveMonth),
   check("workforce_lifecycle_revision", sql`${t.revision} > 0`),
 ]);
+
+// LINE preparation reminders are separate from email and the moved Progress writer.
+export const progressLineGroups = pgTable("progress_line_groups", {
+ canonicalKey: text("canonical_key").primaryKey().references(()=>tutorContacts.canonicalKey),
+ groupId: text("group_id").notNull().unique(), groupName: text("group_name").notNull(),
+ tutorBot: boolean("tutor_bot"),
+ enabled: boolean("enabled").notNull().default(false), registeredBy: text("registered_by").notNull(),
+ updatedAt: timestamp("updated_at", {withTimezone:true}).notNull().defaultNow(),
+});
+export const progressLineDeliveries = pgTable("progress_line_deliveries", {
+ id: uuid("id").primaryKey().defaultRandom(), canonicalKey: text("canonical_key").notNull().references(()=>progressLineGroups.canonicalKey),
+ seriesId: uuid("series_id").notNull(), cycle: integer("cycle").notNull(), stage: text("stage").notNull(),
+ lessonId: text("lesson_id").notNull(), scheduledAt: timestamp("scheduled_at",{withTimezone:true}).notNull(),
+ reminderDate: date("reminder_date",{mode:"string"}).notNull(), groupId: text("group_id").notNull(),
+ text: text("text").notNull(), candidate: jsonb("candidate").notNull().$type<import("../line/progress-reminders").ReminderCandidate>(),
+ retryKey: uuid("retry_key").notNull().defaultRandom(), status: text("status").notNull().default("pending"),
+ attempts: integer("attempts").notNull().default(0), firstAttemptAt: timestamp("first_attempt_at",{withTimezone:true}),
+ leaseUntil: timestamp("lease_until",{withTimezone:true}), nextAttemptAt: timestamp("next_attempt_at",{withTimezone:true}),
+ providerMessageId: text("provider_message_id"), providerReceipt: jsonb("provider_receipt"), error: text("error"),
+ sentAt: timestamp("sent_at",{withTimezone:true}), createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+ updatedAt: timestamp("updated_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>[uniqueIndex("progress_line_delivery_occurrence_idx").on(t.seriesId,t.cycle,t.stage,t.lessonId,t.scheduledAt,t.groupId),
+ index("progress_line_delivery_work_idx").on(t.status,t.reminderDate)]);
+
+
+// Explicit staff requests; this queue never creates work without a signed group command.
+export const theaWeekendJobs = pgTable("thea_weekend_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  weekendDate: date("weekend_date", { mode: "string" }).notNull(),
+  groupId: text("group_id").notNull(),
+  status: text("status").notNull().default("pending"),
+  stage: integer("stage").notNull().default(0),
+  runIds: jsonb("run_ids").$type<string[]>().notNull().default([]),
+  warnings: jsonb("warnings").$type<string[]>().notNull().default([]),
+  attempts: integer("attempts").notNull().default(0),
+  claimToken: uuid("claim_token"),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [uniqueIndex("thea_weekend_date_idx").on(table.weekendDate)]);
+
+export const theaWeekendRequests = pgTable("thea_weekend_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  eventId: text("event_id").notNull(),
+  jobId: uuid("job_id").notNull().references(() => theaWeekendJobs.id),
+  groupId: text("group_id").notNull(),
+  lineUserId: text("line_user_id").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  runIds: jsonb("run_ids").$type<string[]>().notNull().default([]),
+  deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [uniqueIndex("thea_event_idx").on(table.eventId), uniqueIndex("thea_token_idx").on(table.tokenHash),
+  index("thea_request_job_idx").on(table.jobId)]);
+
+/** Mentioned staff questions, paid-call reservations and retry-safe replies. */
+export const theaTeacherQueries = pgTable("thea_teacher_queries", {
+  id: uuid("id").primaryKey().defaultRandom(), eventId: text("event_id").notNull().unique(),
+  groupId: text("group_id").notNull(), userId: text("user_id").notNull(), question: text("question").notNull(),
+  status: text("status").notNull().default("pending"), criteria: jsonb("criteria").$type<TheaQuery | null>(),
+  answer: text("answer"), reservedUsd: doublePrecision("reserved_usd").notNull().default(0), costUsd: doublePrecision("cost_usd"),
+  claimToken: uuid("claim_token"), leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [uniqueIndex("thea_teacher_single_worker_idx").on(t.status).where(sql`${t.status} = 'running'`),
+  index("thea_teacher_created_idx").on(t.createdAt)]);
+
+/** Shared read cache. Special rows hold session invalidation and Wise cooldown timestamps. */
+export const theaQueryCache = pgTable("thea_query_cache", {
+  key: text("key").primaryKey(), payload: jsonb("payload").$type<unknown>().notNull(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});

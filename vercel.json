@@ -12,32 +12,12 @@
       "schedule": "*/30 * * * *"
     },
     {
-      "path": "/api/internal/sync-sales-dashboard",
-      "schedule": "10,40 * * * *"
-    },
-    {
       "path": "/api/internal/sync-unearned-revenue",
       "schedule": "30 18 * * *"
     },
     {
       "path": "/api/internal/sync-onsite-foot-traffic",
       "schedule": "18 18 * * *"
-    },
-    {
-      "path": "/api/internal/sync-competitor-intelligence",
-      "schedule": "28 18 * * 0"
-    },
-    {
-      "path": "/api/internal/sync-credit-control",
-      "schedule": "20,50 * * * *"
-    },
-    {
-      "path": "/api/internal/sync-progress-tests",
-      "schedule": "25,55 * * * *"
-    },
-    {
-      "path": "/api/internal/progress-tests/admin-digest",
-      "schedule": "35 0 * * *"
     },
     {
       "path": "/api/internal/sync-wise-activity",
@@ -84,24 +64,8 @@
       "schedule": "3 2 * * *"
     },
     {
-      "path": "/api/internal/room-booking",
-      "schedule": "1,5,9,13,17,21,25,29,33,37,41,45,49,53,57 * * * *"
-    },
-    {
       "path": "/api/internal/class-assignments/publish-recovery",
       "schedule": "1-56/5 * * * *"
-    },
-    {
-      "path": "/api/internal/progress-tests/process",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/internal/tutor-sit-ins",
-      "schedule": "4,14,24,34,44,54 * * * *"
-    },
-    {
-      "path": "/api/internal/tutor-sit-ins/digest",
-      "schedule": "0 1 * * *"
     },
     {
       "path": "/api/internal/post-class-feedback/reminder-nightly",
@@ -118,6 +82,26 @@
     {
       "path": "/api/internal/feedback-autowriter/atom",
       "schedule": "6,21,36,51 * * * *"
+    },
+    {
+      "path": "/api/internal/hiring-delivery",
+      "schedule": "19,35,48,59 * * * *"
+    },
+    {
+      "path": "/api/internal/hiring-resume-retention",
+      "schedule": "28 20 * * *"
+    },
+    {
+      "path": "/api/internal/progress-line-reminders",
+      "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/internal/hiring-recruitment",
+      "schedule": "0 2 * * 1"
+    },
+    {
+      "path": "/api/internal/hiring-print-pack",
+      "schedule": "29 1 * * *"
     }
   ]
 }

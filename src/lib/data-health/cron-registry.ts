@@ -1,8 +1,11 @@
 import { isWiseClassroomJob, wiseClassroomAutomationEnabled } from "@/lib/classrooms/operations-policy";
 import { creditControlActive } from "@/lib/credit-control/mode";
+import { transferText } from "@/lib/progress-tests/transfer/text";
 import type { CronJobStatus } from "./types";
 
 export type CronJobKey =
+  | "progress_line_reminders"
+  | "post_class_deduction_report"
   | "tutor_sit_ins"
   | "tutor_sit_ins_digest"
   | "classroom_publish_recovery"
@@ -33,10 +36,13 @@ export type CronJobKey =
   | "onsite_foot_traffic"
   | "line_backlog_recovery"
   | "line_credit_digest"
-  | "competitor_intelligence"
   | "feedback_autowriter"
   | "feedback_autowriter_review"
-  | "feedback_atom";
+  | "feedback_atom"
+  | "hiring_recruitment"
+  | "hiring_delivery"
+  | "hiring_print_pack"
+  | "hiring_resume_retention";
 
 export interface CronJobDefinition {
   key: CronJobKey;
@@ -65,6 +71,29 @@ export interface CronJobDefinition {
 }
 
 export const CRON_JOBS = [
+  { key: "post_class_deduction_report", label: "Daily Deduction Report", feature: "Class Feedback",
+    path: "/api/internal/post-class-feedback/deduction-report", schedule: null, cadenceLabel: "Daily 08:00 Bangkok",
+    cadenceMinutes: 1440, expectedBangkokMinute: 480, lateAfterMinutes: 60, maxDurationSeconds: 300, manualOnly: true,
+    dangerous: true, confirmationLabel: "Emails new deduction candidates to the three report recipients.", routeMethod: "GET" },
+  { key: "hiring_recruitment", label: "Hiring Recruitment Summary", feature: "Hiring",
+    path: "/api/internal/hiring-recruitment", schedule: "0 2 * * 1", cadenceLabel: "Monday 09:00 Bangkok",
+    cadenceMinutes: 10080, expectedBangkokMinute: 540, expectedBangkokWeekday: 1, lateAfterMinutes: 60,
+    maxDurationSeconds: 120, manualOnly: false, dangerous: true,
+    manualRunDisabledReason: "The summary runs on Mondays at 09:00 Bangkok. Use Hiring Booking Messages to retry queued delivery.",
+    confirmationLabel: "Sends the weekly recruitment summary to the registered recruitment group when Hiring messages are on.", routeMethod: "GET" },
+  { key: "hiring_delivery", label: "Hiring Booking Messages", feature: "Hiring",
+    path: "/api/internal/hiring-delivery", schedule: "19,35,48,59 * * * *", cadenceLabel: "About every 15 min",
+    cadenceMinutes: 15, lateAfterMinutes: 45, maxDurationSeconds: 120, manualOnly: false,
+    dangerous: true, confirmationLabel: "Retries booking emails, Calendar events and LINE notices. It can send the morning HR call digest from 08:59 to 09:49 Bangkok. Sends nothing while Hiring messages are off.", routeMethod: "GET" },
+  { key: "hiring_print_pack", label: "Hiring Print Message", feature: "Hiring",
+    path: "/api/internal/hiring-print-pack", schedule: "29 1 * * *", cadenceLabel: "Daily 08:29 Bangkok",
+    cadenceMinutes: 1440, expectedBangkokMinute: 8 * 60 + 29, lateAfterMinutes: 90, maxDurationSeconds: 120, manualOnly: false,
+    dangerous: true, manualRunDisabledReason: "The print message is sent once a day at 08:30 Bangkok. Use Hiring Booking Messages to retry queued delivery.",
+    confirmationLabel: "Tags the print person in the recruitment group with a link to print the day's paper tests when Hiring messages are on.", routeMethod: "GET" },
+  { key: "hiring_resume_retention", label: "Hiring Résumé Retention", feature: "Hiring",
+    path: "/api/internal/hiring-resume-retention", schedule: "28 20 * * *", cadenceLabel: "Daily 03:28 Bangkok",
+    cadenceMinutes: 1440, expectedBangkokMinute: 3 * 60 + 28, lateAfterMinutes: 90, maxDurationSeconds: 60, manualOnly: false,
+    dangerous: true, confirmationLabel: "Permanently deletes original résumé files past the retention period. Extracted text stays. Does nothing while the Hiring write gate is off.", routeMethod: "GET" },
   { key: "feedback_atom", label: "Atom Lesson Evidence", feature: "Class Feedback",
     path: "/api/internal/feedback-autowriter/atom", schedule: "6,21,36,51 * * * *", cadenceLabel: "Every 15 min",
     cadenceMinutes: 15, lateAfterMinutes: 45, maxDurationSeconds: 750, manualOnly: false, dangerous: false,
@@ -85,24 +114,24 @@ export const CRON_JOBS = [
     maxDurationSeconds: 800, manualOnly: false, dangerous: true,
     confirmationLabel: "Refreshes the current nightly batch and sends due reminders when reminders are live.", routeMethod: "GET" },
   { key: "tutor_sit_ins", label: "Tutor Sit-ins", feature: "Tutor Sit-ins",
-    path: "/api/internal/tutor-sit-ins", schedule: "4,14,24,34,44,54 * * * *", cadenceLabel: "Every 10 min",
-    cadenceMinutes: 10, lateAfterMinutes: 25, maxDurationSeconds: 300, manualOnly: false,
+    path: "/api/internal/tutor-sit-ins", schedule: null, cadenceLabel: "Manual only",
+    cadenceMinutes: null, lateAfterMinutes: 0, maxDurationSeconds: 300, manualOnly: true,
     dangerous: true, confirmationLabel: "Rechecks observations and retries enabled Calendar and email delivery.", routeMethod: "GET" },
   { key: "tutor_sit_ins_digest", label: "Tutor Sit-in Digest", feature: "Tutor Sit-ins",
-    path: "/api/internal/tutor-sit-ins/digest", schedule: "0 1 * * *", cadenceLabel: "Daily 08:00 Bangkok",
-    cadenceMinutes: 1440, expectedBangkokMinute: 480, lateAfterMinutes: 60, maxDurationSeconds: 300, manualOnly: false,
+    path: "/api/internal/tutor-sit-ins/digest", schedule: null, cadenceLabel: "Manual only",
+    cadenceMinutes: null, lateAfterMinutes: 0, maxDurationSeconds: 300, manualOnly: true,
     dangerous: true, confirmationLabel: "Queues heads' daily observations digest and retries enabled delivery.", routeMethod: "GET" },
   { key: "progress_tests_processing", label: "Progress Test Processing", feature: "Progress Tests",
-    path: "/api/internal/progress-tests/process", schedule: "* * * * *", cadenceLabel: "Every minute; recovers document and publication jobs",
-    cadenceMinutes: 1, lateAfterMinutes: 5, maxDurationSeconds: 300, manualOnly: false,
+    path: "/api/internal/progress-tests/process", schedule: "* * * * *", cadenceLabel: transferText.moved,
+    cadenceMinutes: 1, lateAfterMinutes: 5, maxDurationSeconds: 300, manualOnly: true, paused: true, manualRunDisabledReason: transferText.moved,
     dangerous: false, confirmationLabel: null, routeMethod: "GET" },
   { key: "classroom_publish_recovery", label: "Classroom Publish Recovery", feature: "Class Assignments",
     path: "/api/internal/class-assignments/publish-recovery", schedule: "1-56/5 * * * *", cadenceLabel: "Every 5 min; resumes queued room publishing",
-    cadenceMinutes: 5, lateAfterMinutes: 15, maxDurationSeconds: 300, manualOnly: false,
+    cadenceMinutes: 5, lateAfterMinutes: 15, maxDurationSeconds: 800, manualOnly: false,
     dangerous: true, confirmationLabel: "Retries previously requested Wise room publishing with live verification.", routeMethod: "GET" },
   { key: "room_booking", label: "Tutor Room Availability", feature: "Class Assignments",
-    path: "/api/internal/room-booking", schedule: "1,5,9,13,17,21,25,29,33,37,41,45,49,53,57 * * * *", cadenceLabel: "Every 4 min; today and tomorrow, 24 hours",
-    cadenceMinutes: 4, lateAfterMinutes: 10, maxDurationSeconds: 300, manualOnly: false,
+    path: "/api/internal/room-booking", schedule: null, cadenceLabel: "Manual only",
+    cadenceMinutes: null, lateAfterMinutes: 0, maxDurationSeconds: 300, manualOnly: true,
     dangerous: true, confirmationLabel: "Refreshes rooms, releases reservations superseded by Wise classes, and retries tutor notifications.", routeMethod: "GET" },
   {
     key: "classroom_weekend_check",
@@ -158,12 +187,12 @@ export const CRON_JOBS = [
     label: "Sales Dashboard",
     feature: "Sales Dashboard",
     path: "/api/internal/sync-sales-dashboard",
-    schedule: "10,40 * * * *",
-    cadenceLabel: "Every 30 min",
-    cadenceMinutes: 30,
-    lateAfterMinutes: 45,
+    schedule: null,
+    cadenceLabel: "Manual only",
+    cadenceMinutes: null,
+    lateAfterMinutes: 0,
     maxDurationSeconds: 800,
-    manualOnly: false,
+    manualOnly: true,
     dangerous: false,
     confirmationLabel: null,
     routeMethod: "GET",
@@ -201,36 +230,16 @@ export const CRON_JOBS = [
     routeMethod: "GET",
   },
   {
-    key: "competitor_intelligence",
-    label: "Competitor Intelligence",
-    feature: "Market Intelligence",
-    path: "/api/internal/sync-competitor-intelligence",
-    schedule: "28 18 * * 0",
-    cadenceLabel: "Weekly Monday 01:28 Bangkok",
-    cadenceMinutes: 7 * 24 * 60,
-    lateAfterMinutes: 120,
-    maxDurationSeconds: 800,
-    manualOnly: false,
-    dangerous: false,
-    confirmationLabel: null,
-    expectedBangkokWeekday: 1,
-    expectedBangkokMinute: 1 * 60 + 28,
-    routeMethod: "GET",
-  },
-  {
     key: "credit_control",
     label: "Credit Control",
     feature: "Credit Control",
     path: "/api/internal/sync-credit-control",
-    schedule: "20,50 * * * *",
-    cadenceLabel: "Every 30 min",
-    cadenceMinutes: 30,
-    lateAfterMinutes: 45,
-    // Mirrors `export const maxDuration = 800` on the route. Health derivation
-    // uses this value for stuck detection, so a lower number here reports a
-    // legitimate long run as `failing`.
+    schedule: null,
+    cadenceLabel: "Manual only",
+    cadenceMinutes: null,
+    lateAfterMinutes: 0,
     maxDurationSeconds: 800,
-    manualOnly: false,
+    manualOnly: true,
     dangerous: false,
     confirmationLabel: null,
     routeMethod: "GET",
@@ -241,11 +250,11 @@ export const CRON_JOBS = [
     feature: "Progress Tests",
     path: "/api/internal/sync-progress-tests",
     schedule: "25,55 * * * *",
-    cadenceLabel: "Every 30 min",
+    cadenceLabel: transferText.moved,
     cadenceMinutes: 30,
     lateAfterMinutes: 45,
     maxDurationSeconds: 800,
-    manualOnly: false,
+    manualOnly: true, paused: true, manualRunDisabledReason: transferText.moved,
     dangerous: false,
     confirmationLabel: null,
     routeMethod: "GET",
@@ -256,11 +265,11 @@ export const CRON_JOBS = [
     feature: "Progress Tests",
     path: "/api/internal/progress-tests/admin-digest",
     schedule: "35 0 * * *",
-    cadenceLabel: "Daily 07:35 Bangkok",
+    cadenceLabel: transferText.moved,
     cadenceMinutes: 24 * 60,
     lateAfterMinutes: 60,
     maxDurationSeconds: 300,
-    manualOnly: false,
+    manualOnly: true, paused: true, manualRunDisabledReason: transferText.moved,
     dangerous: true,
     confirmationLabel: "Emails today's progress-test digest to admins with Progress Tests access once today's refresh has finished, unless today's digest has already run.",
     expectedBangkokMinute: 7 * 60 + 35,
@@ -507,6 +516,12 @@ export const CRON_JOBS = [
     confirmationLabel: "Fetches the full LINE follower roster, adds contacts for matched followers, and inserts suggested student links for review.",
     routeMethod: "GET",
   },
+  {
+    key: "progress_line_reminders", label: "Progress Check LINE reminders", feature: "LINE Integration",
+    path: "/api/internal/progress-line-reminders", schedule: "*/10 * * * *", cadenceLabel: "Every 10 min; sends after 19:00 Bangkok",
+    cadenceMinutes: 10, lateAfterMinutes: 30, maxDurationSeconds: 60, manualOnly: false, dangerous: true,
+    confirmationLabel: "Sends Progress Check reminders to enabled tutor groups.", routeMethod: "GET",
+  },
 ] as const satisfies readonly CronJobDefinition[];
 
 export const SCHEDULED_CRON_JOBS = CRON_JOBS.filter((job) => !job.manualOnly);
@@ -526,15 +541,14 @@ export function statusRank(status: CronJobStatus): number {
 
 /** Physical cron schedules remain registered; expected work follows feature mode. */
 export function effectiveCronJob(job: CronJobDefinition): CronJobDefinition {
+  if (job.key === "progress_line_reminders" && process.env.PROGRESS_LINE_REMINDERS_ENABLED !== "true") return { ...job, paused: true, cadenceLabel: "LINE Progress Check reminders disabled" };
   if (job.key === "feedback_atom" && process.env.FEEDBACK_ATOM_COLLECTOR_ENABLED !== "true") return { ...job, paused: true, cadenceLabel: "Atom collector disabled" };
   if (isWiseClassroomJob(job.key) && !wiseClassroomAutomationEnabled()) return { ...job, paused: true, cadenceLabel: "Paused by owner" };
   if (job.key.startsWith("feedback_autowriter") && process.env.FEEDBACK_AUTOWRITER_ENABLED !== "true") return { ...job, paused: true, cadenceLabel: "Feedback autowriter disabled" };
   if (job.key.startsWith("tutor_sit_ins") && process.env.TUTOR_SIT_INS_ENABLED !== "true") return { ...job, paused: true, cadenceLabel: "Tutor Sit-ins disabled" };
-  if (job.key === "credit_control" && process.env.TUTOR_SIT_INS_ENABLED === "true") return { ...job, label: "Shared Student Data", requiresSuccessfulRun: true, cadenceMinutes: 30, lateAfterMinutes: 90, cadenceLabel: "Every 30 min — observation source" };
+  if (job.key === "credit_control" && process.env.TUTOR_SIT_INS_ENABLED === "true") return { ...job, label: "Shared Student Data", requiresSuccessfulRun: true };
   if (job.key === "line_credit_digest" && !creditControlActive()) return { ...job, paused: true, cadenceLabel: "Paused while Credit Control is retired" };
-  if (job.key === "progress_tests" && process.env.PROGRESS_TEST_WORKSPACE_ENABLED === "true") return { ...job, requiresSuccessfulRun: true, cadenceMinutes: 30, lateAfterMinutes: 60, cadenceLabel: "Every 30 min — tutor workspace" };
-  if (job.key === "progress_tests") return { ...job, requiresSuccessfulRun: true, cadenceMinutes: 1440, expectedBangkokMinute: 445, lateAfterMinutes: 90, cadenceLabel: "Daily 07:25 Bangkok; recovery 07:55 / 08:25" };
-  if (job.key === "credit_control" && !creditControlActive()) return { ...job, label: "Shared Student Data", feature: "Student Data", requiresSuccessfulRun: true, cadenceMinutes: 1440, expectedBangkokMinute: 380, lateAfterMinutes: 90, cadenceLabel: "Daily 06:20 Bangkok; recovery 06:50 / 07:20" };
+  if (job.key === "credit_control" && !creditControlActive()) return { ...job, label: "Shared Student Data", feature: "Student Data", requiresSuccessfulRun: true };
   return job;
 }
 

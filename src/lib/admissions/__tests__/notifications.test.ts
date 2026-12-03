@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn() }));
+const staffSend = vi.hoisted(() => vi.fn(async () => ({ id: "gmail-1" })));
+const createOutboundEmailSender = vi.hoisted(() => vi.fn(() => ({ sendEmail: staffSend })));
+vi.mock("@/lib/email/outbound", () => ({ createOutboundEmailSender }));
 vi.mock("@/lib/admissions/calendar", () => ({
   getOpenDeadlinesInRange: vi.fn(async () => []),
 }));
@@ -12,9 +15,11 @@ import {
   admissionsCaseMembers,
   admissionsCases,
   admissionsCaseTasks,
+  admissionsCounselors,
   admissionsNotificationLog,
   admissionsNotificationRuns,
   admissionsSelfReportSections,
+  adminUsers,
 } from "@/lib/db/schema";
 import { getOpenDeadlinesInRange } from "@/lib/admissions/calendar";
 import { listAnnouncementsForCase } from "@/lib/admissions/announcements";
@@ -142,6 +147,8 @@ beforeEach(() => {
   }));
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("RESEND_API_KEY", "test-api-key");
+  vi.stubEnv("ADMISSIONS_EMAIL_FROM", "BeGifted Admissions <admissions@notify.example.com>");
+  vi.stubEnv("RESEND_FROM", "");
 });
 
 afterEach(() => {
@@ -172,6 +179,26 @@ describe("sendAdmissionsEmail", () => {
     expect(inserts).toHaveLength(0);
   });
 
+  it.each([
+    ["an enabled admin user", adminUsers],
+    ["an active counselor", admissionsCounselors],
+    ["an active counselor member", admissionsCaseMembers],
+  ])("sends staff mail to %s as admin@ through Gmail, not Resend", async (_who, table) => {
+    const { db, inserts } = makeDb({
+      selects: new Map<unknown, SelectBehavior>([[admissionsNotificationLog, { limit: [] }], [table, { limit: [{ id: "staff-1" }] }]]),
+    });
+
+    const result = await sendAdmissionsEmail({ ...input, dedupeKey: "key-staff" }, db);
+
+    expect(createOutboundEmailSender).toHaveBeenCalledWith("primary", { strictOutcome: true, audience: "staff" });
+    expect(staffSend).toHaveBeenCalledWith(expect.objectContaining({
+      to: "student@example.com", text: "Hello", idempotencyKey: "admissions:key-staff",
+    }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(inserts[0].values).toEqual(expect.objectContaining({ resendEmailId: "gmail-1" }));
+    expect(result.skipped).toBe(false);
+  });
+
   it("sends via Resend and records the log row with the resendEmailId", async () => {
     const { db, inserts } = makeDb({
       selects: new Map([[admissionsNotificationLog, { limit: [] }]]),
@@ -197,16 +224,38 @@ describe("sendAdmissionsEmail", () => {
     expect(result).toEqual({ skipped: false, resendEmailId: "re_123", logId: "id-1" });
   });
 
+  it("sends with an Idempotency-Key derived from the dedupe key", async () => {
+    const { db } = makeDb({
+      selects: new Map([[admissionsNotificationLog, { limit: [] }]]),
+    });
+
+    await sendAdmissionsEmail({ ...input, dedupeKey: "case-1:deadline:2026-10-10" }, db);
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBe("admissions:case-1:deadline:2026-10-10");
+    expect(JSON.parse(init.body as string).from).toBe("BeGifted Admissions <admissions@notify.example.com>");
+  });
+
+  it("falls back to RESEND_FROM, never onboarding@resend.dev", async () => {
+    vi.stubEnv("ADMISSIONS_EMAIL_FROM", "");
+    vi.stubEnv("RESEND_FROM", "BeGifted <no-reply@notify.example.com>");
+    const { db } = makeDb();
+
+    await sendAdmissionsEmail(input, db);
+
+    expect(fetchBody(fetchMock).from).toBe("BeGifted <no-reply@notify.example.com>");
+  });
+
   it("throws when RESEND_API_KEY is not configured (no log row)", async () => {
     vi.stubEnv("RESEND_API_KEY", "");
     const { db, inserts } = makeDb();
 
-    await expect(sendAdmissionsEmail(input, db)).rejects.toThrow(/RESEND_API_KEY/);
+    await expect(sendAdmissionsEmail(input, db)).rejects.toThrow(/RESEND_API_KEY|RESEND_FROM/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(inserts).toHaveLength(0);
   });
 
-  it("throws the provider message on a non-2xx response (no log row)", async () => {
+  it("throws a rejection naming the HTTP status on a non-2xx response (no log row)", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,
       status: 422,
@@ -214,7 +263,7 @@ describe("sendAdmissionsEmail", () => {
     });
     const { db, inserts } = makeDb();
 
-    await expect(sendAdmissionsEmail(input, db)).rejects.toThrow("Invalid from address");
+    await expect(sendAdmissionsEmail(input, db)).rejects.toThrow(/HTTP 422/);
     expect(inserts).toHaveLength(0);
   });
 });

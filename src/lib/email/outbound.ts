@@ -1,5 +1,5 @@
+import { createResendSender } from "@/lib/email/resend";
 import {
-  createAppsScriptScheduleEmailSender,
   ScheduleEmailRejection,
   type ScheduleEmailSender,
   type ScheduleEmailSenderKey,
@@ -7,30 +7,27 @@ import {
 } from "@/lib/classrooms/schedule-email";
 
 /**
- * Which transport carries BGScheduler's outbound email.
- *
- * - `apps_script` (default): the Apps Script MailApp relay. It runs on a
- *   consumer Gmail account with a ~100 recipients/day quota, shared with every
- *   other script on that account.
- * - `gmail`: the Gmail API as the Workspace mailbox admin@begiftededucation.com
- *   (~2,000/day), using the grant the nightly feedback reminders already use.
- *   App mail and the reminders share that mailbox's daily quota.
- *
- * Read whenever a caller builds its sender (every job run), so setting
- * `OUTBOUND_EMAIL_TRANSPORT` to anything other than `gmail` is the kill switch.
+ * The relay setting that the remaining Apps Script callers (post-class feedback sender key, classroom backup-relay
+ * config checks) still read. It does not pick the sender for `createOutboundEmailSender`, which is fixed per audience.
  */
-export type OutboundEmailTransport = "apps_script" | "gmail";
+export type OutboundEmailTransport = "apps_script" | "gmail" | "resend";
+/**
+ * Who reads the mail. `staff` and `candidate` always leave from the Workspace mailbox admin@begiftededucation.com;
+ * `teacher` (the default) always leaves from Resend.
+ */
+export type OutboundEmailAudience = "staff" | "teacher" | "candidate";
 
 export interface OutboundEmailEnvironment {
   readonly [name: string]: string | undefined;
 }
 
 export function outboundEmailTransport(env: OutboundEmailEnvironment = process.env): OutboundEmailTransport {
-  return env.OUTBOUND_EMAIL_TRANSPORT?.trim().toLowerCase() === "gmail" ? "gmail" : "apps_script";
+  const value = env.OUTBOUND_EMAIL_TRANSPORT?.trim().toLowerCase();
+  return value === "gmail" || value === "resend" ? value : "apps_script";
 }
 
 /**
- * The Apps Script relay a sender key actually lands on. Under `gmail` both
+ * The Apps Script relay a sender key actually lands on. Under `gmail` or `resend` both
  * keys fall back to the primary relay, so configuration checks for a key must
  * look at that relay's env, not the key's own.
  */
@@ -38,7 +35,7 @@ export function outboundRelayKey(
   senderKey: ScheduleEmailSenderKey,
   env: OutboundEmailEnvironment = process.env,
 ): ScheduleEmailSenderKey {
-  return outboundEmailTransport(env) === "gmail" ? "primary" : senderKey;
+  return outboundEmailTransport(env) === "apps_script" ? senderKey : "primary";
 }
 
 /** Gmail permanently rejects CR/LF in a subject; the relay never did. */
@@ -53,7 +50,7 @@ function gmailSafeInput(input: ScheduleEmailSendInput): ScheduleEmailSendInput {
  * pg/OAuth credential stack out of callers that never take this path.
  * Throws a ScheduleEmailRejection when Gmail cannot be used at all.
  */
-async function loadWorkspaceGmailSender(env: OutboundEmailEnvironment): Promise<ScheduleEmailSender> {
+async function loadWorkspaceGmailSender(headers: { senderName: string; replyTo: string }): Promise<ScheduleEmailSender> {
   try {
     const [{ createGmailSender }, { feedbackGmailAccessToken }, { feedbackEmailConfiguration }] = await Promise.all([
       import("@/lib/post-class-feedback/gmail"),
@@ -64,10 +61,7 @@ async function loadWorkspaceGmailSender(env: OutboundEmailEnvironment): Promise<
     if (!config.available || !config.configured || !config.trusted) {
       throw new ScheduleEmailRejection("The Workspace Gmail sender is not available in this environment.");
     }
-    return createGmailSender((force) => feedbackGmailAccessToken(force), undefined, {
-      senderName: env.SCHEDULE_EMAIL_SENDER_NAME?.trim() || "BeGifted",
-      replyTo: env.SCHEDULE_EMAIL_REPLY_TO?.trim() || "kevhsh7@gmail.com",
-    });
+    return createGmailSender((force) => feedbackGmailAccessToken(force), undefined, headers);
   } catch (error) {
     if (error instanceof ScheduleEmailRejection) throw error;
     throw new ScheduleEmailRejection("The Workspace Gmail sender could not be loaded.");
@@ -75,47 +69,24 @@ async function loadWorkspaceGmailSender(env: OutboundEmailEnvironment): Promise<
 }
 
 /**
- * Gmail first; any rejection known to precede acceptance (unconfigured or
- * preview environment, reconnect needed, token renewal down, daily limit)
- * retries once through the Apps Script primary relay with the same input and
- * idempotency key. An uncertain Gmail outcome is rethrown, never resent.
- */
-function createWorkspaceGmailSender(
-  env: OutboundEmailEnvironment,
-  relay: ScheduleEmailSender,
-): ScheduleEmailSender {
-  return {
-    async sendEmail(input) {
-      try {
-        const gmail = await loadWorkspaceGmailSender(env);
-        return await gmail.sendEmail(gmailSafeInput(input));
-      } catch (error) {
-        if (!(error instanceof ScheduleEmailRejection)) throw error;
-        // Log only the rejection message: provider errors are pre-acceptance
-        // and carry no message content.
-        console.error(`Gmail rejected outbound email before acceptance; using the Apps Script relay: ${error.message}`);
-        return relay.sendEmail(input);
-      }
-    },
-  };
-}
-
-/**
- * The one factory every outbound email path should use instead of
- * `createAppsScriptScheduleEmailSender`.
- *
- * Under `gmail`, `primary` is the Workspace mailbox with a per-message relay
- * fallback, and `backup` is the Apps Script primary relay, so the existing
- * failover paths (tutor schedule quota failover, post-class retry attempts)
- * keep working. Gmail's own outcomes are strict: pre-acceptance failures throw
- * `ScheduleEmailRejection`, uncertain outcomes a plain `Error`.
+ * Staff and candidate mail always leave as admin@begiftededucation.com through Workspace Gmail, with no other
+ * provider: a rejection fails the send rather than changing the sender (owner rule, 26 Nov 2026).
+ * Tutor mail always uses the approved Resend identity with no other provider.
  */
 export function createOutboundEmailSender(
-  senderKey: ScheduleEmailSenderKey = "primary",
-  options: { strictOutcome?: boolean } = {},
+  _senderKey: ScheduleEmailSenderKey = "primary",
+  options: { strictOutcome?: boolean; audience?: OutboundEmailAudience } = {},
   env: OutboundEmailEnvironment = process.env,
 ): ScheduleEmailSender {
-  const relay = createAppsScriptScheduleEmailSender(outboundRelayKey(senderKey, env), options);
-  if (outboundEmailTransport(env) !== "gmail" || senderKey === "backup") return relay;
-  return createWorkspaceGmailSender(env, relay);
+  const { audience = "teacher" } = options;
+  if (audience === "teacher") {
+    return createResendSender(env, { from: "BeGifted <no-reply@notify.begiftededucation.com>",
+      replyTo: env.RESEND_REPLY_TO?.trim() || "admin@begiftededucation.com" });
+  }
+  return {
+    async sendEmail(input) {
+      const gmail = await loadWorkspaceGmailSender({ senderName: "BeGifted Education", replyTo: "admin@begiftededucation.com" });
+      return gmail.sendEmail(gmailSafeInput(input));
+    },
+  };
 }

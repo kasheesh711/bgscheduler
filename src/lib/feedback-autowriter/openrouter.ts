@@ -18,6 +18,10 @@ export interface OpenRouterUsage {
   costUsd: number | null;
 }
 
+export type OpenRouterContentPart =
+  | { type: "text"; text: string }
+  | { type: "file"; file: { filename: string; file_data: string } };
+
 export type OpenRouterCallResult =
   | {
     ok: true;
@@ -140,10 +144,14 @@ export async function callOpenRouter(input: {
   apiKey: string;
   model: string;
   provider: OpenRouterProviderPreferences;
-  messages: Array<{ role: "system" | "user"; content: string }>;
+  messages: Array<{ role: "system" | "user"; content: string | OpenRouterContentPart[] }>;
+  /** OpenRouter plugins, such as the PDF file parser. */
+  plugins?: object[];
+  /** How the call is named in OpenRouter's activity list. */
+  title?: string;
   schemaName: string;
   schema: object;
-  effort: "max" | "high" | "medium" | "low";
+  effort: "max" | "high" | "medium" | "low" | "none";
   maxTokens: number;
   timeoutMs: number;
   fetchImpl?: typeof fetch;
@@ -157,12 +165,13 @@ export async function callOpenRouter(input: {
       headers: {
         Authorization: `Bearer ${input.apiKey}`,
         "Content-Type": "application/json",
-        "X-Title": "BGScheduler feedback autowriter",
+        "X-Title": input.title ?? "BGScheduler feedback autowriter",
       },
       body: JSON.stringify({
         model: input.model,
         provider: input.provider,
         messages: input.messages,
+        ...(input.plugins ? { plugins: input.plugins } : {}),
         reasoning: { effort: input.effort },
         max_tokens: input.maxTokens,
         response_format: {
@@ -245,6 +254,15 @@ export async function callOpenRouter(input: {
 /** A rate limit: OpenRouter's own (HTTP 429), or the model's upstream one (HTTP 200 with code 429 in the body). */
 export function isRateLimited(call: OpenRouterCallResult): call is OpenRouterCallFailure {
   return !call.ok && call.httpStatus === 429;
+}
+
+/**
+ * Our key or account has no credit left: HTTP 402 (account balance), or HTTP 403 "Key limit exceeded" (the key's own
+ * spending limit; 11 Oct 2026, both writers and the judges). Every class fails the same way until someone tops up.
+ * Any other 403 (a moderation refusal) is the model's answer to this lesson, not an outage.
+ */
+export function isCreditExhausted(call: Pick<OpenRouterCallFailure, "httpStatus" | "error">): boolean {
+  return call.httpStatus === 402 || (call.httpStatus === 403 && /key limit exceeded|insufficient credits?|requires more credits/iu.test(call.error));
 }
 
 /**

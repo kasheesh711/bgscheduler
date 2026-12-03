@@ -22,7 +22,7 @@ import {
   type ScheduleEmailSender,
   type ScheduleEmailSenderKey,
 } from "@/lib/classrooms/schedule-email";
-import { createOutboundEmailSender } from "@/lib/email/outbound";
+import { createOutboundEmailSender, outboundEmailTransport } from "@/lib/email/outbound";
 import { getDb, type Database } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
 import { WISE_LEARN_ORIGIN, wiseSessionLink } from "@/lib/wise/links";
@@ -35,6 +35,7 @@ import {
 import { PostClassValidationError } from "./errors";
 import { POST_CLASS_MIN_COMBINED_CHARACTERS } from "./policy";
 import { withPostClassTransaction } from "./transaction";
+import { attemptDeductionReportDelivery } from "./deduction-report";
 
 type ReminderKind = "tutor_day_after" | "tutor_deadline";
 
@@ -47,6 +48,8 @@ const WORKSPACE_URL = "https://bgscheduler.vercel.app/post-class-feedback";
 export interface PostClassNotificationSenders {
   primary: ScheduleEmailSender;
   backup: ScheduleEmailSender;
+  /** Sender for staff mail (the admin digest); falls back to the key's sender when absent. */
+  staff?: ScheduleEmailSender;
 }
 
 export interface PostClassReminderResult {
@@ -177,6 +180,13 @@ export function postClassRemindersEnabledForState(input: {
 }
 
 export function postClassSenderKeyForAttempt(attemptNumber: number): ScheduleEmailSenderKey {
+  // Under gmail/resend "backup" is a different provider path (resend: the Gmail
+  // chain; gmail: the relay), and any error, including an uncertain one,
+  // schedules a retry. Moving an uncertain attempt to another provider could
+  // double-send a tutor, so every attempt stays on "primary" with the same
+  // idempotency key; the chain already falls back internally on definite
+  // rejections.
+  if (outboundEmailTransport() !== "apps_script") return "primary";
   return attemptNumber === 1 ? "primary" : "backup";
 }
 
@@ -193,6 +203,8 @@ function defaultSenders(): PostClassNotificationSenders {
   return {
     primary: createOutboundEmailSender("primary"),
     backup: createOutboundEmailSender("backup"),
+    // The admin digest is staff mail, so it leaves from admin@; tutor reminders keep the tutor sender.
+    staff: createOutboundEmailSender("primary", { audience: "staff" }),
   };
 }
 
@@ -861,6 +873,7 @@ async function attemptDelivery(
     .where(eq(schema.postClassNotificationDeliveries.id, deliveryId))
     .limit(1);
   if (!loaded || loaded.delivery.status === "sent" || loaded.delivery.status === "cancelled") return "skipped";
+  if (loaded.run.kind === "deduction_report") return attemptDeductionReportDelivery(deliveryId, db, undefined, now);
   if (loaded.delivery.attemptCount >= MAX_ATTEMPTS && loaded.delivery.status !== "sending") return "skipped";
 
   let content: {
@@ -943,7 +956,7 @@ async function attemptDelivery(
 
   const attemptNumber = claimed.attemptCount;
   const senderKey = postClassSenderKeyForAttempt(attemptNumber);
-  const sender = senders[senderKey];
+  const sender = (loaded.run.kind === "admin_digest" && senders.staff) || senders[senderKey];
   const [createdAttempt] = await db.insert(schema.postClassNotificationAttempts).values({
     deliveryId,
     attemptNumber,

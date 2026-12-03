@@ -1,12 +1,13 @@
+import { LEARNING_PLANS_ROUTE } from "@/lib/learning-plans/access-policy";
+
 export type NavSectionId =
   | "scheduling-tutors"
   | "student-lifecycle"
   | "finance-revenue"
-  | "market-intelligence"
-  | "research-reference"
   | "data-audit";
 
 export type NavToolId =
+  | "hiring"
   | "tutor-sit-ins"
   | "tutor-attendance"
   | "scheduler"
@@ -32,8 +33,6 @@ export type NavToolId =
   | "unearned-revenue"
   | "credit-control"
   | "payroll"
-  | "competitor-intelligence"
-  | "us-universities"
   | "wise-activity"
   | "data-health";
 
@@ -81,16 +80,6 @@ export const NAV_SECTIONS: NavSection[] = [
     description: "Sales, deferred revenue, prepaid credit follow-up, and payroll reconciliation.",
   },
   {
-    id: "market-intelligence",
-    label: "Market Intelligence",
-    description: "Competitor activity, SEO visibility, offers, and response workflow.",
-  },
-  {
-    id: "research-reference",
-    label: "Research & Reference",
-    description: "External datasets for advising — US university research and statistics.",
-  },
-  {
     id: "data-audit",
     label: "Data & Audit",
     description: "Wise audit trails, sync health, and data-quality control.",
@@ -98,6 +87,7 @@ export const NAV_SECTIONS: NavSection[] = [
 ];
 
 export const NAV_TOOLS: NavTool[] = [
+  { id: "hiring", href: "/hiring", label: "Hiring", description: "Tutor applications, screening, and onsite assessments.", section: "scheduling-tutors" },
   { id: "tutor-sit-ins", href: "/tutor-sit-ins", label: "Tutor Sit-ins", description: "Quarterly observations, rubric reports, and family communication.", section: "scheduling-tutors" },
   {
     id: "tutor-attendance", href: "/tutor-attendance", label: "Office Attendance",
@@ -273,20 +263,6 @@ export const NAV_TOOLS: NavTool[] = [
     badgeKey: "payroll",
   },
   {
-    id: "competitor-intelligence",
-    href: "/competitor-intelligence",
-    label: "Competitor BI",
-    description: "Track competitor activity, search visibility, offers, and response tasks.",
-    section: "market-intelligence",
-  },
-  {
-    id: "us-universities",
-    href: "/us-universities",
-    label: "US Universities",
-    description: "Research & compare US 4-year universities (IPEDS): admissions, cost, outcomes.",
-    section: "research-reference",
-  },
-  {
     id: "wise-activity",
     href: "/wise-activity",
     label: "Wise Audit",
@@ -335,6 +311,42 @@ export function visibleSections(allowedPages: string[] | null): Array<NavSection
     ...section,
     tools: sectionTools(section.id, allowedPages),
   })).filter((section) => section.tools.length > 0);
+}
+
+export function navigationAccess(allowedPages: string[] | null, grants: {
+  postClassFeedbackAccess: boolean;
+  unearnedRevenueAccess: boolean;
+  learningPlansAccess: boolean;
+  attendanceAccess: boolean;
+  sitInAccess: boolean;
+  classCaptureAccess: boolean;
+  creditControlEnabled: boolean;
+}) {
+  const financeAllowedPages = allowedPages && [
+    ...allowedPages,
+    ...(grants.postClassFeedbackAccess && !allowedPages.includes("/post-class-feedback") ? ["/post-class-feedback"] : []),
+    ...(grants.unearnedRevenueAccess && !allowedPages.includes("/unearned-revenue") ? ["/unearned-revenue"] : []),
+  ];
+  const scopedTools = [
+    [LEARNING_PLANS_ROUTE, grants.learningPlansAccess],
+    ["/tutor-attendance", grants.attendanceAccess],
+    ["/tutor-sit-ins", grants.sitInAccess],
+    ["/class-capture", grants.classCaptureAccess],
+  ] as const;
+  const visibleAllowedPages = financeAllowedPages && [
+    ...financeAllowedPages.filter((page) => !scopedTools.some(([href]) => href === page)),
+    ...scopedTools.flatMap(([href, allowed]) => allowed ? [href] : []),
+  ];
+  const sections = visibleSections(visibleAllowedPages).map((section) => ({
+    ...section,
+    tools: section.tools.filter((tool) =>
+      (grants.creditControlEnabled || tool.id !== "credit-control") &&
+      (grants.attendanceAccess || tool.id !== "tutor-attendance") &&
+      (grants.sitInAccess || tool.id !== "tutor-sit-ins") &&
+      (grants.classCaptureAccess || tool.id !== "class-capture") &&
+      (grants.unearnedRevenueAccess || tool.id !== "unearned-revenue")),
+  })).filter((section) => section.tools.length > 0);
+  return { financeAllowedPages, visibleAllowedPages, sections };
 }
 
 export function activeSection(pathname: string, allowedPages: string[] | null): NavSectionId | null {

@@ -1,5 +1,4 @@
 import { isPreviewEnvironment } from "@/lib/preview-policy";
-import { rosterWriterArm } from "./roster";
 import type { ModelArm, OpenRouterProviderPreferences } from "./types";
 
 type AutowriterEnvironment = Record<string, string | undefined>;
@@ -33,6 +32,16 @@ export function autowriterTranscriptsEnabled(env: AutowriterEnvironment = proces
  */
 export function autowriterTranscriptFirst(env: AutowriterEnvironment = process.env): boolean {
   return env.FEEDBACK_AUTOWRITER_TRANSCRIPT_FIRST === "true";
+}
+
+/**
+ * English lessons from Zoom's captions (owner decision, 12 Oct 2026: "Cut Soniox for English"): a transcript-pass
+ * class whose Zoom captions, Wise summary and this tutor's recent Soniox transcripts of the class are all English,
+ * and whose captions name only the tutor and the student, is written from Zoom's own captions — no Soniox job.
+ * Everything else goes to Soniox as before. Only the exact string `true` enables it; it acts only inside the transcript pass.
+ */
+export function autowriterZoomEnglish(env: AutowriterEnvironment = process.env): boolean {
+  return env.FEEDBACK_AUTOWRITER_ZOOM_ENGLISH === "true";
 }
 
 export function sonioxApiKey(env: AutowriterEnvironment = process.env): string | null {
@@ -101,19 +110,18 @@ const OPENAI_ZDR_ROUTE: OpenRouterProviderPreferences = {
  * Every route has zero data retention, so a summary or transcript never
  * reaches a retaining host, whichever model handles it.
  *
- * Writer: GPT-6.1 Sol, reasoning `low` (owner decision, 30 Sep). In a blind
- * comparison on 11 classes (same Soniox transcripts, v4 rules) 82% of Sol-low
- * drafts needed no real fix (0 critical, 0.9 real errors per 100 claims), vs
- * Luna 64% and GLM 30% (4.1 per 100). ≈ $0.04 per draft, ~6 s per call.
- * Fallback writer: GPT-6 Luna, reasoning `max`, on the same route.
+ * Writer: GPT-6.1 Terra, reasoning `low` (owner decision, 28 Oct).
+ * Fallback writer: GPT-6 Luna, reasoning `max`, on the same zero-retention route.
  * Judge: GLM 5.3 Flash pinned to Together. It has no effort of its own here: it runs at every effort in
  * `AUTOWRITER_JUDGE_EFFORTS` (v5). v4 (30 Sep) had moved it from `medium` to `high`: at `medium` it passed a draft
  * that gave another student's words to ours after ~100 reasoning tokens.
  */
 export const AUTOWRITER_MODELS = {
   writer: {
-    arm: "sol", model: "openai/gpt-6.1-sol", provider: OPENAI_ZDR_ROUTE, effort: "low",
-    expectModel: "openai/gpt-6.1-sol",
+    arm: "terra", model: "openai/gpt-6.1-terra",
+    // OpenRouter automatic routing misses Terra's current ZDR endpoint; this exact route is verified.
+    provider: { ...OPENAI_ZDR_ROUTE, order: ["azure/eu"], allow_fallbacks: false }, effort: "low",
+    expectProvider: "Azure", expectModel: "openai/gpt-6.1-terra",
   },
   fallbackWriter: {
     arm: "luna", model: "openai/gpt-6-luna", provider: OPENAI_ZDR_ROUTE, effort: "max",
@@ -131,7 +139,10 @@ export const AUTOWRITER_MODELS = {
  */
 export const AUTOWRITER_JUDGE_EFFORTS = ["medium", "high"] as const satisfies ReadonlyArray<AutowriterModelConfig["effort"]>;
 
-/** A writer call's time-out: Sol answers in ~6 s; the Luna fallback at reasoning `max` can take minutes. */
+/**
+ * A writer call's time-out: Sol answers in ~6 s; Luna at reasoning `max` can take minutes (p90 129 s on transcripts,
+ * 1–12 Oct). A writer that uses all of it hands the class to the next writer in the same run (`runWritingPipeline`).
+ */
 export const AUTOWRITER_WRITER_TIMEOUT_MS = 180_000;
 /**
  * A judge call's time-out, by what the draft is judged against (owner decision, 30 Sep). A summary is short; on
@@ -166,7 +177,8 @@ export const AUTOWRITER_RATE_LIMIT_RETRY_MAX_TOTAL_WAIT_MS = 45_000;
  * autowriter itself only uses `AUTOWRITER_MODELS`.
  */
 export const AUTOWRITER_WRITER_BY_ARM: Record<ModelArm, AutowriterModelConfig> = {
-  sol: AUTOWRITER_MODELS.writer,
+  terra: AUTOWRITER_MODELS.writer,
+  sol: { arm: "sol", model: "openai/gpt-6.1-sol", provider: OPENAI_ZDR_ROUTE, effort: "low", expectModel: "openai/gpt-6.1-sol" },
   luna: AUTOWRITER_MODELS.fallbackWriter,
   glm: {
     arm: "glm", model: "z-ai/glm-5.3-flash", provider: GLM_ZDR_ROUTE, effort: "max",
@@ -174,15 +186,10 @@ export const AUTOWRITER_WRITER_BY_ARM: Record<ModelArm, AutowriterModelConfig> =
   },
 };
 
-/**
- * The writers a tutor's class is drafted with, in order (owner decision, 2 Oct): Sol then the Luna fallback, or — for
- * the tutors whose roster entries say `writer: "luna"` (the 13 added that day) — Luna first and Sol as their fallback.
- * Keyed by the canonical tutor key, so both of a tutor's Wise accounts write the same way.
- */
-export function writersFor(canonicalTutorKey: string | null | undefined): AutowriterModelConfig[] {
-  return rosterWriterArm(canonicalTutorKey) === "luna"
-    ? [AUTOWRITER_MODELS.fallbackWriter, AUTOWRITER_MODELS.writer]
-    : [AUTOWRITER_MODELS.writer, AUTOWRITER_MODELS.fallbackWriter];
+/** Every tutor uses Terra first; keep the existing Luna fallback. */
+export function writersFor(_canonicalTutorKey: string | null | undefined): AutowriterModelConfig[] {
+  void _canonicalTutorKey;
+  return [AUTOWRITER_MODELS.writer, AUTOWRITER_MODELS.fallbackWriter];
 }
 
 /** A session with no summary yet is retried this often … */
@@ -191,9 +198,9 @@ export const AUTOWRITER_RETRY_DELAY_MS = 10 * 60 * 1000;
 export const AUTOWRITER_NO_SUMMARY_ALERT_MS = 3 * 60 * 60 * 1000;
 /**
  * A POST is only claimed when at least this much function time remains: the
- * POST phase's worst case is ~220 s (POST 60 s, pause 3 s, two 45 s reads,
+ * POST phase's worst case is ~220 s (POST 60 s, pause 3 s, three 45 s reads,
  * event polling bounded by the remaining time). Checked twice: before the
- * three pre-POST Wise reads (up to 45 s each — none is made for a POST that
+ * four pre-POST Wise reads (up to 45 s each — none is made for a POST that
  * could not be claimed) and again right before the claim.
  */
 export const AUTOWRITER_MIN_POST_BUDGET_MS = 240_000;
@@ -229,6 +236,12 @@ export const AUTOWRITER_WISE_READ_TIMEOUT_MS = 45_000;
  * case no longer posts in the same run either: 260 − 45 = 215 s are left after one such call, 170 s after two (the
  * writer, then the judges). Its draft is kept on the row, but only a transcript draft is posted as stored: the next
  * run writes a summary again.
+ * A writer that times out hands the class to the next writer (if any), whose call (rate-limit retries included) must
+ * end the judges' full time-out plus 5 s before the deadline − 45 s, and which is not called with less than 30 s: so
+ * the judges still start with their full time-out. After Luna's 180 s time-out on a transcript Sol has
+ * 560 − 180 − 45 − 240 − 5 = 90 s, less what the reads took (it answers in ~10 s). The POST still fits in the same run
+ * when the reads, Sol and the judges take under 140 s together (560 − 180 − 240); otherwise the draft is kept and the
+ * next run posts it, as above.
  */
 export const AUTOWRITER_SWEEP_MIN_REMAINING_MS = 560_000;
 /**
@@ -269,6 +282,26 @@ export const AUTOWRITER_ZOOM_TRANSCRIPT_WAIT_MS = 20 * 60 * 1000;
  * next backstop sweep (~every 15 min) is the next look, so the last look can land up to ~35 min after submit.
  */
 export const AUTOWRITER_ZOOM_TRANSCRIPT_RECHECK_MS = 5 * 60 * 1000;
+/**
+ * English lessons from Zoom's captions: the most Thai (share of Thai among Thai + Latin letters) Zoom's captions,
+ * Wise's summary and each of the class's recent Soniox transcripts may be. Zoom captions a whole lesson in one
+ * language, so its captions are 0.00 or ≥ 0.99 Thai (86 cached classes with captions); the class's Soniox transcripts carry the
+ * real mix, and under 0.03 is a few Thai words (greetings, names), not Thai teaching.
+ */
+export const AUTOWRITER_ZOOM_ENGLISH_MAX_THAI_SHARE = 0.03;
+/** A pair is labelled Thai when the median Thai share of its Soniox transcripts is at least this (owner rule, 12 Oct: under it Thai is the minority, the lesson bilingual). */
+export const AUTOWRITER_PAIR_THAI_MIN_MEDIAN_SHARE = 0.3;
+/**
+ * … over the class's Soniox transcripts of this long before (at least one): a class written from Zoom's captions for
+ * this long has no recent Soniox transcript and goes to Soniox once again, which re-checks its language.
+ */
+export const AUTOWRITER_ZOOM_ENGLISH_HISTORY_MS = 30 * 24 * 60 * 60 * 1000;
+/**
+ * … and Zoom's captions must run to at least this share of Wise's recording length (when Wise gives one): captions
+ * that stop early leave the rest of the lesson out. The last caption ended at ≥ 99.5% of the recording on all 32
+ * cached English-captioned classes with a length.
+ */
+export const AUTOWRITER_ZOOM_ENGLISH_MIN_CAPTION_COVERAGE = 0.9;
 /** A Soniox job still queued or processing this long after it was submitted is abandoned (deleted, counted as an error). */
 export const AUTOWRITER_TRANSCRIBE_TIMEOUT_MS = 60 * 60 * 1000;
 export const AUTOWRITER_TRANSCRIBE_POLL_MS = 10_000;
@@ -295,7 +328,9 @@ export const AUTOWRITER_TRANSCRIPT_FIRST_FALLBACK_MS = 3 * 60 * 60 * 1000;
  * deadline. Only the writer's failures count (owner decision, 30 Sep): a judge failure just retries. The count starts
  * again when a run ends in a judge failure or with a stored draft — not whenever a writer delivers one: a run in
  * which a judge rejects Sol's draft and the Luna fallback then fails is a writer failure and counts (owner decision,
- * 30 Sep 17:00). Wise and Soniox errors are counted apart.
+ * 30 Sep 17:00). Wise and Soniox errors are counted apart. A writer's time-out goes on to the next writer in the same
+ * run (12 Oct): the run counts as that time-out when the next writer's draft does not pass or it fails too, and ends
+ * as a judge failure (the count starts again) when the judges fail on that draft.
  */
 export const AUTOWRITER_MAX_WRITER_ERRORS = 3;
 /**

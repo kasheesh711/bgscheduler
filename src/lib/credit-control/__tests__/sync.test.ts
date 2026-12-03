@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
-import type { WiseClient } from "@/lib/wise/client";
+import { WiseApiError, type WiseClient } from "@/lib/wise/client";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { getTableColumns } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { neon } from "@neondatabase/serverless";
+vi.mock("@neondatabase/serverless", () => ({ neon: vi.fn(() => vi.fn()) }));
+import { z } from "zod";
 import {
   fetchCreditSessions,
   fetchCreditStudents,
@@ -107,12 +113,16 @@ function makeDbMock(options: {
   selectRows?: Map<unknown, unknown[]>;
   /** Tables whose `select()` rejects, for the prior-snapshot failure paths. */
   failSelectTables?: unknown[];
+  anchorRows?: unknown[];
+  anchorReadError?: boolean;
+  insertWait?: (table: unknown, rows: unknown[]) => Promise<unknown>;
 } = {}): { db: Database; events: DbEvent[] } {
   const events: DbEvent[] = [];
   const snapshotId = options.snapshotId ?? "snapshot-1";
   let sessionChunkIndex = 0;
 
   const db = {
+    execute: vi.fn(async()=>{if(options.anchorReadError)throw new Error('Anchor read failed');return {rows:options.anchorRows??[]};}),
     select: vi.fn(() => {
       let source: unknown;
       const chain = {
@@ -160,7 +170,7 @@ function makeDbMock(options: {
           }
         }
 
-        return Promise.resolve([]);
+        return options.insertWait?.(table, rows) ?? Promise.resolve([]);
       }),
     })),
     update: vi.fn((table: unknown) => ({
@@ -210,11 +220,20 @@ describe("runCreditControlSync", () => {
     vi.mocked(fetchSessionTeacherFeedback).mockResolvedValue("");
   });
 
-  // 500 rows x 22 columns on credit_control_sessions is ~11k bind parameters,
-  // well inside the 65,535 Postgres allows, so the ceiling stays safe.
-  it("uses 500-row chunks for credit-control inserts", () => {
-    expect(CREDIT_CONTROL_INSERT_CHUNK_SIZE).toBe(500);
-    expect(CREDIT_CONTROL_INSERT_CHUNK_SIZE * 22).toBeLessThan(65_535);
+  it("limits future source classes to 30 days while keeping 120 past days and correct snapshot metadata", async () => {
+    const now = new Date("2026-10-10T06:00:00Z"), { db, events } = makeDbMock();
+    expect((await runCreditControlSync(db, fakeClient(), "institute-1", now, { syncRunId: "run-1" })).success).toBe(true);
+    expect(fetchCreditSessions).toHaveBeenCalledWith(expect.anything(), "institute-1", "PAST", new Date(+now - 120 * 86_400_000), now);
+    expect(fetchCreditSessions).toHaveBeenCalledWith(expect.anything(), "institute-1", "FUTURE", now, new Date(+now + 30 * 86_400_000));
+    const snapshot = events.find((event): event is InsertEvent => event.type === "insert" && event.table === schema.creditControlSnapshots);
+    expect(snapshot?.rows[0]).toMatchObject({ metadata: { pastWindowDays: 120, futureWindowDays: 30 } });
+  });
+
+  it("keeps every snapshot-table insert below the PostgreSQL parameter limit", () => {
+    expect(CREDIT_CONTROL_INSERT_CHUNK_SIZE).toBe(2_000);
+    for (const table of [schema.creditControlStudents, schema.creditControlPackages, schema.creditControlSessions, schema.creditControlCreditHistory]) {
+      expect(CREDIT_CONTROL_INSERT_CHUNK_SIZE * Object.keys(getTableColumns(table)).length).toBeLessThan(65_535);
+    }
   });
 
   it.each(["timeout", "upstream failure"])("retains the prior snapshot after a daily credit-fetch %s", async kind => {
@@ -230,6 +249,56 @@ describe("runCreditControlSync", () => {
     expect(result.success).toBe(false);
     expect(events.some(event => event.table === schema.creditControlSnapshots)).toBe(false);
     expect(latestUpdate(events, "failed")).toBeDefined();
+  });
+
+  it("records every failed pair and actual calls without private error payloads", async () => {
+    const { db, events } = makeDbMock();
+    const student = makeStudent();
+    student.classrooms = Array.from({ length: 5 }, (_, i) => ({ _id: `class-${i + 1}`, name: "Math Package", subject: "Math" }));
+    vi.mocked(fetchCreditStudents).mockResolvedValue([student]);
+    const invalid = z.object({ credit: z.number() }).safeParse({ credit: "secret-body" });
+    if (invalid.success) throw new Error("Fixture must reject invalid credit.");
+    const errors = [new WiseApiError(429, "secret-body", "https://private.invalid/?key=secret-key", 60000), invalid.error,
+      new Error("secret-body https://private.invalid/?key=secret-key"), new DOMException("secret-body", "TimeoutError"), new DOMException("secret-body", "AbortError")];
+    vi.mocked(fetchSessionCredits).mockImplementation(async (_client, _institute, classId) => { throw errors[Number(classId.slice(-1)) - 1]; });
+    const client = fakeClient();
+    vi.mocked(client.getStats).mockReturnValue({ requests: 42, byPath: { "/institutes/{id}/classes/{id}/students/{id}/sessionCredits": 42 } });
+    const result = await runCreditControlSync(db, client, "institute-1", new Date("2026-09-11T00:00:00Z"), { syncRunId: "run-1", requireComplete: true });
+    expect(result.success).toBe(false);
+    expect(result.errorSummary).toContain("5 credit fetches failed");
+    expect(events.some(event => event.table === schema.creditControlSnapshots)).toBe(false);
+    const update = latestUpdate(events, "failed")!;
+    const query = new PgDialect().sqlToQuery(update.setValue.metadata as Parameters<PgDialect["sqlToQuery"]>[0]);
+    const metadata = JSON.parse(query.params[0] as string);
+    expect(metadata.wiseCallCount).toBe(42);
+    expect(metadata.wiseTopPaths).toEqual({ "/institutes/{id}/classes/{id}/students/{id}/sessionCredits": 42 });
+    expect(metadata.failedCreditPairs).toBe(5);
+    expect(metadata.failedPairs).toHaveLength(5);
+    expect(metadata.failedPairs.map((row: { wiseClassId: string }) => row.wiseClassId).sort()).toEqual(student.classrooms.map(row => row._id).sort());
+    expect(metadata.failedPairs.every((row: { wiseStudentId: string }) => row.wiseStudentId === student._id)).toBe(true);
+    expect(metadata.failedPairs.find((row: { wiseClassId: string }) => row.wiseClassId === "class-1")).toMatchObject({ reason: "http", status: 429, retryAfterMs: 60000 });
+    expect(metadata.failedPairs.find((row: { wiseClassId: string }) => row.wiseClassId === "class-2")).toMatchObject({ reason: "invalid_response", validationIssues: [{ code: "invalid_type", path: "credit" }] });
+    expect(metadata.failedPairs.filter((row: { reason: string }) => row.reason === "aborted")).toHaveLength(2);
+    expect(JSON.stringify(metadata)).not.toMatch(/secret-body|secret-key|private\.invalid/);
+    expect(update.bounded).toBe(true);
+  });
+
+  it("records upstream Wise failure calls and cooldown without a raw URL or body", async () => {
+    const { db, events } = makeDbMock();
+    vi.mocked(fetchCreditStudents).mockRejectedValue(new WiseApiError(429, "secret-body", "https://private.invalid/?key=secret-key", 30000));
+    const client = fakeClient();
+    vi.mocked(client.getStats).mockReturnValue({ requests: 4, byPath: { "/institutes/{id}/students": 4 } });
+    const result = await runCreditControlSync(db, client, "institute-1", new Date("2026-09-11T00:00:00Z"), { syncRunId: "run-1", requireComplete: true });
+    expect(result.success).toBe(false);
+    const update = latestUpdate(events, "failed")!;
+    const query = new PgDialect().sqlToQuery(update.setValue.metadata as Parameters<PgDialect["sqlToQuery"]>[0]);
+    const metadata = JSON.parse(query.params[0] as string);
+    expect(metadata.wiseCallCount).toBe(4);
+    expect(metadata.wiseFailure).toEqual({ status: 429, retryAfterMs: 30000 });
+    expect(metadata).not.toHaveProperty("failedCreditPairs");
+    expect(metadata).not.toHaveProperty("failedPairs");
+    expect(JSON.stringify({ metadata, errorSummary: result.errorSummary })).not.toMatch(/secret-body|secret-key|private\.invalid/);
+    expect(events.some(event => event.table === schema.creditControlSnapshots)).toBe(false);
   });
 
   it("captures fetched evidence only after promotion and tolerates unavailable analytics", async () => {
@@ -392,10 +461,10 @@ describe("runCreditControlSync", () => {
       new Error(`Failed query: insert into credit_control_sessions values ${"x".repeat(5_000)}`),
       dbCause,
     );
-    // 501 sessions spill past the 500-row chunk ceiling, so a second chunk
+    // A full chunk plus one session requires a second chunk
     // exists for the failure to land in.
     vi.mocked(fetchCreditSessions).mockImplementation(async (_client, _instituteId, status) => (
-      status === "PAST" ? [] : makeFutureSessions(501)
+      status === "PAST" ? [] : makeFutureSessions(CREDIT_CONTROL_INSERT_CHUNK_SIZE + 1)
     ));
     const { db, events } = makeDbMock({
       failSessionChunkIndex: 1,
@@ -860,5 +929,272 @@ describe("runCreditControlSync — pair reuse (CRED-01)", () => {
     expect(result.packageCount).toBe(2);
     // The future session row survives — this is what the parent schedule reads.
     expect(insertedRows<unknown>(events, schema.creditControlSessions)).toHaveLength(1);
+  });
+});
+
+describe('bounded current detail reads', () => {
+ const now = new Date('2026-05-26T08:00:00Z'), at = new Date('2026-05-20T08:00:00Z');
+ function fixture(count: number) {
+  const students = Array.from({ length: count }, (_, i) => ({ ...makeStudent(), _id: `student-${i}`, name: `Student ${i}`, classrooms: [{ ...makeStudent().classrooms[0], _id: `class-${i}` }] }));
+  const past = students.map((student, i) => ({ ...makeFutureSessions(1)[0], _id: `session-${i}`, classId: student.classrooms[0], students: [student._id], scheduledStartTime: at, scheduledEndTime: new Date(+at + 3600000), meetingStatus: 'ENDED' }));
+  const retained = past.map((session, i) => ({ snapshotId: 'old-complete-source', wiseSessionId: session._id, wiseClassId: `class-${i}`, wiseStudentId: `student-${i}`, studentKey: `old-key-${i}`, packageKey: `old-package-${i}`, studentName: students[i].name, packageName: 'Math Package', subject: 'Math', title: 'Original lesson', scheduledStartTime: at, scheduledEndTime: session.scheduledEndTime, durationMinutes: 60, meetingStatus: 'ENDED', sessionKind: 'past', teacherFeedback: 'Original note', creditApplied: 1, wiseTeacherUserId: 'original-tutor', wiseTeacherId: null, teacherName: 'Original tutor' }));
+  vi.mocked(fetchCreditStudents).mockResolvedValue(students);
+  vi.mocked(fetchCreditSessions).mockImplementation(async (_c, _i, status) => status === 'PAST' ? past : []);
+  vi.mocked(fetchSessionTeacherFeedback).mockResolvedValue('');
+  vi.mocked(fetchSessionCredits).mockImplementation(async (_c, _i, classId) => ({ credits: { total: 10, consumed: 1, remaining: 9, available: 9, bookedSessions: 0 }, sessionCreditHistory: [{ _id: `history-${classId.slice(6)}`, credit: 1, type: 'SESSION', createdAt: at }] }));
+  const { db, events } = makeDbMock({ selectRows: new Map<unknown, unknown[]>([[schema.creditControlSnapshots, [{ id: 'old-complete-source' }]], [schema.creditControlSessions, retained]]) });
+  return { db, events, retained };
+ }
+ function detail(i: number, credit: number) {
+  return { data: { _id: `session-${i}`, classId: `class-${i}`, attendanceRecorded: true, meetingStatus: 'ENDED', participants: [{ wiseUserId: 'peer', credits: 99 }, { wiseUserId: `student-${i}`, credits: credit }] } };
+ }
+ beforeEach(() => vi.clearAllMocks());
+ it('bounds concurrent reads at 15 and preserves input order, exact student credits, and original rows', async () => {
+  const { db, events, retained } = fixture(20), client = fakeClient();
+  const pending = new Map<number, (response: unknown) => void>();
+  let active = 0, peak = 0, attempts = 0;
+  vi.mocked(client.get).mockImplementation(async (path) => {
+   const i = Number(path.split('/').at(-1)!.slice(8)); attempts++; active++; peak = Math.max(peak, active);
+   return await new Promise(resolve => pending.set(i, resolve)).finally(() => active--);
+  });
+  const run = runCreditControlSync(db, client, 'institute-1', now, { syncRunId: 'run-1', requireComplete: true });
+  await vi.waitFor(() => expect(pending.size).toBe(15));
+  expect(attempts).toBe(15);
+  for (let i = 14; i >= 0; i--) pending.get(i)!(detail(i, i % 3 === 0 ? -1 : i % 3 === 1 ? 0 : .5));
+  await vi.waitFor(() => expect(pending.size).toBe(20));
+  for (let i = 19; i >= 15; i--) pending.get(i)!(detail(i, i % 3 === 0 ? -1 : i % 3 === 1 ? 0 : .5));
+  expect((await run).success).toBe(true);
+  expect(peak).toBe(15); expect(attempts).toBe(20); expect(active).toBe(0);
+  const histories = insertedRows<{ wiseCreditHistoryId: string }>(events, schema.creditControlCreditHistory);
+  expect(histories.map(row => row.wiseCreditHistoryId)).toEqual(Array.from({ length: 20 }, (_, i) => `history-${i}`));
+  const sessions = insertedRows<{ wiseSessionId: string; creditApplied: number }>(events, schema.creditControlSessions);
+  expect(sessions.map(row => row.creditApplied)).toEqual(Array.from({ length: 20 }, (_, i) => i % 3 === 2 ? .5 : 0));
+  expect(retained.every(row => row.creditApplied === 1 && row.wiseTeacherUserId === 'original-tutor')).toBe(true);
+ });
+ it.each(['failure', 'abort', 'wrong student'])('waits for in-flight reads and refuses all data insertion and promotion on %s', async kind => {
+  const { db, events } = fixture(2), client = fakeClient(), controller = new AbortController();
+  let attempts = 0, settled = false, release!: () => void;
+  vi.mocked(client.get).mockImplementation(async (path) => {
+   attempts++;
+   if (path.endsWith('session-0')) {
+    if (kind === 'abort') { controller.abort(new Error('Deadline reached')); throw controller.signal.reason; }
+    if (kind === 'wrong student') return { data: { ...detail(0, 1).data, participants: [{ wiseUserId: 'peer', credits: 99 }] } };
+    throw new WiseApiError(503, 'PRIVATE', 'PRIVATE', 500);
+   }
+   await new Promise<void>(resolve => { release = resolve; }); return detail(1, .5);
+  });
+  vi.mocked(client.getStats).mockImplementation(() => ({ requests: attempts, byPath: { '/detail': attempts } }));
+  const run = runCreditControlSync(db, client, 'institute-1', now, { syncRunId: 'run-1', requireComplete: true, signal: controller.signal }).then(result => { settled = true; return result; });
+  await vi.waitFor(() => expect(attempts).toBe(2));
+  await Promise.resolve(); expect(settled).toBe(false); release();
+  expect((await run).success).toBe(false);
+  const update = latestUpdate(events, 'failed')!;
+  const query = new PgDialect().sqlToQuery(update.setValue.metadata as Parameters<PgDialect['sqlToQuery']>[0]);
+  expect(JSON.parse(query.params[0] as string)).toMatchObject({ wiseCallCount: 2 });
+  expect(insertedRows(events, schema.creditControlSessions)).toHaveLength(0);
+  expect(insertedRows(events, schema.creditControlCreditHistory)).toHaveLength(0);
+  expect(events.some(event => event.type === 'update' && event.table === schema.creditControlSnapshots)).toBe(false);
+ });
+});
+
+describe('snapshot original credit evidence preservation',()=>{
+ const now=new Date('2026-05-26T08:00:00Z'),at=new Date('2026-05-20T08:00:00Z');
+ const raw={_id:'old-session',createdAt:'2026-05-20T09:01:02.345Z',duration:3600000,type:'SESSION',classroom:{_id:'class-1'},credit:1};
+ const anchor={snapshotId:'old-complete-source',wiseSessionId:'old-session',wiseClassId:'class-1',wiseStudentId:'student-1',raw};
+ const past={...makeFutureSessions(1)[0],_id:'old-session',scheduledStartTime:at,scheduledEndTime:new Date(+at+3600000),meetingStatus:'ENDED'};
+ const retained={id:'old-row',snapshotId:'old-complete-source',createdAt:at,wiseSessionId:'old-session',wiseClassId:'class-1',wiseStudentId:'student-1',studentKey:'prior-key',packageKey:'prior-package',studentName:'Prior name',packageName:'Prior package',subject:'Math',title:'Original lesson',scheduledStartTime:at,scheduledEndTime:past.scheduledEndTime,durationMinutes:60,meetingStatus:'ENDED',sessionKind:'past',teacherFeedback:'Verified note',creditApplied:1,wiseTeacherUserId:'original-tutor',wiseTeacherId:null,teacherName:'Original tutor'};
+ beforeEach(()=>{
+  vi.clearAllMocks();vi.mocked(fetchCreditStudents).mockResolvedValue([makeStudent()]);
+  vi.mocked(fetchCreditSessions).mockImplementation(async(_c,_i,status)=>status==='PAST'?[past]:[]);
+  vi.mocked(fetchSessionTeacherFeedback).mockResolvedValue('');
+ });
+ function history(credit:number,direct=false){vi.mocked(fetchSessionCredits).mockResolvedValue({credits:{total:10,consumed:credit,remaining:10-credit,available:10-credit,bookedSessions:0},sessionCreditHistory:[{...raw,_id:direct?'old-session':'renamed-history',createdAt:new Date(raw.createdAt),credit}]});}
+ function fixture(anchors:unknown[]=[anchor],keep=true){return makeDbMock({anchorRows:anchors,selectRows:new Map<unknown,unknown[]>([[schema.creditControlSnapshots,[{id:'old-complete-source'}]],[schema.creditControlSessions,keep?[retained]:[]]])});}
+ const rows=(events:DbEvent[],table:unknown)=>events.filter((event):event is InsertEvent=>event.type==='insert'&&event.table===table).flatMap(event=>event.rows) as Record<string,unknown>[];
+ it.each([1,0,-1,.5])('uses exact current renamed credit %s and keeps history raw IDs unchanged',async credit=>{
+  history(credit);const {db,events}=fixture();const result=await runCreditControlSync(db,fakeClient(),'institute-1',now,{syncRunId:'run-1',requireComplete:true});
+  expect(result.success).toBe(true);expect(rows(events,schema.creditControlSessions)[0].creditApplied).toBe(Math.max(0,credit));
+  const saved=rows(events,schema.creditControlCreditHistory);expect(saved).toHaveLength(1);expect(saved[0].wiseCreditHistoryId).toBe('renamed-history');expect((saved[0].raw as Record<string,unknown>)._id).toBe('renamed-history');
+  expect((rows(events,schema.creditControlSnapshots)[0].metadata as Record<string,unknown>).creditAnchorSnapshotIds).toEqual(['old-complete-source']);
+  expect(retained.creditApplied).toBe(1);
+ });
+ it('keeps direct current zero before any renamed positive credit',async()=>{
+  history(0,true);const value=await vi.mocked(fetchSessionCredits).getMockImplementation()!({} as never,'','','');
+  vi.mocked(fetchSessionCredits).mockResolvedValue({...value,sessionCreditHistory:[...value.sessionCreditHistory,{...raw,_id:'renamed-history',createdAt:new Date(raw.createdAt),credit:1}]});
+  const {db,events}=fixture();expect((await runCreditControlSync(db,fakeClient(),'institute-1',now,{syncRunId:'run-1',requireComplete:true})).success).toBe(true);
+  expect(rows(events,schema.creditControlSessions)[0].creditApplied).toBe(0);
+ });
+ it.each([1,0])('preserves a feed-absent prior row with current credit %s and original tutor evidence',async credit=>{
+  history(credit);vi.mocked(fetchCreditSessions).mockResolvedValue([]);const {db,events}=fixture();
+  expect((await runCreditControlSync(db,fakeClient(),'institute-1',now,{syncRunId:'run-1',requireComplete:true})).success).toBe(true);
+  const saved=rows(events,schema.creditControlSessions);expect(saved).toHaveLength(1);expect(saved[0]).toMatchObject({wiseSessionId:'old-session',creditApplied:credit,wiseTeacherUserId:'original-tutor',teacherFeedback:'Verified note',studentName:'Ada Lovelace'});expect(saved[0]).not.toHaveProperty('id');expect(saved[0]).not.toHaveProperty('createdAt');
+ });
+ it('restores a prior zero-credit row when current exact credit becomes positive',async()=>{
+  history(1);vi.mocked(fetchCreditSessions).mockResolvedValue([]);
+  const {db,events}=makeDbMock({anchorRows:[anchor],selectRows:new Map<unknown,unknown[]>([[schema.creditControlSnapshots,[{id:'old-complete-source'}]],[schema.creditControlSessions,[{...retained,creditApplied:0}]]])});
+  expect((await runCreditControlSync(db,fakeClient(),'institute-1',now,{syncRunId:'run-1',requireComplete:true})).success).toBe(true);expect(rows(events,schema.creditControlSessions)[0].creditApplied).toBe(1);
+ });
+ it('uses exact current detail for ambiguity and stops promotion if detail fails',async()=>{
+  history(1);const value=await vi.mocked(fetchSessionCredits).getMockImplementation()!({} as never,'','','');
+  vi.mocked(fetchSessionCredits).mockResolvedValue({...value,sessionCreditHistory:[...value.sessionCreditHistory,{...raw,_id:'duplicate',createdAt:new Date(raw.createdAt),credit:1}]});
+  const client=fakeClient();vi.mocked(client.get).mockRejectedValue(new Error('Exact current detail failed'));
+  const {db,events}=fixture();const result=await runCreditControlSync(db,client,'institute-1',now,{syncRunId:'run-1',requireComplete:true});
+  expect(result.success).toBe(false);expect(events.some(e=>e.type==='update'&&e.table===schema.creditControlSnapshots)).toBe(false);
+ });
+ it('uses the named student detail when the original history is missing',async()=>{
+  history(1);vi.mocked(fetchSessionCredits).mockResolvedValue({credits:{total:10,consumed:1,remaining:9,available:9,bookedSessions:0},sessionCreditHistory:[]});
+  const client=fakeClient();vi.mocked(client.get).mockResolvedValue({data:{_id:'old-session',classId:'class-1',attendanceRecorded:true,meetingStatus:'ENDED',participants:[{wiseUserId:'peer',credits:4},{wiseUserId:'student-1',credits:.5}]}});
+  const {db,events}=fixture([]);expect((await runCreditControlSync(db,client,'institute-1',now,{syncRunId:'run-1',requireComplete:true})).success).toBe(true);expect(rows(events,schema.creditControlSessions)[0].creditApplied).toBe(.5);
+ });
+ it('does not borrow an original anchor from another student',async()=>{
+  history(1);const {db,events}=fixture([{...anchor,wiseStudentId:'peer'}],false);
+  expect((await runCreditControlSync(db,fakeClient(),'institute-1',now,{syncRunId:'run-1',requireComplete:true})).success).toBe(true);expect(rows(events,schema.creditControlSessions)[0].creditApplied).toBe(0);
+ });
+ it('stops before candidate creation when original evidence cannot be read',async()=>{
+  history(1);const {db,events}=makeDbMock({anchorReadError:true});expect((await runCreditControlSync(db,fakeClient(),'institute-1',now,{syncRunId:'run-1',requireComplete:true})).success).toBe(false);expect(rows(events,schema.creditControlSnapshots)).toHaveLength(0);
+ });
+});
+
+
+describe("bounded snapshot persistence", () => {
+  function rows(events: DbEvent[], table: unknown): Record<string, unknown>[] {
+    return events.flatMap(event => event.type === "insert" && event.table === table ? event.rows as Record<string, unknown>[] : []);
+  }
+  function prepare(count: number) {
+    vi.mocked(fetchCreditStudents).mockResolvedValue([makeStudent()]);
+    vi.mocked(fetchCreditSessions).mockImplementation(async (_client, _instituteId, status) => status === "PAST" ? [] : makeFutureSessions(count));
+    vi.mocked(fetchSessionCredits).mockResolvedValue({ credits: { total: 20, consumed: 0, remaining: 20, available: 20, bookedSessions: 0 }, sessionCreditHistory: [] });
+    vi.mocked(fetchSessionTeacherFeedback).mockResolvedValue("");
+  }
+  it("bounds simultaneous writes, retains every row, and waits before promotion", async () => {
+    prepare(14_001);
+    let pending = 0, peak = 0;
+    const release: Array<() => void> = [];
+    const { db, events } = makeDbMock({ insertWait: async (table) => {
+      if (table !== schema.creditControlSessions) return [];
+      pending++; peak = Math.max(peak, pending);
+      if (release.length < 6) await new Promise<void>(resolve => release.push(resolve));
+      pending--; return [];
+    } });
+    const result = runCreditControlSync(db, fakeClient(), "institute-1", new Date(), { syncRunId: "run-1" });
+    await vi.waitFor(() => expect(release).toHaveLength(6));
+    expect(latestUpdate(events, "success")).toBeUndefined();
+    expect(events.some(e => e.type === "update" && e.table === schema.creditControlSnapshots)).toBe(false);
+    release.toReversed().forEach(resolve => resolve());
+    expect((await result).success).toBe(true);
+    expect(peak).toBe(6);
+    expect(pending).toBe(0);
+    const actual = rows(events, schema.creditControlSessions);
+    expect(actual).toHaveLength(14_001);
+    expect(new Set(actual.map(row => row.wiseSessionId)).size).toBe(14_001);
+    expect(events.filter((e): e is InsertEvent => e.type === "insert" && e.table === schema.creditControlSessions).every(e => e.rows.length <= 2_000)).toBe(true);
+  });
+  it.each(["failure", "abort"])("settles active writes after %s and retains the old active snapshot", async kind => {
+    prepare(14_001);
+    const controller = new AbortController();
+    const pending: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+    const { db, events } = makeDbMock({ insertWait: async (table) => {
+      if (table !== schema.creditControlSessions) return [];
+      await new Promise<void>((resolve, reject) => pending.push({ resolve, reject })); return [];
+    } });
+    let finished = false;
+    const promise = runCreditControlSync(db, fakeClient(), "institute-1", new Date(), { syncRunId: "run-1", signal: controller.signal }).then(result => { finished = true; return result; });
+    await vi.waitFor(() => expect(pending).toHaveLength(6));
+    if (kind === "failure") pending[1].reject(new Error("write failed"));
+    else { controller.abort(new Error("expired")); pending[1].resolve(); }
+    await vi.waitFor(() => expect(events.filter(e => e.type === "insert" && e.table === schema.creditControlSessions)).toHaveLength(6));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(finished).toBe(false);
+    pending.forEach((entry, index) => { if (index !== 1) entry.resolve(); });
+    expect((await promise).success).toBe(false);
+    expect(events.some(e => e.type === "update" && e.table === schema.creditControlSnapshots)).toBe(false);
+    expect(latestUpdate(events, "failed")).toBeDefined();
+  });
+  it("uses the bounded writer only for child rows and preserves the base database for status and promotion", async () => {
+    prepare(2_001);
+    const base = makeDbMock(), writer = makeDbMock();
+    expect((await runCreditControlSync(base.db, fakeClient(), "institute-1", new Date(), { syncRunId: "run-1", writeDb: writer.db })).success).toBe(true);
+    expect(rows(writer.events, schema.creditControlSessions)).toHaveLength(2_001);
+    expect(rows(base.events, schema.creditControlSessions)).toHaveLength(0);
+    expect(latestUpdate(base.events, "success")).toBeDefined();
+    expect(writer.events.every(e => e.type === "insert")).toBe(true);
+  });
+  it("gives scoped HTTP writes an abort signal without changing the shared client", () => {
+    const priorUrl = process.env.DATABASE_URL, priorDb = globalThis.__bgscheduler_db;
+    try {
+      process.env.DATABASE_URL = "postgresql://test:test@example.invalid/test";
+      globalThis.__bgscheduler_db = undefined;
+      const base = getDb(), signal = new AbortController().signal;
+      expect(getDb({ signal })).not.toBe(base);
+      expect(vi.mocked(neon)).toHaveBeenLastCalledWith(process.env.DATABASE_URL, { fetchOptions: { signal } });
+      expect(getDb()).toBe(base);
+    } finally { if (priorUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = priorUrl; globalThis.__bgscheduler_db = priorDb; }
+  });
+});
+
+
+describe("explicit persistence deadline", () => {
+  function prepare() {
+    vi.mocked(fetchCreditStudents).mockResolvedValue([makeStudent()]);
+    vi.mocked(fetchCreditSessions).mockImplementation(async (_client, _instituteId, status) => status === "PAST" ? [] : makeFutureSessions(2_001));
+    vi.mocked(fetchSessionCredits).mockResolvedValue({ credits: { total: 20, consumed: 0, remaining: 20, available: 20, bookedSessions: 0 }, sessionCreditHistory: [] });
+  }
+  it.each([false, true])("requires validated source before writes and an unexpired persistence deadline: expired=%s", async expired => {
+    prepare();
+    const source = new AbortController(), persistence = new AbortController();
+    const { db, events } = makeDbMock({ insertWait: async () => {
+      source.abort(new Error("source budget expired after validation"));
+      if (expired) persistence.abort(new Error("persistence budget expired"));
+      return [];
+    } });
+    const result = await runCreditControlSync(db, fakeClient(), "institute-1", new Date(), { syncRunId: "run-1", signal: source.signal, persistenceSignal: persistence.signal });
+    expect(result.success).toBe(!expired);
+    expect(events.some(e => e.type === "update" && e.table === schema.creditControlSnapshots)).toBe(!expired);
+    expect(latestUpdate(events, expired ? "failed" : "success")).toBeDefined();
+  });
+  it("keeps all deadlines relative to request start and uses a separate bounded write client", async () => {
+    const dbModule = await import("@/lib/db"), syncModule = await import("@/lib/credit-control/sync"), clientModule = await import("@/lib/wise/client");
+    const requestModule = await import("@/lib/credit-control/run-sync-request");
+    const oldMode = process.env.CREDIT_CONTROL_MODE, oldSitIns = process.env.TUTOR_SIT_INS_ENABLED;
+    const start = new Date("2026-10-10T06:00:00Z"), signals: AbortSignal[] = [];
+    vi.useFakeTimers(); vi.setSystemTime(start);
+    try {
+      process.env.CREDIT_CONTROL_MODE = "retired"; process.env.TUTOR_SIT_INS_ENABLED = "true";
+      const base = {
+        update: () => ({ set: () => ({ where: () => ({ returning: async () => { vi.setSystemTime(new Date(+start + 5_000)); return []; } }) }) }),
+        select: () => ({ from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => [] }) }) }) }),
+        insert: () => ({ values: () => ({ onConflictDoNothing: () => ({ returning: async () => [{ id: "run-1" }] }) }) }),
+      } as unknown as Database;
+      const writer = makeDbMock().db;
+      const getDbSpy = vi.spyOn(dbModule, "getDb").mockImplementation(options => options?.signal ? writer : base);
+      vi.spyOn(clientModule, "createWiseClient").mockReturnValue(fakeClient());
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => { const signal = new AbortController().signal; signals.push(signal); return signal; });
+      const run = vi.spyOn(syncModule, "runCreditControlSync").mockResolvedValue({ success: true, snapshotId: "snapshot-1", promotedSnapshotId: "snapshot-1", studentCount: 1, packageCount: 1, sessionCount: 1, failedCreditPairs: 0 });
+      expect((await requestModule.runCreditControlSyncRequest({ triggerSource: "admin" })).status).toBe(200);
+      expect(timeout.mock.calls.map(call => call[0])).toEqual([755_000, 775_000, 770_000]);
+      expect(getDbSpy.mock.calls[1][0]?.signal).toBe(signals[1]);
+      expect(run.mock.calls[0][0]).toBe(base);
+      expect(run.mock.calls[0][4]).toMatchObject({ signal: signals[0], persistenceSignal: signals[2], writeDb: writer, requireComplete: true });
+    } finally {
+      vi.restoreAllMocks(); vi.useRealTimers();
+      if (oldMode === undefined) delete process.env.CREDIT_CONTROL_MODE; else process.env.CREDIT_CONTROL_MODE = oldMode;
+      if (oldSitIns === undefined) delete process.env.TUTOR_SIT_INS_ENABLED; else process.env.TUTOR_SIT_INS_ENABLED = oldSitIns;
+    }
+  });
+  it("propagates the scoped signal to the installed Neon HTTP request", async () => {
+    const actual = await vi.importActual<typeof import("@neondatabase/serverless")>("@neondatabase/serverless");
+    const original = actual.neonConfig.fetchFunction, controller = new AbortController();
+    let received: AbortSignal | null = null;
+    try {
+      actual.neonConfig.fetchFunction = (async (_url: unknown, init: RequestInit) => {
+        received = init.signal as AbortSignal;
+        return new Promise((_resolve, reject) => received!.addEventListener("abort", () => reject(controller.signal.reason), { once: true }));
+      }) as typeof original;
+      const client = actual.neon("postgresql://test:test@example.invalid/test", { fetchOptions: { signal: controller.signal } });
+      const promise = client.query("select 1").then(() => null, error => error);
+      await vi.waitFor(() => expect(received).toBe(controller.signal));
+      controller.abort(new Error("bounded HTTP abort"));
+      expect(String(await promise)).toContain("bounded HTTP abort");
+    } finally { actual.neonConfig.fetchFunction = original; }
   });
 });

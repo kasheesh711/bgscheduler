@@ -2,7 +2,7 @@
 
 Kevin remains the BGScheduler owner: website identity `kevhsh7@gmail.com`, GitHub owner `kasheesh711`, and existing Vercel project/team owner. Aoeng develops as GitHub `aoengnatchasmith-spec` and signs into the website and protected preview as `aoengnatchasmith@gmail.com`.
 
-This page describes operating the new controls. Deployment, invitation, and first-login evidence belongs in the [setup execution record](../../.planning/quick/260907-qg5-implement-aoeng-editing-access-owner-con/260907-qg5-SUMMARY.md); a documented procedure is not proof that an external setup step has completed. Aoeng's instructions are in the [Windows guide](./aoeng-windows-setup.md).
+This page describes operating the new controls. A documented procedure is not proof that an external setup step has completed. Aoeng's instructions are in the [Windows guide](./aoeng-windows-setup.md).
 
 ## Three independent permissions
 
@@ -40,6 +40,10 @@ The owner page calls these authenticated endpoints:
 An absent session returns `401`, a nonowner or owner target returns `403`, unknown target `404`, invalid input `400`, and a stale expected version `409`. On `409`, reload before making a new decision. An exact-version no-op for a nonowner leaves the row unchanged. Other server errors are denied, not treated as success.
 
 An actual toggle updates the row and appends `admin_user_access_audit_log` in one transaction. The audit records `target_email`, `actor_email`, before/after `{disabled,accessVersion}`, the new version, and time. The actor comes from the validated session, never the submitted body. Do not edit or remove audit entries.
+
+### Preview staff access
+
+In **Manage Access**, select **View as** for an enabled staff account. For another staff account, enter its sign-in email. The preview lists the landing page and navigation based on current access. If the account has Hiring access, select **HR**, **Admin**, or **Department heads** to preview that screen. Hiring shares one access grant, so the links select a screen and the account sets access. The preview keeps the owner’s session. **Exit preview** returns to the account list.
 
 ### Owner recovery
 

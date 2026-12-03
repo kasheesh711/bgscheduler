@@ -15,6 +15,10 @@ The users are BeGifted admin staff. Every `/api/line/**` route except three mach
 
 The `/credit` and `/report` command families (`src/lib/line/credit-bot.ts`, `credit-digest.ts`, `report-bot.ts`) ride the schedule bot's router but belong to Credit Control and the Parent Report; this document covers how they are dispatched and gated and summarises their rules in [§ Credit and report command families](#credit-and-report-command-families); Credit Control's business meaning lives in [`credit-control.md`](./credit-control.md). Their own pages carry the rest: [`line-credit-bot.md`](./line-credit-bot.md) for the `/credit` family, the daily run-out digest and the group allowlist, and [`student-report.md`](./student-report.md) for the `/report` family and the Parent Report surface behind it.
 
+## Leave and request forms
+
+`/leave` and `/request` return the supplied leave and availability/request form links in direct chats, groups and rooms. Commands are case-insensitive and permit surrounding spaces. They need no admin role. The signed webhook replies with the receiving bot's channel token, including the tutor bot, before database or AI processing. Other commands keep their existing access checks.
+
 ## Conceptual data model
 
 Columns, indexes, and relationships live in [`reference/database/erd-line.md`](../reference/database/erd-line.md); this section says what each table *means*. The feature owns 13 `line_*` tables — `lineContacts`, `lineThreads`, `lineMessages`, `lineContactStudentLinks`, `lineSchedulerReviews`, `lineWiseActionLogs`, `lineOaResolverRuns`, `lineOaResolverRows`, `lineBacklogRecoverySyncRuns`, `lineScheduleBotPending`, `lineGroupSettings`, `lineCreditDigestRuns`, `lineGroupScheduleSends` — declared in two blocks of `src/lib/db/schema.ts` (`:2437-2684` and `:4668-4772`), plus four LINE-specific enums (`schema.ts:110-134`). Per-table line anchors belong to the ERD page, which is currently one table behind (see open question 5).
@@ -201,6 +205,18 @@ The DM router (`src/lib/line/schedule-bot.ts`) and group router (`src/lib/line/s
 
 - Both dispatch after the admin gate and skip the classifier (`schedule-bot.ts:261-288`; `schedule-bot-group.ts:353-378`). In a group every `/credit` or `/report` command, help included, requires the stored audience to be exactly `"staff"` read raw — a missing row or `family` produces **no reply at all** (CRED-BOT-G1 / REP-BOT-G1, `credit-bot.ts:114-121`, `:322-329`; `report-bot.ts:112-114`).
 - `/credit setup [on|off]` toggles `creditDigestEnabled` on the group's settings row and is refused in a DM (`credit-bot.ts:301-347`). The daily digest re-checks `audience = 'staff' AND creditDigestEnabled` at send time, records one terminal `lineCreditDigestRuns` row per Bangkok date as its single-flight guard, and uses a per-(date, group) retry key (`credit-digest.ts:265-267`, `:306-314`, `:368-385`). No active credit-control snapshot leaves no terminal row so a later same-day re-run can still send (`:269-274`).
+
+### Teacher feedback command
+
+`/feedback <code or first name> [subject]` (`src/lib/line/feedback-bot.ts`) is dispatched from the webhook route before the other group commands, for both bots. Any member of the chat may use it; it is not gated by the admin allowlist.
+
+- **FB-BOT-G1** — the bot replies only in a registered teacher chat: an enabled `progress_line_groups` row (made by an admin with `/progress setup <key>`), and only through the bot that serves that tutor (`PROGRESS_LINE_TUTOR_BOT_KEYS`). All other chats get no reply, help included.
+- **FB-BOT-S1** — the reply holds the student's five most recent `ENDED` classes in one subject, from all tutors, with the latest stored feedback version. Without a subject word the subject is that of the chat tutor's most recent class with the student. The subject is read from the Wise class title in `classroom_assignment_rows`; a class with no stored title is left out, and different spellings of a subject ("Econ", "Economics") are different subjects.
+
+- **FB-BOT-N1** — the word after `/feedback` can be the full code, the nickname before the dot, or the first word of the Wise name. When more than one student matches, the student that the chat's tutor has taught is used. If more than one student still matches, the bot lists the codes and posts no link.
+- **FB-BOT-O1** — owner decision 15 November 2026: Gift owns the school, so her chat (`progress_line_groups` key `Gift`) can read every student. When she typed no subject, also for a student she taught, the reply and the page show the five most recent classes in all subjects, and each class card on the page names its subject. A typed subject still selects that one subject. The list of owner chats is `OWNER_CHAT_KEYS` in `src/lib/line/feedback-bot.ts`.
+- **FB-BOT-L1** — the reply is the header, school and year, and a link (the feedback text is not posted in the chat) to the public page `/feedback/<token>` (`src/app/feedback/[token]/page.tsx`, allowlisted in `src/proxy.ts`), which shows the same classes with the full text. The token is an HMAC of the student code, subject and expiry with `AUTH_SECRET`; it works for 24 hours and every failure renders one identical message. The page reads the data again on each visit. Its look is deliberately its own (fixed light palette), not the app's tokens.
+- **FB-BOT-P1** — the reply and the page also show the student's school and year, read live from the Wise registration form (one GET, 8-second limit). When Wise does not answer, they are left out.
 
 ### Access model
 

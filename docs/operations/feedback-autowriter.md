@@ -1,8 +1,41 @@
 # Feedback Autowriter — runbook
 
+## Credit matching and alert recovery — 10 October 2026
+
+Wise credit-history rows can use a charge ID instead of the lesson ID. Match the lesson ID when it is present.
+Also match a `SESSION` charge only when its class and student IDs, actual start time, duration, and `ENDED` status
+agree exactly with a fresh Wise lesson read. Do not use the scheduled time, a time tolerance, or the credit amount
+to choose a charge. Return every matching row: the billing guard still requires exactly one charge with the
+existing submission's credit amount before and after posting. Missing evidence or duplicate charges block posting.
+
+Autowriter digests and incident emails default to the existing Resend → Workspace Gmail → Apps Script path.
+An explicit `OUTBOUND_EMAIL_TRANSPORT` setting still takes priority. Other email callers keep their current default.
+Only a failure confirmed before acceptance can use another provider. Keep the same idempotency key on retries.
+
 Feature page: [`features/feedback-autowriter.md`](../features/feedback-autowriter.md). CLI:
 `npx tsx --tsconfig scripts/tsconfig.json scripts/autowrite-online-feedback.ts …` (run from the repo root with a
 `.env.local` holding `DATABASE_URL`, `WISE_*`, `OPENROUTER_API_KEY`).
+
+
+## Feedback checks v7 — 21 October 2026
+
+The writer and both judge levels now check each attributed step, final homework instructions, and subject accuracy.
+A tutor's answer, hint or correction is not evidence that the student independently supplied it. Unclear resource
+names must stay generic. The writer must check calculations and scientific terms, and label a clear correction
+rather than repeat a tutor's error as fact.
+
+The strict judge response adds `missingHomework`. It quotes explicit final assignments absent from the homework
+field, including missing required targets or frequency. Optional practice, conditional punishments and automatic
+summary suggestions do not count as assigned work. Either judge can reject the draft. A deletion-only repair cannot
+resolve this finding. Old verdicts without the coverage list cannot pass the stored-draft reuse check; both prompt
+versions also changed, so old drafts must be written and judged again.
+
+The shared text validator rejects process notes such as “no deadline was stated”. Use an empty homework field when
+no task was set; omit timing when none was stated. This check also applies to guided formats and corrections.
+
+These checks reduce known failure paths; they do not prove that a model will identify every error. The accepted
+summary fallback, model routes, spending rules, attendance gates, billing checks and protection for later teacher
+edits are unchanged. Use the retained evidence and original-post verdicts for further review.
 
 ## 1. One-time setup
 
@@ -87,6 +120,25 @@ Feature page: [`features/feedback-autowriter.md`](../features/feedback-autowrite
 
 Outer gates needing a redeploy: `FEEDBACK_AUTOWRITER_ENABLED`, `WISE_WEBHOOKS_ENABLED`. Preview deployments never POST.
 
+`FEEDBACK_AUTOWRITER_HOLD_SUMMARY_ONLY=true` (needs a redeploy; owner, 5 Oct 2026) holds every class that would be
+written from Wise's AI summary alone, before any model call: reason `summary_only_held`, a normal hold alert, a person
+writes it. With transcript first on, that is only a class that fell back from the transcript (no recording in 3 h,
+speakers unclear, several parts, Soniox or writer failures). Why: audited summary-only posts had a real error 5 times
+in 7, even with left-out homework not counted, and the nightly correction cannot repair them (its judges read the same
+summary). Each held class is a coverage miss. Turn it off once Zoom captions reach the writer and the judges. The
+system line shows "Summary-only drafts: held" while it is on. From 10 Oct 2026, the hold is on by default. Only
+`FEEDBACK_AUTOWRITER_HOLD_SUMMARY_ONLY=false` turns it off; a missing or invalid value keeps the hold on.
+**Production value: `false` (owner, 7 Oct and again 12 Oct 2026: Wise summaries are accepted as a source).** It was
+removed on 7 Oct, which became "hold" when the 10 Oct default change shipped, and summary-only classes were held again
+until 12 Oct (failure log O09). Keep it set explicitly; do not rely on the default.
+
+For each new draft, the writer keeps the exact lesson input and its hash in `feedback_iseb_evidence`, including
+classes without an ISEB guide. The existing table also keeps the Atom input when used. The posted pipeline records
+`lessonEvidenceHash`. This lets a later review use the writer's input after the recording or Soniox job is removed.
+Older posts can still lack that retained input. Nightly reviews use the format and style guide versions recorded
+on the post. Unknown guide versions receive no guide exception. A correction preserves the first-shot verdict;
+it does not make the original draft count as accurate.
+
 Which switch in an incident: `--pause` (or mode `off`) stops all drafting and posting at once and **keeps
 reconciling** POSTs already made, emailing their alerts. `FEEDBACK_AUTOWRITER_ENABLED=false` stops everything,
 reconciliation included — rows in `posting`/`awaiting_event` then wait, visible on the dashboard, until it is
@@ -108,8 +160,8 @@ switch there covers both of their Wise accounts; "Partly on" means the CLI switc
 2. Same hour: `--mode=live` and message the tutors:
    Tutors on the roster: Kevin, Gift, Ek, Peat, Mimi (29 Sep); Ras, Celeste, Taki, Dome, Mandy, Grace, Mint, Fluke
    (Chettaporn), Calvin, Lukas, A (Anavat), Ohm, Mookie, then Aey, Mikki, Sagotty, Buzz, Linn, Eng, Kavin, Copter, Amy
-   (2 Oct, live on deploy — a new roster tutor is on unless their
-   accounts are in `disabled_tutors`).
+   (2 Oct), then every remaining online tutor: Tito, Petch-Than, Praew, Shop, Tai, Menika, Fay, Pat, Punlee, Pech, Jennie, Mek-Sila, Pakgad, Glai, Rew, Win, Sunday, Nithit, Key, Ayush, Art (5 Oct). All live on deploy — a new
+   roster tutor is on unless their accounts are in `disabled_tutors`.
    > From today BGScheduler writes the Wise feedback for your **online one-to-one** classes from the Zoom
    > summary, in English. Offline and group classes are still yours. You can't edit it in Wise afterwards — ask an
    > admin. If an online class still shows blank feedback 3 hours after it ends, tell an admin.
@@ -145,6 +197,24 @@ draft or is waiting for Wise (attendance, status, the POST slot), not for the re
 `zoom_transcript_pending` is normal: the Soniox transcript is ready and the class waits for Zoom's name-labelled
 transcript, which confirms who is the tutor — until 20 minutes after the Soniox job was submitted (the last look is
 the next sweep after that, so at most ~35 minutes). No `no_recording` alert is raised for it.
+**Who said what (`metadata.transcript.speakerMethod`).** Soniox labels voices "1", "2", …; Zoom's captions name who
+spoke when (each participant's own microphone).
+- `zoom_alignment`: each Soniox voice mostly overlaps one person's Zoom cues. Labels verified.
+- `zoom_timing` (12 Oct 2026): Soniox heard tutor and student as one voice (most of October's 35 "unclear"
+  classes: one voice with 96–100% of the text). Each phrase instead takes the role of the Zoom cues it overlaps
+  (≥ 60% of the overlapped time). A phrase no named cue overlaps, or both people overlap about evenly, is left out,
+  never guessed; a left-out stretch of ≥ 3 s shows as
+  `[… N s not attributable to either speaker, left out …]`
+  (`metadata.transcript.labelled` = percent of the text kept; `shares` are of the kept text). Used only when Zoom
+  names nobody but the tutor and the student, the student has ≥ 10 cues, the captions run to ≥ 90% of the
+  transcript, ≥ 85% of the text is labelled and the tutor carries ≥ 50% of it. **Labels stay inferred**: the writer
+  and the judges are told to treat a line as the student's own only when it clearly is. Measured on 9–12 Oct
+  classes against the per-speaker alignment of 16 aligned classes (an imperfect yardstick on Thai lessons): of the
+  STUDENT-labelled text, 10.7% (Thai-heavy) and 5.5% (English-heavy) was the tutor's by that yardstick, worst class
+  15.7%; it labels 10 of the 11 unclear classes of that sample (90–100% of the text).
+- `talk_share`: no usable Zoom cues; a clear split names the tutor. Labels inferred.
+- `unclear`: none of these → summary fallback (transcript first) or `speakers_unclear` hold.
+
 To turn the second pass off: `FEEDBACK_AUTOWRITER_TRANSCRIPTS_ENABLED=false` + redeploy — classes already waiting are
 then held with an alert (`transcript_pass_unavailable`) so a person writes them; a transcript-first class falls back
 to the summary instead (§6).
@@ -229,6 +299,69 @@ transcript again.
 and classes already waiting finish from the transcript or fall back as above. No SQL is needed. (To turn the whole
 second pass off, see §5: a transcript-first class waiting then falls back to the summary instead of being held.)
 
+## 6a. English lessons from Zoom's captions
+
+`FEEDBACK_AUTOWRITER_ZOOM_ENGLISH=true` (exact string; needs a redeploy; acts only inside the transcript pass, so
+only with §5 and usually §6 on). Owner decision, 12 Oct 2026: "Cut Soniox for English". Soniox is the autowriter's
+biggest cost (about $0.11 a class). The 29 Sep pilot found Zoom's own captions as good as Soniox on English-only
+lessons, and much worse on Thai/English ones.
+
+**What it does.** Before a class's Soniox job is submitted, the transcript stage decides from evidence that costs
+nothing. Each check below sends the class to Soniox exactly as before:
+
+1. Wise's summary is 3% Thai or more (`summary_thai`). A missing summary does not count against the class.
+2. This tutor (either of their Wise accounts) has no usable Soniox transcript of this class (`wise_class_id`) in the
+   last 30 days (`no_class_history`), or one of them is 3% Thai or more (`class_thai`). A substitute or a new tutor
+   does not inherit another tutor's lessons, and a transcript held as too short does not count.
+3. Zoom's captions come in several parts (`zoom_transcript_parts`: sent to Soniox at once), or they are not
+   published 20 minutes after the first look (`zoom_transcript_missing`). Until then the class waits as
+   "Transcribing" with `zoom_transcript_pending` and no Soniox job. That wait counts toward the usual 20-minute wait
+   for Zoom's names, so Soniox does not wait a second time.
+4. The captions are 3% Thai or more (`zoom_thai`). Or a caption has no name, or names anyone besides the tutor
+   (any of their names and `selfNames`) and the student (Wise name or guest stand-in) (`unnamed_speaker`).
+5. Zoom's labels are not trusted (`speakers_unclear`): a name is on both the tutor's and the student's lists, the
+   Soniox alignment rules fail, or the tutor has less than 50% of the talk. The Soniox route may trust a student who
+   out-talks the tutor (tutor ≥ 20%), because Soniox's own speakers are checked against Zoom's cues. On this route
+   Zoom's cues are the speakers, so there is nothing independent to check.
+6. The last caption ends before 90% of Wise's recording (`zoom_captions_partial`, when Wise gives a length) or before
+   70% of the class (`recording_too_short`), or the captions are under 800 characters (`transcript_too_short`).
+
+A class that passes every check is written and judged from the captions like any transcript, with the same
+writer, judges, Atom evidence and POST guards, and with `evidence = transcript`. A draft from the captions that the
+checks or the judges reject is not held, and the writer failing on the captions three times in a row does not fall
+back to the summary. Either way the class goes to Soniox at once (`zoom_draft_held`, `zoom_writer_failed`; the
+writer's and the judges' counts start again) and is written again from Soniox's transcript. A class sent to Soniox
+stays there (`metadata.zoomEnglish = {route: "soniox", reason}`, kept even when the Soniox submit fails), also after
+an owner retry. The recording-length and attendance gates are unchanged. The dashboard's system line shows
+"English lessons: from Zoom captions" while the switch acts. The nightly audit's evidence for such a post is marked
+`iseb_record_zoom`.
+
+**Why the class's history.** Zoom captions a whole lesson in one language. On 86 cached classes with captions, the captions'
+Thai share was 0.00 or ≥ 0.99 and never in between, so the captions only show which language led the lesson. A
+Thai minority in an English-led lesson is invisible in them: those lessons have English captions, and Soniox
+measured up to 14% Thai letters in them (half of one lesson's sentences were Thai). The summary is built from the
+same captions, so it cannot catch them either. Requiring a recent all-English Soniox transcript of the same class
+kept every lesson with ≥ 3% Thai on Soniox in a simulation over the 215 transcript classes of 29 Sep–11 Oct. Without
+that rule, 13% of the lessons sent to Zoom would have had ≥ 3% Thai. Each class still goes to Soniox once every 30
+days (when its last Soniox transcript ages out), which checks its language again.
+
+**Where to see it.** `metadata.transcript.source` is `zoom` or `soniox` on every transcript draft, hold and fallback
+(`evidence` stays `transcript`). For a class that went to Soniox, `metadata.zoomEnglish.reason` says why:
+
+```sql
+select metadata->'transcript'->>'source' as source, metadata->'zoomEnglish'->>'reason' as soniox_because, count(*)
+from feedback_autowriter_sessions where evidence = 'transcript' and scheduled_end_at > now() - interval '7 days'
+group by 1, 2 order by 3 desc;
+```
+
+**Replay first (read-only).** `--replay --zoom-english --no-summary-draft --no-posted-judge
+--transcripts-from=~/.bgscheduler-nightly/nightly/cache` adds each class's route, a draft written from the captions
+when they qualify, and that draft judged at both levels against the Soniox transcript. The class's Soniox history is
+not replayed (it needs the database). Keep model calls outside 16:00–21:30 Bangkok.
+
+**Switching on / rollback.** Set the variable in Vercel production and redeploy. To roll back, unset it and redeploy.
+Classes waiting for captions then go to Soniox at their next look, and no SQL is needed.
+
 ## 7. Alerts
 
 One digest per sweep to `FEEDBACK_AUTOWRITER_ALERT_EMAILS` for classes that need a person: held (draft failed
@@ -276,6 +409,25 @@ where state in ('pending', 'awaiting_recording', 'transcribing', 'generating')
 order by deadline_at;
 ```
 A switched-off tutor's classes are handed back to them silently when they reach the deadline window.
+
+**`model_credit`** (critical, pushed; migration 0114, 12 Oct 2026): OpenRouter credit. On 11 Oct the key's $20
+monthly limit was reached at 21:10 Bangkok. OpenRouter answers that with HTTP 403 "Key limit exceeded", which the
+writer read as a refusal of the draft, so four classes were held as "drafts rejected" for 14 hours. Now:
+
+- A model call refused for lack of credit (HTTP 402, or 403 "Key limit exceeded" / "insufficient credit") ends the
+  run as infra (`creditExhausted`): the class is not held, never counts as a writer failure, and retries every
+  10 minutes until the deadline. Other 403s (a moderation refusal) still count as the model's answer.
+- The hourly review job reads `GET /api/v1/key` and `GET /api/v1/credits` together with the production key (step
+  `model_credit`, before the style review). It warns when the key's limit runs out within 7 days at this month's
+  daily rate (`usage_monthly` ÷ days elapsed) AND before the limit resets (daily, Mondays or the 1st, 00:00 UTC), or
+  when the account balance is under $1. The balance warns only near zero because auto top-up is on (owner,
+  12 Oct 2026): a low balance is its normal state, and near zero means a top-up payment failed. An unreadable
+  balance shows as `modelCredit.accountRead: false` on the review run, not as a warning.
+- Both raise the same `model-credit:<Bangkok date>` incident, once a day; a later sighting that day refreshes its text.
+
+What to do: raise the key's limit (openrouter.ai → Keys) or add credits (Settings → Credits), then **Acknowledge**.
+Held classes are not created by this, so nothing needs a Retry: the pending classes post on their next attempt.
+Evaluation runs (replays, bake-offs) spend the same key; keep them off it near the limit.
 Nightly tutor reminders are separate (Class Feedback).
 
 ## 8. Writer model (GPT-6.1 Sol since 2026-09-30)
@@ -404,9 +556,10 @@ and judge versions wrote it (the switch itself changed neither; v5 since changed
 again), and its row keeps `arm = 'sol'`, which the old checks would reject. Rows Sol already wrote keep `arm = 'sol'` (the older dashboard shows no model name for them); anything
 else is written again by GLM. No data change is needed.
 
-## 8a. Luna first for the tutors added on 2026-10-02
+## 8a. Luna first for the tutors added on 2026-10-02 and 2026-10-05
 
-The 22 tutors added on 2 Oct, in two cohorts of 13 and 9 (roster entries with `writer: "luna"`), are written by Luna (reasoning `max`) first, with
+The 43 tutors added on 2 Oct (cohorts of 13 and 9) and 5 Oct (cohort 5, 21 tutors), all roster entries with
+`writer: "luna"`, are written by Luna (reasoning `max`) first, with
 Sol as their fallback; the GLM judges are unchanged and everyone else keeps Sol then Luna (`writersFor` in
 `config.ts`). No migration: `luna` and `sol` are both allowed arms. In the section 8 query, these tutors' writer rows
 are mostly `luna`; a `sol` row for one of them is a fallback draft. The dashboard's "Written by the fallback writer"
@@ -414,6 +567,27 @@ counts Sol drafts for them and Luna drafts for everyone else.
 
 **Turning one tutor off:** the dashboard switch (`disabled_tutors`), no deploy. **Moving them to Sol first:** remove
 `writer: "luna"` from their roster entries and deploy.
+
+**Luna time-outs (12 Oct).** Luna at reasoning `max` takes 1–4 minutes on an hour's transcript and times out at
+180 s on about a quarter of long lessons. A time-out now hands the class to Sol in the same run (a `luna` writer row
+with `error = 'timeout'`, then a `sol` row seconds later); only when Sol's draft does not pass either does the run end
+as `infra:luna:timeout` (`infra:luna:timeout; sol:…` when Sol failed too) and count toward `writer_failed`. To see how
+often Luna times out (the count also includes a Luna call our own deadline cut short):
+
+```sql
+SELECT date(created_at AT TIME ZONE 'Asia/Bangkok') AS day, count(*) AS luna_timeouts
+FROM feedback_autowriter_calls
+WHERE role = 'writer' AND arm = 'luna' AND error = 'timeout' AND created_at > now() - interval '14 days'
+GROUP BY 1 ORDER BY 1;
+```
+
+**Rollback:** revert the PR and redeploy; a time-out then ends the run again, retried in 10 minutes. No data change.
+
+**Adding a new online tutor:** the dashboard ("The gate in full", Roster line) lists every Wise account with an
+online class in the last 14 days that the roster lacks. Append a roster entry for each of the tutor's two accounts
+(from `tutor_identity_group_members` on the active snapshot) with `writer: "luna"`. Name variants are redacted word by
+word and case-insensitively, so leave out any nickname or name part that is an ordinary English word (see the cohort 5
+comment in `roster.ts`).
 
 ## 9. Reviewing posts (operating loop)
 
@@ -447,7 +621,10 @@ the API key first. Incidents: `critical_verdict`, `critical_flag` /
 `credit_entries_changed` (a post landed without verifying) and `api_actor_unmatched` (an API save no recorded post
 explains — check who wrote to Wise with the API key) are pushed; `first_shot_unverified` is shown only (critical when
 the post did not verify) — run the backfill script to prove it, or confirm by hand what was posted.
-`atom_collection_failed` (an Atom collector run failed; lesson-only feedback carries on) and
+`atom_collection_failed` (an Atom collector run failed; lesson-only feedback carries on; since 12 Oct 2026 a Wise
+timetable read that meets a session twice while classes end (`duplicate_session`) is read again up to 3 times, 5 s and
+10 s apart, before the run fails; a broken row (`invalid_session`) is not read again; and a transient failure — `wise_http_429`, a Wise
+5xx, `time_budget`, `duplicate_session`, `pagination_incomplete` — pages only when the run before it failed too) and
 `style_review_source_missing` (a guided post has no retained evidence or both factual verdicts) are critical and
 pushed. Style review results are dashboard-only, never pushed (owner, 2 Oct 2026): `style_review_flagged` (the post
 needs a style fix — listed in What needs you, not red, until acknowledged) and `style_review_unavailable` (the
@@ -455,6 +632,197 @@ reviewer returned no verdict; it retries after 6 hours, shown under Details only
 forward scan; before migration 0110 the Atom collector and the style review recorded under it. A critical
 incident that was not delivered keeps the review job red (Data Health) until you **Acknowledge** it (What needs you →
 Incidents → Open; its pushes stop too).
+
+**Failure log.** Every failure a review finds — a post with a major or critical error, a draft the judges had to
+stop, a hold that missed or nearly missed its deadline, an operational fault — is appended to
+[feedback-autowriter-failure-log.md](feedback-autowriter-failure-log.md) with its code, root cause and status (no
+names: this repository is public). The long-term improvement plan at the end of that page says what stops each code
+from recurring; update it when a review finds a new pattern.
+
+
+## 10. Nightly audit
+
+Every night, on the owner's Mac, Opus 5.5 at max effort re-checks the AI posts of ONE Bangkok day (the day of
+now − 12 h; `--night=YYYY-MM-DD` to choose) against the lesson evidence and sorts every problem into the failure-mode
+registry ([feedback-autowriter-failure-modes.md](feedback-autowriter-failure-modes.md)). It reads only verified
+autowriter posts (a first-shot post by the autowriter itself) — never tutor-written feedback. The audit steps never
+write to Wise; their only database write is the agent flag (`flag --apply`), which puts a class back in the review
+list. The one Wise write of the whole nightly is `correct --apply` (below): a checked, signed correction of a post
+with a real error, through the guarded executor.
+
+```sh
+npx tsx --tsconfig scripts/tsconfig.json scripts/feedback-autowriter-nightly.ts <command> [--night=YYYY-MM-DD] [--json]
+```
+
+| Command | What it does |
+|---|---|
+| `status` | Run state, lock, STOP files, Wise cooldown, the night's spend (reads only). |
+| `preflight [--supervised]` | STOP files, the lock, a clean tree of reviewed code — HEAD reachable from `origin/main`, or the commit pinned as `runnerSha` in `~/.bgscheduler-nightly/config.json`; `--supervised` overrides for a watched run and is recorded in `run.json` — `DATABASE_URL`/`WISE_USER_ID`/`WISE_API_KEY`, node ≥ 22, a `claude` CLI 2.1.x or later; writes `run.json`. |
+| `select [--sessions=a,b] [--force]` | The night's verified autowriter posts (database SELECTs only), newest first, merged into any earlier selection of the night (a class once selected is never dropped: already-audited classes stay in the night's report), plus posts of the two previous nights that were verified after their own selection and never audited (`late`). At most 60 classes still to audit. Refused until an hour after the night ends (01:00 Bangkok) unless `--force`. |
+| `collect [--retranscribe] [--soniox-usd=n] [--sessions=a,b]` | Evidence per class, cache-first: the retained ISEB lesson record (guided posts), one Wise session-detail GET (paced ≥ 5 s, never in the minutes production hits Wise, ≤ 200 a night; the first 429 parks Wise reads for 30 min and stops), the production Soniox transcript read-only (get/transcript only; rendered exactly as the second pass rendered it), Zoom's captions. `--retranscribe`: our own Soniox job for a transcript post whose production transcript is gone — reserved in the ledger first, deleted afterwards; `--soniox-usd` raises the night's Soniox cap (default $2) up to $5 for this run. Writes one bundle with deterministic prechecks per class. A class whose Wise or production-Soniox read failed transiently is marked incomplete (the step is partial) and is not audited until a later collect completes it. |
+| `audit [--smoke] [--plan] [--sessions=a,b]` | One `claude -p` per class (see below); never for an incomplete collection or a class with no evidence. `--smoke`: one tiny synthetic call that prints the proof; `--plan`: the estimate only. |
+| `report [--no-synthesis]` | Prechecks merged with audits, failure modes against the last 14 nights, the production spend and retry watchdog (M16), and one Opus synthesis call → `report.md`, `summary.md`, `plan.md`, `fix-brief.json`. |
+| `flag [--apply]` | One `agent` flag per class with a major or critical finding (at most 10 a night, criticals first, counted in the database so re-runs cannot pass it) and a `critical_flag` incident for a high-confidence critical. A dry run unless `--apply`. |
+| `run [--apply-flags] [--retranscribe] [--soniox-usd=n] [--no-synthesis] [--force]` | preflight → select → collect → audit → report (→ flag). Preflight and select run every time, so every later step runs again from its cache (no repeated Wise read or paid call). Any stop ends the run with a partial report — never a retry loop. |
+| `prune [--dry-run]` | Deletes local evidence older than 7 days. |
+| `costs [--days=7]` | The last nights' spend. |
+| `verify --root-cause-ref=<branch\|PR> [--replay-dir=<dir>] [--sessions=a,b]` | For each audited class with a major or critical issue a text can fix: a candidate text, checked by everything below, written as a signed proposal (`proposals/<sid>.json`). Never sends anything to Wise. |
+| `correct [--apply] [--supervised] [--max=n] [--sessions=a,b]` | The ONLY Wise write: each signed proposal through the guarded executor, one class at a time. A dry run (every guard printed per class) unless `--apply`. |
+| `recover [--apply] [--supervised]` | Settles agent corrections a dead run left `posting`/`awaiting_event` (Wise reads only, never a POST), then lifts a correction lock its run left. A dry run (database reads only) unless `--apply`. |
+
+`--no-deadline` (supervised runs only) ignores the 06:50 Bangkok stop. `preflight` also runs the dry run of `recover`
+and stops with `unsettled_correction` while an agent correction is unsettled or a correction lock is left on the
+control row: run `recover`, then `recover --apply` (or resume by hand when another halt sits on top of the lock).
+
+**The Opus calls.** Each audit is `claude -p --model claude-opus-5-5 --effort max --tools "" --output-format json
+--json-schema … --max-budget-usd 1.5 --no-session-persistence --permission-prompts none --strict-mcp-config --safe-mode
+--system-prompt-file …`, the prompt on stdin, in the empty `~/.bgscheduler-nightly/claude-cwd`, with only `HOME PATH
+USER LOGNAME SHELL LANG LC_ALL TMPDIR TERM` in its environment — so it runs on the owner's Claude Code subscription
+login, never an API key, and sees no database, Wise, OpenRouter or Soniox secret. An answer counts only when its
+`modelUsage` proves `claude-opus-5-5` wrote it (another model writing more than 500 tokens, or a fallback, fails
+closed); every call's argv, CLI version, usage and cost — never the prompt — is logged to `claude-calls.jsonl`, and the
+summary prints the proof as `Opus5.5 (effort max requested) n/n` (`modelUsage` proves the model; the effort is what
+every call requested). One retry after 30 s for an invalid or unparseable answer or a CLI error only; a usage limit, an
+auth failure or two failures in a row end the stage. Only invalid or unparseable answers count toward a class's
+`failed_twice`; a CLI error, time-out, budget ceiling, usage limit or auth failure never does (the next run tries the
+class again). A collect stopped by Wise throttling or a cap still audits and reports the classes already collected; a
+running `claude` call is killed (SIGTERM, then SIGKILL) before an interrupted run releases its lock.
+
+**Kill switches.** Either STOP file stops every step at once: `~/.bgscheduler-nightly/STOP` or
+`/Users/kevinhsieh/Developer/Scheduling/.feedback-autowriter/STOP` (the nightly writes the first itself when a cap was
+breached after the fact; delete it once you have looked). To stop it for good, disable the Desktop scheduled task
+`bgs-autowriter-nightly`. `~/.bgscheduler-nightly/config.json` (`{"caps": {…}, "runnerSha": "<commit>"}`) may only
+tighten the caps below (a value the nightly cannot use is a config error, exit 2); `runnerSha` names a reviewed commit
+preflight accepts besides anything on `origin/main`. The lock is stale when its pid is dead or reused, or after 6 hours.
+
+| Cap | Default |
+|---|---|
+| Classes a night | 60 |
+| Wise reads a night / pacing | 200 / ≥ 5 s apart |
+| Opus calls a night | 80 |
+| Per call (`--max-budget-usd`, API-equivalent) | audit $3 · re-audit $3 · synthesis $4 |
+| Claude a night / a week (API-equivalent, subscription) | $60 / $300 |
+| Soniox a night | $2 (`--soniox-usd` up to $5 for one run) |
+| OpenRouter a night | $3 |
+| Agent flags a night | 10 |
+| Verified proposals (`verify`, no Wise write) a night | 6 (`maxProposalsPerNight`; not affected by the correction caps) |
+| Corrections (POSTs to Wise) a night / a week | 6 / 15 (and the database's own 6 per 24 h; `maxCorrectionsPerNight: 0` pauses them) |
+| Stop | 06:50 Bangkok on the morning after the audited day |
+
+Every spend is reserved in `spend.jsonl` before it starts (a crash leaves the reservation counting at its estimate); a
+call that cost more than it reserved and passed a cap writes the home STOP file.
+
+**Outputs.** State lives outside every worktree: `$BGS_NIGHTLY_ROOT`, default `~/.bgscheduler-nightly/nightly`
+(directories 0700, files 0600; `~/.bgscheduler-nightly/backup/` is never touched). Real data — `cache/<sid>/` (Wise
+detail, transcripts, captions), `audits/<sid>/`, and each night's `bundles/`, `targets.json`, `report.md`, `plan.md`,
+`proposals/`, `verify/` and `replay/` — is deleted after 7 days (`prune`). Kept: `run.json`, `summary.md` (counts,
+modes, costs, proof — no names or text), `claude-calls.jsonl`, `fix-brief.json` (sanitised: an invented fixture, refused
+if it carries a real name — students, tutors, the tutors' other students, people the audits found named, Zoom caption
+speakers — an 8-word run or a 25-character Thai run copied from the evidence), `corrections.jsonl` (ids, statuses and
+codes), and the root ledgers `ledger.jsonl` (ids, hashes, modes, verdicts, cost), `costs.jsonl` and `spend.jsonl`.
+
+**Exit codes.** 0 ok/nothing, 1 error, 2 usage/config, 3 caps, 4 Claude usage limit/auth/model proof, 5 Wise
+throttled, 6 guard refused, 7 STOP/lock/deadline/outside the correction window (also `awaiting_event_locked`), 10
+safety (a cap breached after the fact, or a correction that did not verify: the autowriter is halted).
+
+**Replaying from the cache.** `scripts/autowrite-online-feedback.ts --replay --transcripts-from=~/.bgscheduler-nightly/nightly/cache
+--out=<dir> [--sessions=a,b] [--no-summary-draft] [--no-posted-judge] [--max-model-usd=n]` replays classes from the
+nightly's cached detail, transcript and captions: no Wise read and no Soniox job (a class without a cached transcript
+is skipped before any call); model calls go to OpenRouter as in any replay.
+
+### Corrections: verify → correct (quick 261003-12b)
+
+A post with a real (major or critical) error is corrected in Wise once, ever, even when the owner already approved it,
+and flagged for the owner to review again. Billing and scope problems (M13, M14, `billing_status`,
+`should_not_have_posted`) and modes no text can fix are never corrected: `verify` lists them as **needs Kevin**.
+
+**1. Replay the fix** (optional, recommended): the fixed pipeline on the night's cached evidence, written into the
+night's folder so it is deleted with the night's other real data:
+
+```sh
+npx tsx --tsconfig scripts/tsconfig.json scripts/autowrite-online-feedback.ts --replay \
+  --transcripts-from=~/.bgscheduler-nightly/nightly/cache --sessions=<the failed classes> \
+  --out=~/.bgscheduler-nightly/nightly/<night>/replay --no-posted-judge
+```
+
+**2. `verify --root-cause-ref=<fix branch or PR> [--replay-dir=~/.bgscheduler-nightly/nightly/<night>/replay]`.**
+For each audited class of the night with a major or critical issue in a text-fixable mode:
+- skipped at no cost when a correction would be refused anyway (**blocked**: no first-shot row, Wise's text edited
+  since our post, a person's save, an open owner flag);
+- a **critical** issue first needs a second, fresh Opus 5.5 max audit of the posted text reporting a critical issue
+  on an overlapping quote of the same field — otherwise the class needs Kevin;
+- candidate A is the replay's draft for the class (the transcript draft; the summary draft when the transcript route
+  fell back) — never for a guided post (style or format guide, Atom); candidate B, the fallback, is the posted text
+  with the audit's minimal fixes applied exactly, in order (a fix whose span is gone or appears twice refuses the
+  candidate, and so does a result changing more than 25% of the words);
+- a candidate passes only when every check passes, cheapest first: combined length 0.6–1.6× the post; production's
+  validators (with the class's own post left out of the copy check), meta words and identity
+  (`correctionTextProblems`); the student's display name used; both production GLM judge levels on the bundle's
+  evidence (the transcript, else Wise's summary — and, for an ISEB post, the frozen Atom evidence its writer was given;
+  production's messages, redaction and pinned route); and one Opus 5.5 max re-audit of the candidate with the prior
+  issues — verdict accurate or cosmetic, no major omission, every prior major or critical issue gone, nobody else
+  named, homework only when the tutor set it.
+A passing candidate becomes `<night>/proposals/<sid>.json` (0600): the candidate text and its hash, the posted text's
+hash, the source (`replay` or `minimal_fix`), every check, a reason of mode codes only, the root-cause reference and the
+versions behind it — signed with HMAC-SHA256 over its canonical JSON with `~/.bgscheduler-nightly/hmac.key` (32 random
+bytes, 0600, created by the first `verify`; never commit or copy it). Every paid call is reserved first and recorded in
+`<night>/verify/calls/` before it is made and after: a candidate is re-audited at most once, ever (also after a crash
+mid-call); nothing is retried in a loop, except a call a usage limit or login failure stopped. At most
+`maxProposalsPerNight` (6) proposals a night, also while Wise corrections are paused (`maxCorrectionsPerNight: 0`): then
+`correct --apply` stops at `cap:corrections_night` (exit 3) before any read or write, which is expected, and the
+proposals wait for the owner. `<night>/verify/<sid>.json` keeps each class's candidates and checks for the morning review. A proposal must
+carry every check passed (`correct` refuses one that does not).
+
+**3. `correct` (dry run), then `correct --apply`.** Every proposal's signature is checked first (one that fails —
+unsigned, edited, signed with another key, renamed, another night's — refuses the whole run). The plan comes from the
+database, never from a proposal: the first-shot posts row (its text and hash, billing and `post_started_at`), the
+session row's expected submission, the class and teacher, and production's field mappings; the Wise ops are the
+production client's with both STOP files checked before every read. The executor also gets the class's AI-suspect and
+copy context (the student's names, the tutor's names, the tutor's prior feedback) and the night's text checks, and it
+reads the same clock as the store, which refuses the lock (`clock_skew`) when this Mac is more than 2 s off the
+database. One class at a time: STOP, the executor's own guards on reads alone (a refused class never waits or counts),
+then — with `--apply` — the next correction window (UTC minutes 10–15 and 40–45, i.e. 06:10–06:15 and 06:40–06:45
+Bangkok; waited for up to 6 minutes, never past the 06:50 deadline), the night and week caps reserved in
+`spend.jsonl`, and the one guarded POST ([`correction.ts`](../../src/lib/feedback-autowriter/correction.ts)): up to
+3 minutes of checks under the lock, then up to about 10 minutes of read-back and waiting for our Wise event. Each
+outcome is appended to `<night>/corrections.jsonl` (codes and ids only).
+- `--apply` runs only from a clean checkout whose HEAD is `origin/main` (fetch first). `--supervised` lifts that for
+  an owner-watched run from a branch and is recorded on every outcome; the scheduled task never passes it.
+- Verified, or waiting for our Wise event: an `agent` flag (`agent-correction:<sid>`, "corrected by the nightly agent:
+  <mode codes>") puts the class back in the review list.
+- `safety`: the executor halted the autowriter and kept its lock; `correct` writes `~/.bgscheduler-nightly/STOP` and
+  exits 10. Check the class in Wise, then resume the autowriter by hand.
+- `awaiting_event_locked` (exit 7): the corrected text verified in Wise but our own save event did not show within 5
+  minutes, so the lock is KEPT (the autowriter stays halted) — no other correction tonight, `next: "recover --apply"`,
+  `recoverNotBefore` in the summary. `recover --apply` settles it by Wise reads alone once the lock's 20-minute lease is
+  over (rows count as stale after 25 minutes; until then it answers `lease_live`, exit 7), then lifts the lock.
+- A Wise 429 that sent nothing (`not_sent`) parks Wise for 30 minutes (`wise_429`, exit 5). A `not_sent` because the lock
+  was lost or its budget spent before the POST (an owner's switch, this Mac asleep) stops the run (`not_sent:<reason>`,
+  exit 7). Either way the class's one correction is used up.
+- A correction that released the lock while someone else had halted the autowriter on top of it (an owner pause) stops
+  the run (`production_halted`, exit 7); so do the database's own cap of 6 agent corrections in 24 hours
+  (`cap:daily_db`, exit 3) and a skewed clock (`clock_skew`, exit 6).
+
+**Kill switches for corrections.** Either STOP file stops `verify` and `correct` before the next class (and every
+Wise read of `correct`); pause the autowriter (`--pause`) and every correction is refused at its guards; delete
+`~/.bgscheduler-nightly/hmac.key` and no proposal verifies; `--apply` from anything but a clean `origin/main` is refused.
+
+### Direct owner recovery
+
+An explicit owner request can repair old posts after the automatic deadline. It does not authorize the nightly
+runner to ignore that deadline. The operator records the request, reviews each draft against primary lesson
+records, and pins its class and exact field hashes in an authorization that expires within 24 hours.
+
+`pgCorrectionStore` accepts `ownerRecovery` only for that replacement. Its deadline and daily automatic-work cap
+can then be exceeded for the selected class. The one-correction limit, first-shot record, lock, teacher and student
+identity, current-text check, person-save checks, billing baseline, single POST and verified read-back still apply.
+The post records the authorization. No HTTP route or scheduled runner supplies this option.
+
+For a blank held class, `heldRecoverySubmitStore` claims only the selected hold and judged field hash while the
+authorization is valid. `submitFeedbackGuarded` checks the fresh Wise blank, unchanged billing, credits, form,
+identity and attendance, then checks the stored result. `deadlineRecoverySessionId` can omit only the selected
+class's automatic deadline check. A missing charge, partial attendance or missing lesson record still needs a
+person's decision. Keep first-shot quality verdicts separate from the corrected current text.
 
 
 ## Mimi style guide review and activation

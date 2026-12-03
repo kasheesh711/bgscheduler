@@ -1,3 +1,4 @@
+import { sessionCreditMap, readSessionCredits, loadCreditSessionAnchors, type StoredCreditSessionAnchor } from '@/lib/progress-tests/workspace/credit-session';
 import { creditControlActive } from "@/lib/credit-control/mode";
 import { captureGrowthBookingMetadata } from "@/lib/tutor-offboarding/workforce/growth/capture";
 import { captureGrowthLifecycle } from "@/lib/tutor-offboarding/workforce/growth/reconcile";
@@ -7,7 +8,8 @@ import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { Database } from "@/lib/db";
 import { loadAttendanceObservations, recordModeObservations } from "@/lib/classrooms/mode-history-data";
 import * as schema from "@/lib/db/schema";
-import { topWisePaths, type WiseClient } from "@/lib/wise/client";
+import { topWisePaths, WiseApiError, type WiseClient } from "@/lib/wise/client";
+import { ZodError } from "zod";
 import {
   CHURN_INACTIVITY_DAYS,
   CREDIT_CONTROL_CACHE_TAG,
@@ -109,16 +111,16 @@ export interface CreditControlSyncResult {
 /** Days of past sessions each snapshot retains; the report's queryable floor. */
 export const PAST_WINDOW_DAYS = 120;
 /** Days of future sessions each snapshot retains; the report's queryable ceiling. */
-export const FUTURE_WINDOW_DAYS = 180;
+export const FUTURE_WINDOW_DAYS = 30;
 /** Matches the WiseClient limiter (`createWiseClient` maxConcurrency 15), so
  *  the pair fan-out saturates the client instead of throttling below it. */
 const CREDIT_PAIR_CONCURRENCY = 15;
 const FEEDBACK_CONCURRENCY = 6;
 /** Pair keys per carried-history SELECT, so the IN list stays a sane statement size. */
 const CARRIED_HISTORY_KEY_CHUNK_SIZE = 400;
-/** credit_control_sessions has 22 columns, so 500 rows is ~11k bind
- *  parameters per statement — well under the Postgres 65,535 ceiling. */
-export const CREDIT_CONTROL_INSERT_CHUNK_SIZE = 500;
+/** The widest snapshot table has 22 columns: 2,000 rows stays below 65,535 parameters. */
+export const CREDIT_CONTROL_INSERT_CHUNK_SIZE = 2_000;
+const CREDIT_CONTROL_INSERT_CONCURRENCY = 6;
 const ERROR_MESSAGE_MAX_LENGTH = 2_000;
 const ERROR_SUMMARY_MAX_LENGTH = 2_000;
 const DB_ERROR_FIELDS = [
@@ -216,7 +218,7 @@ function serializeDbErrorFields(error: unknown): SerializedErrorNode["fields"] |
 function serializeErrorNode(error: unknown, depth = 0): SerializedErrorNode {
   const node: SerializedErrorNode = {
     name: errorName(error),
-    message: truncateText(errorMessage(error), ERROR_MESSAGE_MAX_LENGTH),
+    message: truncateText(error instanceof WiseApiError ? `Wise API returned HTTP ${error.status}.` : errorMessage(error), ERROR_MESSAGE_MAX_LENGTH),
   };
 
   if (error instanceof CreditControlInsertError) {
@@ -432,13 +434,22 @@ function toHistoryEntries(history: WiseSessionCredits["sessionCreditHistory"], r
   }));
 }
 
+interface PairCreditFailure {
+  wiseClassId: string;
+  wiseStudentId: string;
+  reason: "http" | "invalid_response" | "aborted" | "request_failed";
+  status?: number;
+  retryAfterMs?: number | null;
+  validationIssues?: Array<{ code: string; path: string }>;
+}
+
 async function fetchPairCredits(
   client: WiseClient,
   instituteId: string,
   pairs: PairRecord[],
   observedAt: Date,
-): Promise<{ records: PairCreditRecord[]; failed: number }> {
-  let failed = 0;
+): Promise<{ records: PairCreditRecord[]; failed: number; failures: PairCreditFailure[] }> {
+  const failures: PairCreditFailure[] = [];
   const results = await mapLimit(pairs, CREDIT_PAIR_CONCURRENCY, async (pair) => {
     try {
       const credits = await fetchSessionCredits(client, instituteId, pair.wiseClassId, pair.wiseStudentId);
@@ -448,14 +459,22 @@ async function fetchPairCredits(
         history: toHistoryEntries(credits.sessionCreditHistory, credits.rawSessionCreditHistory),
         creditsObservedAt: observedAt,
       } satisfies PairCreditRecord;
-    } catch {
-      failed += 1;
+    } catch (error) {
+      failures.push({
+        wiseClassId: pair.wiseClassId,
+        wiseStudentId: pair.wiseStudentId,
+        reason: error instanceof WiseApiError ? "http" : error instanceof ZodError ? "invalid_response"
+          : error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name) ? "aborted" : "request_failed",
+        ...(error instanceof WiseApiError ? { status: error.status, retryAfterMs: error.retryAfterMs } : {}),
+        ...(error instanceof ZodError ? { validationIssues: error.issues.slice(0, 10).map(issue => ({ code: issue.code, path: issue.path.join(".") })) } : {}),
+      });
       return null;
     }
   });
   return {
     records: results.filter((record): record is PairCreditRecord => Boolean(record)),
-    failed,
+    failed: failures.length,
+    failures,
   };
 }
 
@@ -661,22 +680,33 @@ async function buildSessionRows(
   creditPairs: PairCreditRecord[],
   pastSessions: WiseCreditSession[],
   futureSessions: WiseCreditSession[],
+  anchors: StoredCreditSessionAnchor[],
+  retainedSessions: Array<typeof schema.creditControlSessions.$inferSelect>,
 ): Promise<SessionCreditRows> {
   const pairsByKey = new Map(creditPairs.map((pair) => [pairKey(pair.wiseClassId, pair.wiseStudentId), pair]));
   const positiveCreditByPairSession = new Map<string, number>();
   const histories: Array<typeof schema.creditControlCreditHistory.$inferInsert> = [];
 
-  for (const pair of creditPairs) {
-    // Recomputed from THIS run's names, so a carried-forward history row keys
-    // to the same package as the pair's fresh session rows.
+  const resolvedPairs = await mapLimit(creditPairs, CREDIT_PAIR_CONCURRENCY, async (pair) => {
+    try {
+      const pastIds=new Set(pastSessions.filter(session=>session.meetingStatus.toUpperCase()==='ENDED'&&session.classId._id===pair.wiseClassId&&session.students.includes(pair.wiseStudentId)).map(session=>session._id));
+      const retained=retainedSessions.filter(session=>session.wiseClassId===pair.wiseClassId&&session.wiseStudentId===pair.wiseStudentId);
+      for(const session of retained)pastIds.add(session.wiseSessionId);
+      const resolved=sessionCreditMap(pair.history.map(history=>({...history.raw,_id:history.wiseCreditHistoryId,credit:history.credit})),anchors.filter(anchor=>pastIds.has(anchor.wiseSessionId)),pair.wiseClassId,pair.wiseStudentId);
+      for(const session of retained)if(session.creditApplied>0&&!resolved.credits.has(session.wiseSessionId))resolved.unresolved.add(session.wiseSessionId);
+      for(const id of resolved.unresolved)resolved.credits.set(id,await readSessionCredits(client,pair.wiseClassId,pair.wiseStudentId,id));
+      return { ok: true as const, pair, credits: resolved.credits };
+    } catch (error) {
+      return { ok: false as const, error };
+    }
+  });
+  // Finish bounded reads before reporting failures, so saved request counts are final.
+  for (const result of resolvedPairs) {
+    if (!result.ok) throw result.error;
+    const { pair, credits } = result;
     const packageKey = buildStudentPackageKey(pair.studentName, pair.packageName);
+    for(const [id,credit] of credits)if(credit>0)positiveCreditByPairSession.set(`${pairKey(pair.wiseClassId,pair.wiseStudentId)}|${id}`,credit);
     for (const history of pair.history) {
-      if (history.credit > 0) {
-        positiveCreditByPairSession.set(
-          `${pairKey(pair.wiseClassId, pair.wiseStudentId)}|${history.wiseCreditHistoryId}`,
-          history.credit,
-        );
-      }
       histories.push({
         snapshotId,
         wiseCreditHistoryId: history.wiseCreditHistoryId,
@@ -756,31 +786,44 @@ async function buildSessionRows(
 
   addSessions(pastSessions, "past");
   addSessions(futureSessions, "future");
+  for(const retained of retainedSessions){
+    const key=`${retained.wiseSessionId}|${retained.wiseStudentId}`;
+    const pair=pairsByKey.get(pairKey(retained.wiseClassId,retained.wiseStudentId));
+    if(seenSessionRows.has(key)||!pair)continue;
+    // A missing date-feed row is not proof that this student's attendance was removed.
+    const {id: _id,createdAt: _createdAt,...evidence}=retained;
+    rows.push({...evidence,snapshotId,studentKey:buildDashboardStudentKey(pair.studentName,pair.parentName),studentName:pair.studentName,subject:pair.subject,packageName:pair.packageName,packageKey:buildStudentPackageKey(pair.studentName,pair.packageName),creditApplied:positiveCreditByPairSession.get(`${pairKey(pair.wiseClassId,pair.wiseStudentId)}|${retained.wiseSessionId}`)??0});
+    seenSessionRows.add(key);
+  }
   return { sessions: rows, histories };
 }
 
-async function insertChunks<T extends Record<string, unknown>>(
+async function insertChunks(
   db: Database,
-  table: Parameters<Database["insert"]>[0],
-  rows: T[],
-  tableName: string,
+  tables: Array<{ table: Parameters<Database["insert"]>[0]; rows: Record<string, unknown>[]; tableName: string }>,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const parts = chunk(rows, CREDIT_CONTROL_INSERT_CHUNK_SIZE);
-  for (let chunkIndex = 0; chunkIndex < parts.length; chunkIndex += 1) {
-    const part = parts[chunkIndex];
-    if (part.length === 0) continue;
+  const tasks = tables.flatMap(({ table, rows, tableName }) =>
+    chunk(rows, CREDIT_CONTROL_INSERT_CHUNK_SIZE).map((part, chunkIndex) => ({ table, part, context: {
+      tableName, totalRows: rows.length, chunkIndex,
+      chunkStart: chunkIndex * CREDIT_CONTROL_INSERT_CHUNK_SIZE, chunkSize: part.length,
+    } })),
+  );
+  let failed = false;
+  const errors = await mapLimit(tasks, CREDIT_CONTROL_INSERT_CONCURRENCY, async ({ table, part, context }) => {
+    if (failed) return null;
     try {
+      signal?.throwIfAborted();
       await db.insert(table).values(part as never);
+      return null;
     } catch (error) {
-      throw new CreditControlInsertError({
-        tableName,
-        totalRows: rows.length,
-        chunkIndex,
-        chunkStart: chunkIndex * CREDIT_CONTROL_INSERT_CHUNK_SIZE,
-        chunkSize: part.length,
-      }, error);
+      failed = true;
+      return new CreditControlInsertError(context, error);
     }
-  }
+  });
+  // Settle all started writes before saving failure; an incomplete candidate stays inactive.
+  const error = errors.find(Boolean);
+  if (error) throw error;
 }
 
 /**
@@ -927,7 +970,7 @@ export async function runCreditControlSync(
   client: WiseClient,
   instituteId: string,
   now = new Date(),
-  options: { syncRunId?: string; runMetadata?: Record<string, unknown>; signal?: AbortSignal; requireComplete?: boolean } = {},
+  options: { syncRunId?: string; runMetadata?: Record<string, unknown>; signal?: AbortSignal; requireComplete?: boolean; writeDb?: Database; persistenceSignal?: AbortSignal } = {},
 ): Promise<CreditControlSyncResult> {
   const run = options.syncRunId
     ? { id: options.syncRunId }
@@ -936,6 +979,7 @@ export async function runCreditControlSync(
       .values({ status: "running", startedAt: now })
       .returning({ id: schema.creditControlSyncRuns.id }))[0];
   let snapshotId: string | undefined;
+  let pairFailures: PairCreditFailure[] | undefined;
 
   try {
     options.signal?.throwIfAborted();
@@ -952,6 +996,14 @@ export async function runCreditControlSync(
     // CRED-01: ask Wise only about the pairs whose balance could matter this
     // run; carry the quiet ones forward from the previous snapshot.
     const prior = await loadPriorSnapshotCredits(db);
+    const anchors=await loadCreditSessionAnchors(db,pastStart,now);
+    if(anchors.length&&!prior)throw new Error('Prior credit snapshot could not be read; anchor preservation is not proved.');
+    const retainedSessions=prior?await db.select().from(schema.creditControlSessions).where(and(
+      eq(schema.creditControlSessions.snapshotId,prior.snapshotId),
+      eq(schema.creditControlSessions.sessionKind,'past'),eq(schema.creditControlSessions.meetingStatus,'ENDED'),
+      or(sql`${schema.creditControlSessions.creditApplied}>0`,inArray(sql`${schema.creditControlSessions.wiseSessionId} || '|' || ${schema.creditControlSessions.wiseClassId} || '|' || ${schema.creditControlSessions.wiseStudentId}`,anchors.map(anchor=>`${anchor.wiseSessionId}|${anchor.wiseClassId}|${anchor.wiseStudentId}`))),sql`${schema.creditControlSessions.scheduledStartTime}>=${pastStart}`,
+      sql`coalesce(${schema.creditControlSessions.scheduledEndTime},${schema.creditControlSessions.scheduledStartTime})<=${now}`,
+    )):[];
     const plan = planPairRefresh({
       pairs,
       prior,
@@ -987,12 +1039,13 @@ export async function runCreditControlSync(
     const pairsReused = carriedPairs.filter(({ action }) => action === "reuse").length;
     const pairsSkippedExcluded = carriedPairs.filter(({ action }) => action === "skip").length;
 
-    const { records: fetchedPairs, failed: failedCreditPairs } = await fetchPairCredits(
+    const { records: fetchedPairs, failed: failedCreditPairs, failures } = await fetchPairCredits(
       client,
       instituteId,
       refetchPairs,
       now,
     );
+    pairFailures = failures;
     const creditPairs = [...fetchedPairs, ...carriedRecords];
     options.signal?.throwIfAborted();
     if (options.requireComplete && failedCreditPairs > 0) {
@@ -1012,6 +1065,7 @@ export async function runCreditControlSync(
           rawPastSessions: pastSessions.length,
           rawFutureSessions: futureSessions.length,
           candidatePairs: pairs.length,
+          creditAnchorSnapshotIds: [...new Set(anchors.map(anchor=>anchor.snapshotId))],
           failedCreditPairs,
         },
       })
@@ -1031,16 +1085,20 @@ export async function runCreditControlSync(
       creditPairs,
       pastSessions,
       futureSessions,
+      anchors,
+      retainedSessions,
     );
 
     options.signal?.throwIfAborted();
-    await insertChunks(db, schema.creditControlStudents, studentRows, "credit_control_students");
-    await insertChunks(db, schema.creditControlPackages, packageRows, "credit_control_packages");
-    await insertChunks(db, schema.creditControlSessions, sessionRows, "credit_control_sessions");
-    await insertChunks(db, schema.creditControlCreditHistory, histories, "credit_control_credit_history");
+    await insertChunks(options.writeDb ?? db, [
+      { table: schema.creditControlStudents, rows: studentRows, tableName: "credit_control_students" },
+      { table: schema.creditControlPackages, rows: packageRows, tableName: "credit_control_packages" },
+      { table: schema.creditControlSessions, rows: sessionRows, tableName: "credit_control_sessions" },
+      { table: schema.creditControlCreditHistory, rows: histories, tableName: "credit_control_credit_history" },
+    ], options.persistenceSignal ?? options.signal);
     // Pair/feedback fetchers tolerate individual errors in active mode. An
     // aborted daily refresh must never promote their incomplete results.
-    options.signal?.throwIfAborted();
+    (options.persistenceSignal ?? options.signal)?.throwIfAborted();
 
     // Atomic promotion via a single UPDATE: PostgreSQL MVCC + the row-level
     // lock held for the duration of one statement guarantee that concurrent
@@ -1093,6 +1151,7 @@ export async function runCreditControlSync(
         metadata: {
           ...options.runMetadata,
           failedCreditPairs,
+          ...(failedCreditPairs ? { failedPairs: pairFailures } : {}),
           creditHistoryRows: histories.length,
           // EFF-00: how much of this run was Wise, recorded per run so the
           // API cost of a sync is measurable instead of inferred.
@@ -1139,13 +1198,14 @@ export async function runCreditControlSync(
     };
   } catch (error) {
     const serialized = serializeCreditControlSyncError(error);
+    const wiseStats = client.getStats();
     await db
       .update(schema.creditControlSyncRuns)
       .set({
         status: "failed",
         finishedAt: new Date(),
         errorSummary: serialized.errorSummary,
-        metadata: sql`${schema.creditControlSyncRuns.metadata} || ${JSON.stringify({ error: serialized.error })}::jsonb`,
+        metadata: sql`${schema.creditControlSyncRuns.metadata} || ${JSON.stringify({ error: serialized.error, failedCreditPairs: pairFailures?.length, failedPairs: pairFailures, wiseCallCount: wiseStats.requests, wiseTopPaths: topWisePaths(wiseStats), ...(error instanceof WiseApiError ? { wiseFailure: { status: error.status, retryAfterMs: error.retryAfterMs } } : {}) })}::jsonb`,
       })
       .where(sql`${schema.creditControlSyncRuns.id} = ${run.id}`);
     return {

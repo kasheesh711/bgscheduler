@@ -127,6 +127,7 @@ function makePreviewDb(input: {
 
 describe("schedule email preview", () => {
   beforeEach(() => {
+    vi.stubEnv("RESEND_API_KEY", "test-key");
     vi.stubEnv("SCHEDULE_EMAIL_APPS_SCRIPT_URL", "https://script.google.com/macros/s/test/exec");
     vi.stubEnv("SCHEDULE_EMAIL_APPS_SCRIPT_SECRET", "secret-1");
     vi.stubEnv("SCHEDULE_EMAIL_PUBLIC_BASE_URL", "https://schedule.example.com");
@@ -164,11 +165,11 @@ describe("schedule email preview", () => {
     expect(preview.sendable).toBe(false);
   });
 
-  it("blocks onsite schedules until publishing succeeds, while remote schedules remain sendable", async () => {
+  it.each(["OFFLINE", "SCHEDULED"])("blocks assigned %s rooms until publishing succeeds, while remote schedules remain sendable", async sessionType => {
     vi.stubEnv("SCHEDULE_EMAIL_APPS_SCRIPT_URL", "https://example.test/relay");
     vi.stubEnv("SCHEDULE_EMAIL_APPS_SCRIPT_SECRET", "test");
     const contacts = [{ canonicalKey: "Kevin", onsiteEmail: "teacher@example.com", active: true }];
-    const unpublished = await getScheduleEmailPreview(makePreviewDb({ rows: [row({ publishStatus: "not_published" })], contacts }) as never, "run-1");
+    const unpublished = await getScheduleEmailPreview(makePreviewDb({ rows: [row({ sessionType, publishStatus: "not_published" })], contacts }) as never, "run-1");
     expect(unpublished.recipients[0].status).toBe("blocked");
     const remote = await getScheduleEmailPreview(makePreviewDb({ rows: [row({ status: "remote", sessionType: "SCHEDULED", publishStatus: "not_published" })], contacts }) as never, "run-1");
     expect(remote.recipients[0].status).toBe("ready");
@@ -205,11 +206,11 @@ describe("schedule email preview", () => {
     expect(preview.previews[0].roomSteps).toEqual([
       { order: 1, time: "16:00-17:00", room: "Focus" },
     ]);
-    expect(preview.previews[0].mapImageUrl).toBe("https://schedule.example.com/api/classrooms/floor-plan-map?rooms=Focus&v=2026-05-18-corridor");
+    expect(preview.previews[0].mapImageUrl).toBe("https://schedule.example.com/api/classrooms/floor-plan-map?rooms=Focus&v=2026-10-30-expansion");
     expect(preview.previews[0].html).toContain("View school map");
-    expect(preview.previews[0].html).toContain("https://schedule.example.com/api/classrooms/floor-plan-map?rooms=Focus&amp;v=2026-05-18-corridor");
+    expect(preview.previews[0].html).toContain("https://schedule.example.com/api/classrooms/floor-plan-map?rooms=Focus&amp;v=2026-10-30-expansion");
     expect(preview.previews[0].text).toContain("Here is your teaching schedule.");
-    expect(preview.previews[0].text).toContain("View school map: https://schedule.example.com/api/classrooms/floor-plan-map?rooms=Focus&v=2026-05-18-corridor");
+    expect(preview.previews[0].text).toContain("View school map: https://schedule.example.com/api/classrooms/floor-plan-map?rooms=Focus&v=2026-10-30-expansion");
   });
 
   it("formats schedule blocks from Bangkok minute columns", async () => {
@@ -244,30 +245,15 @@ describe("schedule email preview", () => {
     expect(preview.previews[0].text).toContain("Teach elsewhere — classroom released");
   });
 
-  it("blocks on missing Apps Script config without requiring Resend config", async () => {
-    vi.stubEnv("SCHEDULE_EMAIL_APPS_SCRIPT_URL", "");
-    vi.stubEnv("SCHEDULE_EMAIL_APPS_SCRIPT_SECRET", "");
-    vi.stubEnv("RESEND_API_KEY", "");
-    vi.stubEnv("SCHEDULE_EMAIL_FROM", "");
-    const db = makePreviewDb({
-      rows: [row()],
-      contacts: [{
-        canonicalKey: "Kevin",
-        onsiteEmail: "kevhsh7@gmail.com",
-        active: true,
-      }],
-    });
-
+  it.each(["", "resend-key"])("checks the Resend key instead of relay settings for tutor mail: %s", async (key) => {
+    vi.stubEnv("OUTBOUND_EMAIL_TRANSPORT", "resend"); vi.stubEnv("RESEND_AUDIENCE", "all");
+    vi.stubEnv("RESEND_API_KEY", key);
+    vi.stubEnv("SCHEDULE_EMAIL_APPS_SCRIPT_URL", ""); vi.stubEnv("SCHEDULE_EMAIL_APPS_SCRIPT_SECRET", "");
+    const db = makePreviewDb({ rows: [row()], contacts: [{ canonicalKey: "Kevin", onsiteEmail: "tutor@example.com", active: true }] });
     const preview = await getScheduleEmailPreview(db as never, "run-1");
-
-    const messages = preview.hardBlockers.map((blocker) => blocker.message);
-    expect(messages).toEqual([
-      "SCHEDULE_EMAIL_APPS_SCRIPT_URL is not configured.",
-      "SCHEDULE_EMAIL_APPS_SCRIPT_SECRET is not configured.",
-    ]);
-    expect(messages.join(" ")).not.toContain("RESEND_API_KEY");
-    expect(messages.join(" ")).not.toContain("SCHEDULE_EMAIL_FROM");
+    expect(preview.hardBlockers.map(blocker => blocker.message)).toEqual(key ? [] : ["RESEND_API_KEY is not configured."]);
   });
+
 
   it("uses a valid Online email when the onsite address is absent or malformed", async () => {
     for (const onsiteEmail of [null, "invalid"]) {

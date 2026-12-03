@@ -3,10 +3,12 @@ import { AUTOWRITER_MODELS, type AutowriterModelRoute } from "../config";
 import type { OpenRouterCallResult } from "../openrouter";
 import {
   reasonCategory,
+  refusingSoniox,
   renderReplayMarkdown,
   replayClass,
   runReplay,
   summarizeReplay,
+  type CachedTranscript,
   type ReplayDeps,
   type ReplaySample,
   type ReplayWiseReads,
@@ -32,8 +34,8 @@ const WRITER_JSON = JSON.stringify({
   studentAttended: true,
   lessonHappened: true,
 });
-const PASSING = JSON.stringify({ faithful: true, unsupported: [], misattributed: [], homeworkNotSet: [] });
-const UNFAITHFUL = JSON.stringify({ faithful: false, unsupported: [], misattributed: ["[STUDENT_1] finished; then left early"], homeworkNotSet: ["the last two pages"] });
+const PASSING = JSON.stringify({ faithful: true, unsupported: [], misattributed: [], missingHomework: [], homeworkNotSet: [] });
+const UNFAITHFUL = JSON.stringify({ faithful: false, unsupported: [], misattributed: ["[STUDENT_1] finished; then left early"], missingHomework: [], homeworkNotSet: ["the last two pages"] });
 
 const RECORDING = { rawRecordings: [{ url: "https://files.wiseapp.live/rec.mp4", partIndex: 1 }], rawTranscript: [{ url: "https://files.wiseapp.live/rec.vtt" }] };
 const ZOOM_VTT = `WEBVTT
@@ -305,12 +307,15 @@ describe("replay: the same evidence and decisions as production", () => {
 
   it("retries a transcript draft whose writer failed, and falls back after the third failure in a row like production", async () => {
     const pauses: number[] = [];
-    const cases: Array<[number, string, string | null, number]> = [
-      // Writer failures on the transcript draft, the record's outcome, then what the summary path gives, writer calls.
-      [2, "draft", null, 3 + 1],
-      [3, "fallback:writer_failed", "draft", 3 + 1],
+    const cases: Array<[number, string, string | null, number, number]> = [
+      // Writer time-outs on the transcript draft, the record's outcome, then what the summary path gives, writer calls,
+      // tries after the first. A time-out goes on to the next writer in the same try (12 Oct): a try is the writer's
+      // failure only when both writers time out.
+      [1, "draft", null, 2 + 1, 0],
+      [4, "draft", null, 5 + 1, 2],
+      [6, "fallback:writer_failed", "draft", 6 + 1, 2],
     ];
-    for (const [failures, outcome, afterFallback, writerCalls] of cases) {
+    for (const [failures, outcome, afterFallback, writerCalls, retries] of cases) {
       const soniox = fakeSoniox();
       const model = fakeModel({ writerFailures: failures });
       pauses.length = 0;
@@ -320,9 +325,8 @@ describe("replay: the same evidence and decisions as production", () => {
       }), SAMPLE);
       expect(record.outcome, outcome).toBe(outcome);
       expect(record.afterFallback, outcome).toBe(afterFallback);
-      // An infra failure never goes to the fallback writer: one writer call per try, then the summary draft's.
       expect(model.requests.filter((request) => request.schemaName === "post_class_feedback"), outcome).toHaveLength(writerCalls);
-      expect(pauses.filter((ms) => ms === 30_000), outcome).toHaveLength(Math.min(failures, 2));
+      expect(pauses.filter((ms) => ms === 30_000), outcome).toHaveLength(retries);
       expect(soniox.removed, outcome).toEqual(["job-1"]);
     }
   });
@@ -424,7 +428,7 @@ describe("replay: the same evidence and decisions as production", () => {
   });
 
   it("starts the writer's count again once it delivers a draft, even when that draft's judge then fails", async () => {
-    // Try 1: the writer times out. Try 2: it delivers and the high judge times out. Try 3: the writer times out again.
+    // Try 1: both writers time out. Try 2: the first delivers and the high judge times out. Try 3: both time out again.
     const failed = (latencyMs: number) => ({ ok: false, error: "timeout", httpStatus: null, model: null, provider: null, finishReason: null, usage: null, latencyMs }) as OpenRouterCallResult;
     let transcriptWrites = 0;
     const callModel = vi.fn(async (request: ModelRequest) => {
@@ -432,7 +436,7 @@ describe("replay: the same evidence and decisions as production", () => {
       if (request.schemaName === "post_class_feedback") {
         if (!transcript) return reply(request, WRITER_JSON);
         transcriptWrites += 1;
-        return transcriptWrites === 2 ? reply(request, WRITER_JSON) : failed(180_000);
+        return transcriptWrites === 3 ? reply(request, WRITER_JSON) : failed(180_000);
       }
       return transcript && request.effort === "high" ? failed(240_000) : reply(request, PASSING);
     });
@@ -440,9 +444,11 @@ describe("replay: the same evidence and decisions as production", () => {
       replayDeps({ wise: readOnlyWise(sessionDetail(RECORDING)).wise, soniox: fakeSoniox().client, callModel: callModel as never }),
       SAMPLE,
     );
-    expect(transcriptWrites).toBe(3);
+    expect(transcriptWrites).toBe(5);
     // Two writer failures, not three in a row: no fallback.
-    expect(record).toMatchObject({ outcome: `error:${AUTOWRITER_MODELS.writer.arm}:timeout`, afterFallback: null });
+    expect(record).toMatchObject({
+      outcome: `error:${AUTOWRITER_MODELS.writer.arm}:timeout; ${AUTOWRITER_MODELS.fallbackWriter.arm}:timeout`, afterFallback: null,
+    });
   });
 
   it("holds a recording or transcript too short for the class, and skips a class that would not have passed the gates", async () => {
@@ -505,6 +511,77 @@ describe("replay: the same evidence and decisions as production", () => {
   });
 });
 
+describe("replay from cached transcripts (nightly audit cache)", () => {
+  const cachedTranscript = (): CachedTranscript => {
+    const tokens = lessonTokens();
+    return { text: tokens.map((token) => token.text).join(""), tokens, audioDurationMs: 3_600_000, source: "production" };
+  };
+
+  it("uses the cached transcript and never creates a Soniox job, even after Wise dropped the recording", async () => {
+    const soniox = fakeSoniox();
+    const transcriptSource = vi.fn(async () => cachedTranscript());
+    // No rawRecordings any more (Wise lists them for about a day), but the transcript is cached.
+    const detail = sessionDetail({ rawTranscript: RECORDING.rawTranscript });
+    const record = await replayClass(replayDeps({
+      wise: readOnlyWise(detail).wise, soniox: soniox.client, transcriptSource, requireCachedTranscript: true,
+    }), { ...SAMPLE, recordingPublishedAt: "2026-09-28T10:00:00.000Z" });
+    expect(transcriptSource).toHaveBeenCalledWith(SESSION_ID);
+    expect(soniox.client.create).not.toHaveBeenCalled();
+    expect(soniox.client.get).not.toHaveBeenCalled();
+    expect(record).toMatchObject({
+      outcome: "draft", soniox: { jobIds: [], attempts: 0, audioMinutes: 60, costUsd: null }, speakers: { method: "zoom_alignment" },
+    });
+  });
+
+  it("skips a class without a cached transcript before any Wise read, model call or Soniox job", async () => {
+    const model = fakeModel();
+    const { wise, touched } = readOnlyWise(sessionDetail(RECORDING));
+    const record = await replayClass(replayDeps({
+      wise, soniox: refusingSoniox(), callModel: model.callModel as never, transcriptSource: async () => null, requireCachedTranscript: true,
+    }), SAMPLE);
+    expect(record.outcome).toBe("skip:no_cached_transcript");
+    expect(model.requests).toEqual([]);
+    expect(touched).toEqual([]);
+  });
+
+  it("takes production's summary route for an uncached class when asked, without any Soniox call", async () => {
+    const model = fakeModel();
+    const record = await replayClass(replayDeps({
+      wise: readOnlyWise(sessionDetail(RECORDING)).wise, soniox: refusingSoniox(), callModel: model.callModel as never,
+      transcriptSource: async () => null, requireCachedTranscript: true, summaryWhenNoCachedTranscript: true,
+    }), SAMPLE);
+    expect(record.outcome).toBe("fallback:speakers_unclear");
+    expect(record.soniox).toBeNull();
+    expect(record.summaryDraft).not.toBeNull();
+    expect(record.calls.every((call) => call.purpose === "summary_draft")).toBe(true);
+  });
+
+  it("refuses every Soniox call in a cache-only replay", async () => {
+    const stub = refusingSoniox();
+    await expect(stub.create({ audioUrl: "x", terms: [], general: [], clientReferenceId: "x" })).rejects.toThrow("soniox_disabled");
+    await expect(stub.remove("x")).rejects.toThrow("soniox_disabled");
+  });
+
+  it("can switch off the summary draft and the posted-draft judge", async () => {
+    const model = fakeModel();
+    const record = await replayClass(replayDeps({
+      wise: readOnlyWise(sessionDetail(RECORDING)).wise, soniox: refusingSoniox(), callModel: model.callModel as never,
+      transcriptSource: async () => cachedTranscript(), requireCachedTranscript: true, passes: { summaryDraft: false, postedJudge: false },
+    }), { ...SAMPLE, postedFields: GOOD_FIELDS, postedSource: "row" });
+    expect(record).toMatchObject({ outcome: "draft", summaryDraft: null, posted: null });
+    expect(record.calls.every((call) => call.purpose === "transcript_draft")).toBe(true);
+  });
+
+  it("stops starting classes once the model spend reaches --max-model-usd", async () => {
+    const samples = [SAMPLE, { ...SAMPLE, wiseSessionId: "6a0000000000000000000a02" }, { ...SAMPLE, wiseSessionId: "6a0000000000000000000a03" }];
+    const records = await runReplay(replayDeps({
+      wise: readOnlyWise(sessionDetail(RECORDING)).wise, soniox: refusingSoniox(), transcriptSource: async () => cachedTranscript(),
+      requireCachedTranscript: true,
+    }), samples, { concurrency: 1, maxModelUsd: 0.001 });
+    expect(records.map((record) => record.outcome)).toEqual(["draft", "skip:model_budget", "skip:model_budget"]);
+  });
+});
+
 describe("replay summary", () => {
   it("measures holds, fallbacks, judge efforts and cost, and its markdown holds no lesson text", async () => {
     const soniox = fakeSoniox();
@@ -559,7 +636,7 @@ describe("replay summary", () => {
     const markdown = renderReplayMarkdown({ summary, records, commit: "local:abc", generatedAt: new Date("2026-09-30T05:00:00.000Z") });
     expect(markdown).toContain("| fallback | 1 |");
     expect(markdown).toContain("acceptance ≤ 20%: **NO**");
-    expect(markdown).toContain("writer v5 and judge v5");
+    expect(markdown).toContain("writer v7 and judge v7");
     expect(markdown).toContain("at `medium` and `high` on the same messages (a draft passes only when every level passes it)");
     expect(markdown).toContain("| medium | 10 | 5 | 0 | 20.0 s | 20.0 s |");
     expect(markdown).toContain("Pairs: 2; same verdict 2;");

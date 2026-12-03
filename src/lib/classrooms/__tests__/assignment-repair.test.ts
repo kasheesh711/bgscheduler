@@ -31,6 +31,13 @@ function assertNoOverlap(rows: AssignmentResultRow[]) {
 }
 
 describe("classroom incident regressions", () => {
+  it("moves an unprotected last-resort assignment into a free standard room", () => {
+    const catalog = [...rooms, { ...rooms[0], name: "Dream. Plan. Do.", category: "overflow_only" as const }];
+    const input = [row("saved", "Dream. Plan. Do.")];
+    expect(repairClassroomAssignmentRows(input, catalog, { optimizeContinuity: false })[0].assignedRoom).toBe("A");
+    expect(repairClassroomAssignmentRows([{ ...input[0], overrideRoom: "Dream. Plan. Do." }], catalog)[0].assignedRoom).toBe("Dream. Plan. Do.");
+  });
+
   it("fits September 5 including all five Shop classes without overlaps or relaxed hard constraints", () => {
     // Nicknames retain the code-owned tutor rules; all student and Wise identifiers are synthetic.
     const sessions = fixture.map(r => ({ ...r, startTime: new Date(r.startTime), endTime: new Date(r.endTime) }));
@@ -93,9 +100,9 @@ describe("classroom incident regressions", () => {
     expect(blocked[0].status).toBe("no_room");
   });
 
-  it("never allocates another class into a non-publishable class's retained Wise room", () => {
+  it.each(["OFFLINE", "SCHEDULED"])("protects a non-publishable %s class's retained Wise room", (sessionType) => {
     const result = repairClassroomAssignmentRows([
-      row("unpublishable", NO_ROOM_AVAILABLE, { wiseClassId: null, currentWiseLocation: "A" }),
+      row("unpublishable", NO_ROOM_AVAILABLE, { sessionType, wiseClassId: null, currentWiseLocation: "A" }),
       row("large", "A", { studentCount: 3, minCapacity: 3 }),
     ], rooms);
     expect(result.find(r => r.wiseSessionId === "large")?.status).toBe("no_room");
@@ -118,8 +125,8 @@ describe("classroom incident regressions", () => {
     expect(result[0].assignedRoom).toBe("B");
   });
 
-  it("protects retained Wise occupancy even when both saved rows previously had rooms", () => {
-    const saved = [previous(row("fixed", "B", { currentWiseLocation: "A", wiseClassId: null })),
+  it.each(["OFFLINE", "SCHEDULED"])("protects retained %s occupancy when both saved rows had rooms", (sessionType) => {
+    const saved = [previous(row("fixed", "B", { sessionType, currentWiseLocation: "A", wiseClassId: null })),
       previous(row("other", "A", { minCapacity: 3, studentCount: 3 }))];
     const result = reconcileClassroomAssignments({ sessions: saved, previousRows: saved, rooms });
     expect(result.rows.find(r => r.wiseSessionId === "fixed")?.assignedRoom).toBe("A");

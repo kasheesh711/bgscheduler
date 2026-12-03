@@ -5,6 +5,7 @@ import {
   type AssignmentSession,
 } from "../assignment-engine";
 import {
+  CORE_TEACHING_ROOM_PRIORITY,
   DEFAULT_CLASSROOM_ROOMS,
   NO_ROOM_AVAILABLE,
   ROOM_JOY,
@@ -58,6 +59,26 @@ function roomsFor(...names: string[]): ClassroomRoomDefinition[] {
 }
 
 describe("assignClassrooms", () => {
+  it.each(["Dream. Plan. Do.", "Trust the Process"])("uses %s only after suitable standard rooms, unless overridden", (name) => {
+    for (const standard of ["Focus", "Relax (TV)", ROOM_JOY]) {
+      const catalog = roomsFor(name, standard);
+      expect(assignClassrooms([session()], catalog).rows[0].assignedRoom).toBe(standard);
+      expect(assignClassrooms([session()], catalog, new Map([["session-1", name]])).rows[0].assignedRoom).toBe(name);
+      expect(assignClassrooms([session()], [roomByName(name)]).rows[0].assignedRoom).toBe(name);
+    }
+  });
+
+  it.each(["Eureka", "Now", "Productive"])("rejects %s allocations and overrides", (room) => {
+    const result = assignClassrooms([session()], roomsFor(room, "Focus"), new Map([["session-1", room]]));
+    expect(result.rows[0].assignedRoom).toBe("Focus");
+    expect(result.rows[0].warnings).toContain("invalid_override_room");
+    expect(assignClassrooms([session()], roomsFor(room)).rows[0].status).toBe("no_room");
+  });
+
+  it("uses Dream. Plan. Do. before Trust the Process when only last-resort rooms remain", () => {
+    expect(assignClassrooms([session()], roomsFor("Dream. Plan. Do.", "Trust the Process")).rows[0].assignedRoom).toBe("Dream. Plan. Do.");
+  });
+
   it("uses Wise studentCount for capacity and selects the smallest sufficient room", () => {
     const result = assignClassrooms([
       session({ studentCount: 8, classType: "GROUP" }),
@@ -281,11 +302,28 @@ describe("assignClassrooms", () => {
 
   it("honors preferred rooms before general rooms when valid", () => {
     const result = assignClassrooms([
-      session({ tutorDisplayName: "Apivit (Ek) Sirithana" }),
+      session({ tutorDisplayName: "Usanee (Aey) Tortermpun" }),
     ], DEFAULT_CLASSROOM_ROOMS);
 
-    expect(result.rows[0].preferredRoom).toBe("OMG");
-    expect(result.rows[0].assignedRoom).toBe("OMG");
+    expect(result.rows[0].preferredRoom).toBe("Cool");
+    expect(result.rows[0].assignedRoom).toBe("Cool");
+  });
+
+  it.each([
+    { tutorDisplayName: "Apivit (Ek) Sirithana", room: "Trust the Process" },
+    { tutorDisplayName: "Apivit (Ek) Sirithana Online", room: "Trust the Process" },
+    { tutorDisplayName: "Smit (Tito) Kanjanapas", room: "OMG" },
+    { tutorDisplayName: "Smit (Tito) Kanjanapas Online", room: "OMG" },
+  ])("gives $tutorDisplayName top priority for $room", ({ tutorDisplayName, room }) => {
+    const result = assignClassrooms([
+      session({ wiseSessionId: "other", tutorDisplayName: "Generic Tutor", startMinute: 9 * 60, endMinute: 11 * 60 }),
+      session({ wiseSessionId: "priority", tutorDisplayName, startMinute: 10 * 60, endMinute: 11 * 60 }),
+    ], DEFAULT_CLASSROOM_ROOMS);
+
+    const row = result.rows.find((candidate) => candidate.wiseSessionId === "priority")!;
+    expect(row.preferredRoom).toBe(room);
+    expect(row.assignedRoom).toBe(room);
+    expect(row.ruleTrace).toContain(`assigned priority preferred room: ${room}`);
   });
 
   it("assigns Mek to Iconic (TV) when available", () => {
@@ -351,8 +389,8 @@ describe("assignClassrooms", () => {
     { tutorDisplayName: "Buzz", preferredRoom: "Tesla" },
     { tutorDisplayName: "Lukas", preferredRoom: "Keep Going (TV)" },
     { tutorDisplayName: "Mookie", preferredRoom: "Nerd" },
-    { tutorDisplayName: "Tito", preferredRoom: ROOM_THINK_OUTSIDE_THE_BOX },
-    { tutorDisplayName: "Ek", preferredRoom: "OMG" },
+    { tutorDisplayName: "Tito", preferredRoom: "OMG" },
+    { tutorDisplayName: "Ek", preferredRoom: "Trust the Process" },
   ])("protects $tutorDisplayName's preferred room from an earlier overlapping generic session", ({ tutorDisplayName, preferredRoom }) => {
     const result = assignClassrooms(
       [
@@ -521,7 +559,7 @@ describe("assignClassrooms", () => {
     expect(result.rows[0].assignedRoom).toBe("Iconic (TV)");
   });
 
-  it("treats Dream. Plan. Do. as a priority standard room before non-core rooms", () => {
+  it("uses a standard room before Dream. Plan. Do.", () => {
     const result = assignClassrooms(
       [session({ studentCount: 1 })],
       [
@@ -530,7 +568,7 @@ describe("assignClassrooms", () => {
       ],
     );
 
-    expect(result.rows[0].assignedRoom).toBe("Dream. Plan. Do.");
+    expect(result.rows[0].assignedRoom).toBe("Side Room");
   });
 
   it("gives Kevin Think Outside the Box over overlapping automatic preferred-room sessions", () => {
@@ -556,8 +594,8 @@ describe("assignClassrooms", () => {
     expect(kevin.preferredRoom).toBe(ROOM_THINK_OUTSIDE_THE_BOX);
     expect(kevin.assignedRoom).toBe(ROOM_THINK_OUTSIDE_THE_BOX);
     expect(kevin.ruleTrace).toContain(`assigned Kevin priority room: ${ROOM_THINK_OUTSIDE_THE_BOX}`);
-    expect(tito.preferredRoom).toBe(ROOM_THINK_OUTSIDE_THE_BOX);
-    expect(tito.assignedRoom).not.toBe(ROOM_THINK_OUTSIDE_THE_BOX);
+    expect(tito.preferredRoom).toBe("OMG");
+    expect(tito.assignedRoom).toBe("OMG");
   });
 
   it("honors Kevin's own valid room override instead of the automatic priority room", () => {
@@ -759,7 +797,7 @@ describe("assignClassrooms", () => {
     expect(mek.assignedRoom).toBe("Iconic (TV)");
   });
 
-  it("lets a displaced preferred tutor (Ek) return to OMG on their next session instead of sticking to the fallback room", () => {
+  it("lets a displaced preferred tutor (Aey) return to Cool on their next session instead of sticking to the fallback room", () => {
     const result = assignClassrooms(
       [
         session({
@@ -771,27 +809,27 @@ describe("assignClassrooms", () => {
         }),
         session({
           wiseSessionId: "ek-first",
-          tutorDisplayName: "Apivit (Ek) Sirithana",
+          tutorDisplayName: "Usanee (Aey) Tortermpun",
           startMinute: 9 * 60,
           endMinute: 10 * 60,
         }),
         session({
           wiseSessionId: "ek-second",
-          tutorDisplayName: "Apivit (Ek) Sirithana",
+          tutorDisplayName: "Usanee (Aey) Tortermpun",
           startMinute: 10 * 60 + 30,
           endMinute: 11 * 60 + 30,
         }),
       ],
-      roomsFor("OMG", "Cool"),
-      new Map([["override-blocker", "OMG"]]),
+      roomsFor("Cool", "OMG"),
+      new Map([["override-blocker", "Cool"]]),
     );
 
     const ekFirst = result.rows.find((row) => row.wiseSessionId === "ek-first")!;
     const ekSecond = result.rows.find((row) => row.wiseSessionId === "ek-second")!;
-    expect(ekFirst.assignedRoom).not.toBe("OMG");
-    expect(ekSecond.preferredRoom).toBe("OMG");
-    expect(ekSecond.assignedRoom).toBe("OMG");
-    expect(ekSecond.ruleTrace).toContain("assigned preferred room: OMG");
+    expect(ekFirst.assignedRoom).not.toBe("Cool");
+    expect(ekSecond.preferredRoom).toBe("Cool");
+    expect(ekSecond.assignedRoom).toBe("Cool");
+    expect(ekSecond.ruleTrace).toContain("assigned preferred room: Cool");
   });
 
   it("uses general continuity (not sticky) when the gap is 15 minutes or less", () => {
@@ -1011,5 +1049,31 @@ describe("assignClassrooms", () => {
     expect(ras.assignedRoom).not.toBe("Never Ever (TV)");
     expect(ras.assignedRoom).toBe("Remember (TV)");
     expect(ras.status).toBe("assigned");
+  });
+
+  it("fills the right-wing rooms before spare TV rooms when the core rooms are busy", () => {
+    // The active core and right-wing rooms fill before spare TV rooms.
+    const sessions = Array.from({ length: CORE_TEACHING_ROOM_PRIORITY.length }, (_, index) => session({
+      groupId: `group-${index}`,
+      tutorDisplayName: `Plain Tutor ${index}`,
+      wiseTeacherId: `teacher-${index}`,
+      wiseSessionId: `session-${index}`,
+      wiseClassId: `class-${index}`,
+    }));
+    const result = assignClassrooms(sessions, DEFAULT_CLASSROOM_ROOMS);
+    const used = new Set(result.rows.map((row) => row.assignedRoom));
+
+    expect(result.counts.noRoomCount).toBe(0);
+    expect([...used].sort()).toEqual([...CORE_TEACHING_ROOM_PRIORITY].sort());
+  });
+
+  it("fills every original core room before the first right-wing room", () => {
+    const sessions = Array.from({ length: 14 }, (_, index) => session({
+      groupId: `group-${index}`, tutorDisplayName: `Plain Tutor ${index}`, wiseTeacherId: `teacher-${index}`,
+      wiseSessionId: `session-${index}`, wiseClassId: `class-${index}`,
+    }));
+    const used = assignClassrooms(sessions, DEFAULT_CLASSROOM_ROOMS).rows.map((row) => row.assignedRoom);
+
+    expect(used.filter((room) => !CORE_TEACHING_ROOM_PRIORITY.slice(0, 13).includes(room as never))).toEqual(["Consistency Wins"]);
   });
 });

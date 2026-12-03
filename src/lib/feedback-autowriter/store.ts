@@ -10,7 +10,7 @@ import { AUTOWRITER_JUDGE_ERRORS_ALERT, AUTOWRITER_JUDGE_STAGE_ERRORS_ALERT } fr
 import { JUDGE_PROMPT_VERSION } from "./judge";
 import type { CallRecord } from "./pipeline";
 import { PROMPT_VERSION } from "./prompt";
-import type { PostFinishState, SubmitStore } from "./submit";
+import { fieldsHash, type PostFinishState, type SubmitStore } from "./submit";
 import type { BillingPlan, ModelArm } from "./types";
 
 const C = schema.feedbackAutowriterControl;
@@ -357,6 +357,83 @@ export function sessionSubmitStore(
   };
 }
 
+/**
+ * The SubmitStore for the owner's no-show note on a `held` class (`no-show-post.ts`). Its claim is `held → posting`
+ * under the same atomic conditions as `sessionSubmitStore`'s (live, not halted, the teacher Wise showed is the stored
+ * one and switched on, no other POST unsettled); the held alert is dropped and `claimMetadata` (the expected
+ * submission and student, for reconciliation) is stored. No model wrote it: `arm` stays null. `finish` and `halt` are
+ * the session store's, so the sweep reconciles it like any other POST.
+ */
+export function heldNoShowSubmitStore(db: Database, wiseSessionId: string, claimMetadata: Record<string, unknown>,
+  held: { reason: string }): SubmitStore {
+  return heldSubmitStore(db, wiseSessionId, claimMetadata, held);
+}
+
+/** A reviewed held draft from a direct owner request. Normal jobs and HTTP routes never use this store. */
+export function heldRecoverySubmitStore(db: Database, wiseSessionId: string, claimMetadata: Record<string, unknown>,
+  held: { reason: string; fieldsSha256: string; authorizationRef: string; expiresAt: Date }): SubmitStore {
+  return heldSubmitStore(db, wiseSessionId, { ...claimMetadata, ownerRecovery: held }, held, held);
+}
+
+function heldSubmitStore(db: Database, wiseSessionId: string, claimMetadata: Record<string, unknown>, held: { reason: string },
+  recovery?: { fieldsSha256: string; authorizationRef: string; expiresAt: Date }): SubmitStore {
+  const base = sessionSubmitStore(db, wiseSessionId, "", claimMetadata);
+  return {
+    ...base,
+    // Not sent (Wise rate limited, the blank still there): the class goes back to its hold, not into the pipeline.
+    async finish(state, detail) {
+      if (state !== "pending") return base.finish(state, detail);
+      await db.update(S).set({
+        state: "held",
+        reason: held.reason,
+        nextAttemptAt: null,
+        metadata: sql`${S.metadata} || ${JSON.stringify({ alertKind: "held", noShowPost: { notSent: detail } })}::jsonb`,
+        updatedAt: nowSql,
+      }).where(and(eq(S.wiseSessionId, wiseSessionId), eq(S.state, "posting")));
+    },
+    async claimPost(input) {
+      if (recovery && (!recovery.authorizationRef.trim() || input.fieldsSha256 !== recovery.fieldsSha256 ||
+        fieldsHash(input.fields) !== recovery.fieldsSha256 || !Number.isFinite(recovery.expiresAt.getTime()) ||
+        recovery.expiresAt.getTime() <= Date.now() || recovery.expiresAt.getTime() > Date.now() + 24 * 60 * 60_000)) {
+        return { claimed: false, reason: "conditions" };
+      }
+      let rows: Array<{ id: string }>;
+      try {
+        rows = await db.update(S).set({
+          state: "posting",
+          reason: recovery ? "owner_recovery" : "no_show_note",
+          postStartedAt: nowSql,
+          bodyHash: input.bodyHash,
+          fieldsSha256: input.fieldsSha256,
+          fields: input.fields as unknown as Record<string, string>,
+          billing: input.billing as unknown as Record<string, unknown>,
+          arm: recovery ? input.arm : null,
+          ...(recovery && claimMetadata.draftEvidence === "transcript" ? { evidence: "transcript" as const } : {}),
+          metadata: sql`(${S.metadata} - 'alertKind') || ${JSON.stringify({ ...claimMetadata, freshReadAt: input.freshReadAt.toISOString() })}::jsonb`,
+          updatedAt: nowSql,
+        }).where(and(
+          eq(S.wiseSessionId, wiseSessionId),
+          eq(S.state, "held"),
+          // Still the hold the owner selected: not re-held for something else meanwhile.
+          eq(S.reason, held.reason),
+          recovery ? sql`now() < ${recovery.expiresAt.toISOString()}::timestamptz`
+            : sql`${S.metadata} -> 'noShow' is not null and ${S.metadata} -> 'noShow' <> 'null'::jsonb`,
+          eq(S.wiseTeacherUserId, input.teacherId),
+          sql`exists (select 1 from feedback_autowriter_control c where c.id = 'default' and c.mode = 'live'
+            and c.halted_at is null and not (c.disabled_tutors ? ${input.teacherId}))`,
+          sql`not exists (select 1 from feedback_autowriter_sessions p where ${unsettledPostSql})`,
+        )).returning({ id: S.id });
+      } catch (error) {
+        if (isUniqueViolation(error)) return { claimed: false, reason: "post_in_flight" };
+        throw error;
+      }
+      if (rows.length > 0) return { claimed: true };
+      const [other] = await db.select({ id: S.id }).from(S).where(inArray(S.state, [...UNSETTLED_POST_STATES])).limit(1);
+      return { claimed: false, reason: other ? "post_in_flight" : "conditions" };
+    },
+  };
+}
+
 /** Move a row out of a post-claim state after a read-only reconciliation. */
 export async function reconcilePostedRow(db: Database, wiseSessionId: string, from: "posting" | "awaiting_event", to: {
   state: "awaiting_event" | "verified" | "unknown_outcome" | "verify_failed";
@@ -396,16 +473,41 @@ export async function listDueRows(db: Database): Promise<AutowriterSessionRow[]>
  * Persist a submitted Soniox job while holding the lease, so a dead worker's
  * job can be found again. Its submit time bounds how long it may keep running.
  */
-export async function setSonioxTranscription(db: Database, wiseSessionId: string, token: string, transcriptionId: string): Promise<boolean> {
+export async function setSonioxTranscription(db: Database, wiseSessionId: string, token: string, transcriptionId: string, metadata: Record<string, unknown> = {}): Promise<boolean> {
   const rows = await db.update(S).set({
     sonioxTranscriptionId: transcriptionId,
     evidence: "transcript",
     // App wall clock, as an ISO string, keyed to the job: the worker only times the job it is polling.
-    metadata: sql`${S.metadata} || ${JSON.stringify({ sonioxSubmittedJob: transcriptionId, sonioxSubmittedAt: new Date().toISOString() })}::jsonb`,
+    metadata: sql`${S.metadata} || ${JSON.stringify({ ...metadata, sonioxSubmittedJob: transcriptionId, sonioxSubmittedAt: new Date().toISOString() })}::jsonb`,
     updatedAt: nowSql,
   }).where(and(eq(S.wiseSessionId, wiseSessionId), eq(S.state, "generating"), eq(S.leaseToken, token)))
     .returning({ id: S.id });
   return rows.length > 0;
+}
+
+/**
+ * Thai shares (`metadata.transcript.thaiShare`) of the class's Soniox transcripts — not those written from Zoom's
+ * captions — for its other sessions with this tutor (`teacherIds`: their Wise accounts) that ended since `since`. A
+ * substitute or a new tutor of the class does not inherit another tutor's lessons. Empty when there are none.
+ */
+export async function classSonioxThaiShares(db: Database, input: {
+  wiseClassId: string;
+  teacherIds: readonly string[];
+  excludeSessionId: string;
+  since: Date;
+}): Promise<number[]> {
+  if (input.teacherIds.length === 0) return [];
+  const rows = await db.select({ share: sql<string>`${S.metadata} -> 'transcript' ->> 'thaiShare'` }).from(S).where(and(
+    eq(S.wiseClassId, input.wiseClassId),
+    inArray(S.wiseTeacherUserId, [...input.teacherIds]),
+    sql`${S.wiseSessionId} <> ${input.excludeSessionId}`,
+    gte(S.scheduledEndAt, input.since),
+    // A transcript too short to write from is no evidence of how the class talks.
+    sql`coalesce(${S.reason}, '') not in ('recording_too_short', 'transcript_too_short')`,
+    sql`${S.metadata} -> 'transcript' ->> 'thaiShare' is not null`,
+    sql`coalesce(${S.metadata} -> 'transcript' ->> 'source', 'soniox') = 'soniox'`,
+  ));
+  return rows.map((row) => Number(row.share));
 }
 
 /**
@@ -497,7 +599,7 @@ export async function flagNoRecording(db: Database, endedBefore: Date, disabledT
   }).where(and(
     inArray(S.state, ["awaiting_recording", "transcribing"]),
     lt(S.scheduledEndAt, endedBefore),
-    sql`coalesce(${S.reason}, '') not in ('recording_too_short', 'zoom_transcript_pending', 'wise_read_failed') and coalesce(${S.reason}, '') not like 'infra:%'`,
+    sql`coalesce(${S.reason}, '') not in ('recording_too_short', 'zoom_transcript_pending', 'zoom_draft_held', 'zoom_writer_failed', 'wise_read_failed') and coalesce(${S.reason}, '') not like 'infra:%'`,
     sql`not (${S.state} = 'awaiting_recording' and coalesce(${S.metadata} ->> 'handover', '') = 'transcript_first')`,
     disabledTutors.length > 0
       ? or(isNull(S.wiseTeacherUserId), notInArray(S.wiseTeacherUserId, [...disabledTutors]))
@@ -554,11 +656,8 @@ export async function expireOverdueRows(db: Database, input: {
 
 /** Shadow drafts become eligible again when the owner switches to live. */
 export async function requeueShadowDrafts(db: Database, minDeadline: Date): Promise<number> {
-  // Back to work. A judged transcript draft of the current prompt and judge versions that both judge levels passed
-  // (v5) is posted as it is, never re-read: its transcript's review window keeps running, as does a class that fell
-  // back to the summary (it never reads its transcript again). Any other draft may transcribe again (an older
-  // version's, or one judged at a single level, is written and judged again: `reusableTranscriptDraft` in job.ts),
-  // so its window starts again when it is next done. The levels are `AUTOWRITER_JUDGE_EFFORTS` (judge.ts schema).
+  // Current post-first drafts and historical drafts passed by both judges keep their review window.
+  // Other drafts must be generated again; reusableTranscriptDraft in job.ts applies the same policy.
   const guide = activeStyleGuide("Mimi");
   const matchingStyle = sql`case when ${Boolean(guide)} and ${inArray(S.wiseTeacherUserId, rosterAccountIds("Mimi"))}
     then ${S.metadata} -> 'pipeline' -> 'styleGuide' = ${JSON.stringify(styleGuideStamp(guide))}::jsonb
@@ -566,11 +665,11 @@ export async function requeueShadowDrafts(db: Database, minDeadline: Date): Prom
   const rows = await db.update(S).set({
     state: "pending",
     nextAttemptAt: null,
-    metadata: sql`case when (${S.metadata} ->> 'draftEvidence' = 'transcript' and ${S.metadata} -> 'judge' ->> 'faithful' = 'true'
+    metadata: sql`case when (${S.metadata} ->> 'draftEvidence' = 'transcript' and (${S.metadata} -> 'pipeline' ->> 'qualityReview' = 'deferred' or (${S.metadata} -> 'judge' ->> 'faithful' = 'true'
         and ${S.metadata} -> 'judge' -> 'levels' -> 'medium' ->> 'faithful' = 'true'
         and ${S.metadata} -> 'judge' -> 'levels' -> 'high' ->> 'faithful' = 'true'
+        and ${S.metadata} -> 'pipeline' ->> 'judgeVersion' = ${String(JUDGE_PROMPT_VERSION)}))
         and ${S.metadata} -> 'pipeline' ->> 'promptVersion' = ${String(PROMPT_VERSION)}
-        and ${S.metadata} -> 'pipeline' ->> 'judgeVersion' = ${String(JUDGE_PROMPT_VERSION)}
         and ${matchingStyle}) or ${S.metadata} ? 'summaryFallback'
       then ${S.metadata} - 'triagedAt' else ${S.metadata} - 'sonioxRetainUntil' - 'triagedAt' end`,
     updatedAt: nowSql,
@@ -605,7 +704,7 @@ export async function retryHeldSession(db: Database, wiseSessionId: string, inpu
     metadata: sql`(${S.metadata} - 'alertKind' - 'transcribeErrors' - 'genericErrors' - 'writerErrors' - 'judgeErrors' - 'judgeUnreached'
       - 'judgeUnreachedCause' - 'judgeFailingSince' - 'recordingShortSeenAt' - 'judge'
       - 'draftEvidence' - 'pipeline' - 'transcript' - 'handover' - 'summaryAtHandover' - 'summaryFallback' - 'sonioxFailure'
-      - 'writerFailure' - 'sonioxRetainUntil' - 'triagedAt')
+      - 'writerFailure' - 'sonioxRetainUntil' - 'triagedAt' - 'summaryOnlyHeld' - 'noShow' - 'zoomWaitSince')
       || ${JSON.stringify({ retriedBy: input.actor })}::jsonb
       || jsonb_build_object('retriedAt', now()::text, 'retriedFrom', ${S.state}::text)`,
     alertsSent: sql`${S.alertsSent} - 'held' - 'expired'`,

@@ -1,6 +1,8 @@
 # Feedback Autowriter
 
-**Status:** live since 2026-09-29, constrained rollout (27 tutors since 2026-10-02, both of each tutor's Wise accounts). **Code:** [`src/lib/feedback-autowriter/`](../../src/lib/feedback-autowriter/).
+**Posting policy, 27 October 2026:** The production path returns a valid writer draft before model quality review. Quality and style assessments remain internal. Summary-only feedback, including a Thai summary after transcript fallback, is no longer held solely for its source. Class identity, attendance, form, billing, existing-submission, single-POST and read-back checks still apply. The old `FEEDBACK_AUTOWRITER_HOLD_SUMMARY_ONLY` switch is retired. Earlier dated sections below record the former policy. See the [change and evidence report](../operations/autowriter-post-first-2026-10-27.md) for release status and measured limits.
+
+**Status:** live since 2026-09-29; every online tutor since 2026-10-05 (48 tutors, both of each tutor's Wise accounts). **Code:** [`src/lib/feedback-autowriter/`](../../src/lib/feedback-autowriter/).
 **Runbook:** [`operations/feedback-autowriter.md`](../operations/feedback-autowriter.md). **API:** [`reference/api/feedback-autowriter.md`](../reference/api/feedback-autowriter.md).
 **Dashboard:** `/feedback-autowriter` (nav: Scheduling & Tutors → Feedback Autowriter), described in
 [Dashboard](#dashboard-feedback-autowriter): a to-do list for the owner, the expansion gate and its trends, one row per
@@ -21,7 +23,7 @@ simply ingests what the autowriter posted like any other submission.
 
 | Rule | Where |
 |---|---|
-| Only the roster tutors, on both of their Wise accounts: Kevin, Gift, Ek, Peat, Mimi (29 Sep, chosen by online-class volume to cover ≥20% of institution online classes), plus Ras, Celeste, Taki, Dome, Mandy, Grace, Mint, Fluke (Chettaporn, not Fluke-Supha), Calvin, Lukas, A (Anavat), Ohm and Mookie (2 Oct, owner decision, written by Luna first — see [Models](#models)), plus Aey, Mikki, Sagotty, Buzz, Linn, Eng, Kavin, Copter and Amy (cohort 4, also 2 Oct: the next 9 by 1:1 online hours in the 30 days before, also Luna first; roster share of online classes 446/839 → 725/839). On both accounts: the "… Online" one and their main one. Tutors teach online from either (all of Gift's online classes in September were on her main account); in-person classes on either are skipped by the session type below | [`roster.ts`](../../src/lib/feedback-autowriter/roster.ts) |
+| Only the roster tutors, on both of their Wise accounts: Kevin, Gift, Ek, Peat, Mimi (29 Sep, chosen by online-class volume to cover ≥20% of institution online classes), plus Ras, Celeste, Taki, Dome, Mandy, Grace, Mint, Fluke (Chettaporn, not Fluke-Supha), Calvin, Lukas, A (Anavat), Ohm and Mookie (2 Oct, owner decision, written by Luna first — see [Models](#models)), plus Aey, Mikki, Sagotty, Buzz, Linn, Eng, Kavin, Copter and Amy (cohort 4, also 2 Oct: the next 9 by 1:1 online hours in the 30 days before, also Luna first; roster share of online classes 446/839 → 725/839), plus Tito, Petch-Than, Praew, Shop, Tai, Menika, Fay, Pat, Punlee, Pech, Jennie, Mek-Sila, Pakgad, Glai, Rew, Win, Sunday, Nithit, Key, Ayush and Art (cohort 5, 5 Oct: every remaining tutor with an online class in the 30 days before, Luna first; 750/860 → 860/860). A new hire is added by hand: the dashboard's gate details list any account with an online class in the last 14 days that the roster lacks (`loadUncoveredTutors`). On both accounts: the "… Online" one and their main one. Tutors teach online from either (all of Gift's online classes in September were on her main account); in-person classes on either are skipped by the session type below | [`roster.ts`](../../src/lib/feedback-autowriter/roster.ts) |
 | Session `type=SCHEDULED`, `classType=ONE_TO_ONE`, exactly one student who attended ≥50%, meeting `ENDED`. The tutor joining their own class again is not a student: their other Wise account, or a Zoom guest (no Wise account) under one of their names (Peat, 29 Sep, joined twice more as "Kasidej Jungrakangthong" and "Peat"). Any other extra participant still counts, so the class is skipped — except a student who joined by Zoom link as a guest: when the Wise account attended under 50% and exactly one guest and the tutor both stayed ≥ 80% of the class, the guest is the student (owner rule, 29 Sep); the Wise account stays the one billed, credit-checked and named, the guest's name is redacted as the same `[STUDENT_1]` (device, family and place words like "Zoom", "iPad", "Mom" or "Office" are left alone), and the row records `studentJoinedAsGuest`. While attendance settles (60 min), an account plus a guest is retried, not skipped for good. The student whose credit is checked is stored with the POST claim and re-used by reconciliation. The one student must be a Wise user (`student_not_wise_user` otherwise: retried while attendance settles, then held). A title starting "In-Person Session" / "On-site Session" is out of scope even if Wise's type says online (`session_type_in_person_title`) | `evaluateSessionGates`, `studentParticipants` in [`session.ts`](../../src/lib/feedback-autowriter/session.ts) |
 | Before the post-class deadline (≥30 min margin) | same |
 | Only when the teacher submission is Wise's blank auto-submission (`metadata.autoSubmitted=true`, all answers empty); anything a person wrote is never touched | `classifyTeacherSubmission` |
@@ -64,6 +66,10 @@ Offline, group and absence cases stay with the tutor (see *gate dispositions* be
    infrastructure failure, never a reason to fall back; the Luna fallback has no such model check.
    Service failures (credit, outage, time-out, a provider-side generation error, a judge level that gives no verdict
    twice) never go to the fallback: the session retries in 10 minutes and the run reports an infrastructure error.
+   One exception: a writer's own time-out (its full 180 s, not one our deadline cut short) hands the class to the
+   next writer in the same run, when there is one, which may use only the time the judges do not need. If its draft
+   does not pass, the run still ends as that time-out, counted toward `writer_failed` as before (see
+   [Writer time-outs](#writer-time-outs-go-to-the-next-writer-12-oct)).
    A rate limit is first tried again in the same run, a few seconds apart
    ([below](#rate-limits-tried-again-in-the-same-run-30-sep-evening)).
 6. **Shadow or live.** Shadow stores the draft (`would_submit`). Live runs
@@ -318,7 +324,48 @@ first is switched on. No prompt changed: writer and judge versions stay 5.
   level's verdict (a time-out) is still a judge failure, as before. A draft still passes only on a complete verdict
   from both levels.
 
+### Writer time-outs go to the next writer (12 Oct)
+
+Luna (reasoning `max`, first writer for the tutors added on 2 and 5 Oct) slowed down on hour-long transcripts: 23 of
+175 Luna transcript calls timed out at 180 s from 1 to 12 Oct (7 of 19 on 12 Oct alone). Each time-out ended the
+run, retried the class 10 minutes later with Luna first again, and the third sent it to Wise's summary
+(`writer_failed`) — Sol, the second writer, was never tried. Now (`runWritingPipeline` in
+[`pipeline.ts`](../../src/lib/feedback-autowriter/pipeline.ts)):
+
+- A writer's **own** time-out (it used its full 180 s) hands the class to the next writer in the same run. The last
+  writer's time-out, a time-out our deadline cut short, and every other service failure (credit, rate limit,
+  connection, provider error, wrong model) still end the run at once, as before.
+- The next writer may use only the time the judges do not need: its call, rate-limit retries included, ends the
+  judges' full time-out (240 s on a transcript) plus 5 s before the deadline margin, and it is not called with less
+  than 30 s. After Luna's 180 s on a transcript and ~20 s of reads, Sol gets about 70 s (it answers in ~10 s), so the
+  judges still start with their full time-out — and a rate limit on Sol is not retried in that window. The POST fits
+  in the same run when the reads, Sol and the judges take under 140 s together; otherwise the next run posts the
+  judged draft as stored.
+- Its draft is validated, judged and (if rejected, and the judges leave time) repaired like any other. When it does
+  not pass, or the next writer fails too, the run ends as the first writer's time-out — a retry that counts toward
+  `writer_failed`, exactly as before; the reason names both (`infra:luna:timeout; sol:…`), and the result keeps
+  `rateLimited` / `creditExhausted` from what stopped the next writer. A judge failure on the handed-over draft ends
+  the run as that judge failure, which starts the writer's count again like any judge failure.
+- The same holds for every tutor's order (a Sol time-out goes to Luna), but Sol has not timed out since it became a
+  writer.
+
+Why this and not the alternatives (12 Oct measurements on 34 retained production transcripts, the exact text the
+writer was given): Luna at reasoning `high` answered in 16 s (p50; p90 44 s, never over 105 s) instead of 101 s (p90
+247 s, 8 of 34 over 180 s, one over 420 s), but the judges rejected 4 of its 32 judged drafts for giving the tutor's
+work to the student, against 1 of 32 at `max`; and a longer time-out cannot help, since 5 of 34 `max` calls took over
+240 s and the function cannot fit a writer over ~250 s plus the 240 s judges under `maxDuration` 800. In production
+Sol's transcript drafts pass the judges as often as Luna's (65/80 and 116/145, 1–12 Oct), and 18 of 23 after a Luna
+draft was rejected.
+
 ## Models
+
+**Current, 28 October:** Every tutor uses GPT-6.1 Terra at low reasoning first, with GPT-6 Luna at max as fallback. The route still requires zero data retention, denied data collection and structured-output support. Migration 0117 permits the new `terra` arm. Labels and trend totals retain the historical Sol, Luna and GLM arms.
+
+Attendance uses confirmed overlap with the scheduled lesson when entry/exit times and total attendance are consistent. All possible disconnected time is subtracted. This prevents a tutor's room left open for several hours from reducing a full lesson to 23% attendance. Without that evidence, the existing Wise-percentage check remains.
+
+Alert email keys identify the exact message body. A changed reason or halt notice therefore cannot reuse a key for different content; identical retries stay idempotent.
+
+The dated model history below records earlier policies.
 
 Since 2026-09-30 (owner decision: "Switch the writer to Sol for everyone today"; migration 0100 adds the arm `sol`).
 Since 2026-10-02 the writer order is chosen per tutor (`writersFor` in `config.ts`, from the roster's `writer` field,
@@ -540,7 +587,7 @@ Preview deployments never touch autowriter state.
 ## Operating loop: measurement (Phase 1, migration 0101)
 
 Measures every post against the owner's goal — **first-shot accuracy of at least 80% before adding tutors** — and
-never writes to Wise; the POST path is unchanged (plan: `.planning/quick/260929-lop-autowriter-operating-loop/`).
+never writes to Wise; the POST path is unchanged.
 
 **Immutable post log** (`feedback_autowriter_posts`). One row per text we put in Wise: the first shot of each class
 and every re-post. Content cannot change and rows cannot be deleted (triggers, SQLSTATE `55000`). First shots are
@@ -646,8 +693,10 @@ dashboard evaluates it live with the same SQL as the job; the job writes one app
 date (from 22:00 Bangkok, else for yesterday), but only from a run in which every earlier step succeeded and whose
 Wise activity mirror — checked before the run read it — synced within 30 minutes and reached known events (not its
 page cap); otherwise the date waits for a later run (it stays due until 21:59 the next day) and the run records why
-(`dailyGateSkipped`). Expansion grows the roster by half, rounded up (5 → 8 → 12 → 18 → 27), after the owner confirms
-— Phase 6. On 2 Oct the owner went from 5 to 18 tutors in one step, then to 27, before the gate passed (owner decision).
+(`dailyGateSkipped`). The plan grew the roster by half, rounded up (5 → 8 → 12 → 18 → 27), after the owner confirmed
+— Phase 6. The owner went from 5 to 18 tutors in one step and then to 27 on 2 Oct, and to every online tutor (48) on
+5 Oct, each before the gate passed (owner decisions). The gate is now an accuracy bar, not a roster step: it still
+decides how much of a tutor's work is reviewed.
 
 **The review job** (`/api/internal/feedback-autowriter/review`, hourly at :27 UTC, after the :17 activity sync):
 push critical incidents already waiting → check the activity mirror → snapshot first shots → derive fix events →
@@ -662,9 +711,7 @@ run red until the owner acknowledges it on the dashboard (What needs you → Inc
 ## Dashboard (`/feedback-autowriter`)
 
 One scrolling page that answers, in this order: **what needs the owner**, **are we getting better**, **who is next**.
-It replaces the nine number cards and the Overview / Quality / Review tabs (redesign PR 1; design of 30 Sep in
-[`docs/superpowers/specs/2026-09-30-autowriter-dashboard-redesign-design.md`](../superpowers/specs/2026-09-30-autowriter-dashboard-redesign-design.md),
-mockup A beside it). Nothing the tabs showed was dropped; the last table below says where each item went. The hold
+It replaces the nine number cards and the Overview / Quality / Review tabs (redesign PR 1; design of 30 Sep). Nothing the tabs showed was dropped; the last table below says where each item went. The hold
 tracker, the forward-scan decisions and the expansion candidates (PRs 2–4 of that design) add their parts when their
 data exists: until then there is no "tutor told" time, no Decisions group and no "Next in line" section.
 
@@ -675,8 +722,10 @@ data exists: until then there is no "tutor told" time, no Decisions group and no
 | **Pilot health** (right, one third) | The gate as one sentence ([`gateSentence`](../../src/lib/feedback-autowriter/gate-sentence.ts): "Gate blocked until 13 Oct: critical on 29 Sep." — a date only when critical verdicts alone block it; a critical flag or an unacknowledged API save leads without one: "Gate blocked: 1 unacknowledged API save and a critical verdict (29 Sep)."), only the criteria that are not met, the lower-bound bar marked at 70% and 80%; accuracy and coverage over the gate's 14 days (daily points, 7-day line, current figure with its counts); and the **Today** line: posted · waiting for a recording · held · tutor wrote first · out of scope, for the classes ending today in Bangkok | `review.gate`, `review.daily` (and `review.lookback`), `dashboard.today` |
 | **Trends** (2 × 2) | Accuracy and the gate (daily points, 7-day average, rolling 14-day Wilson lower bound, the 80% bar, a red marker on a day with a critical verdict) · Coverage (with the 70% floor) · Speed and cost (median minutes from class end to the post on the left axis, cost per posted class on the right) · Evidence and models (classes posted from the transcript and from the summary, the 7-day transcript share; writer share and holds by reason category below). A day without data is a gap, never a zero | `GET /api/feedback-autowriter/trends` ([`trends.ts`](../../src/lib/feedback-autowriter/trends.ts)) |
 | **Tutors** | One row per roster tutor: accuracy (accurate / reviewed), Wilson lower bound, coverage (posted / eligible), holds (held in the window / still open), real fixes and critical verdicts, review phase, and the status with the owner's On/Off switch | `dashboard.tutors` joined to `review.tutors` by `tutorKey` |
-| **Details** (collapsed) | **All classes** (the recent classes, every held class, and the review data's older posts; filters for review status, state, tutor and evidence) · By day · The gate in full (every criterion against its threshold) · By tutor (raw counts) · Totals, cost and speed · Wise webhooks · Incidents and the review job's last run | both payloads |
+| **Details** (collapsed) | **All classes** (the recent classes, every held class, and the review data's older posts; filters for review status, state, tutor and evidence) · By day · The gate in full (every criterion against its threshold) · By tutor (raw counts) · Totals, cost and speed · Wise webhooks · Incidents and the review job's last run · Class languages | both payloads (Class languages: its own route, on first open) |
 | **Drawer** | Whatever a row opens, in a right-hand sheet: a **review** (the immutable first shot — "recorded at post" or "reconstructed · hash-verified", with a warning when it landed without verifying — next to the current text with a word diff, the saves measured in Wise by actor, corrections, open flags, the verdict log, and the owner's Approve / Needs fix form), a **hold** (the reason in plain words from [`hold-reasons.ts`](../../src/lib/feedback-autowriter/hold-reasons.ts), the deadline countdown, the stored draft and the judge's problems when the page has them, when the alert was emailed), a **failed post**, an **incident** (with the owner's Acknowledge), or any other class of the log | the page's current payloads; a review as it was when it opened |
+
+**Class languages.** Each tutor–student pair (`wise_class_id` + `tutor_key` from `feedback_autowriter_roster_accounts`, else the Wise teacher id) is labelled from its last 90 days of Soniox transcripts (`metadata.transcript.thaiShare`, the same filters as the Zoom-English check): **English** when every share is under 0.03, **Thai** when the median is at least 0.30, otherwise **Bilingual**, and **Unknown** without transcripts; Zoom-captioned lessons are counted for display. The owner can override a label (table `feedback_autowriter_pair_languages`, migration 0116; `GET/PUT/DELETE /api/feedback-autowriter/pair-languages` — before 0116 the labels load and writes return 409). Display only: routing does not read the labels yet ([`pair-languages.ts`](../../src/lib/feedback-autowriter/pair-languages.ts)).
 
 **Who can do what.** Every admin sees the whole page. Only the owner gets the Controls menu, the tutor switches, the
 verdict form and Acknowledge; everyone else reads, and is told so ("Only the owner records verdicts.").

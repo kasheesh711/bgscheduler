@@ -25,6 +25,8 @@ export const AtomActivitySchema = z.object({
   totalQuestions: z.number().int().nonnegative(),
   answers: z.array(z.object({
     questionId: id,
+    /** Custom practices can mix subjects; older snapshots use the activity subject. */
+    subject: AtomSubjectSchema.optional(),
     answeredAt: timestamp,
     correct: z.boolean(),
     seconds: z.number().finite().nonnegative().nullable(),
@@ -62,6 +64,14 @@ export interface AtomSnapshot {
   activities: AtomActivity[];
   sourceHash: string;
 }
+/**
+ * A record with a list/transcript count disagreement or unsupported mark-based scoring. It is left out and the
+ * student's other activities are kept; an ownership or identity contradiction still fails the whole student.
+ */
+export interface AtomSkippedRecord {
+  id: string; kind: AtomActivity["kind"]; startedAt: string; completedAt: string; cause: string;
+}
+export interface AtomCollection { activities: AtomActivity[]; skipped: AtomSkippedRecord[] }
 export interface AtomLesson {
   sessionId: string;
   studentId: string;
@@ -74,7 +84,9 @@ export type AtomOmissionReason =
   | "disabled" | "rollout_not_approved" | "student_unmapped" | "no_matching_activity" | "ambiguous_overlap"
   | "stale_data" | "collection_failed" | "authentication_failed" | "response_changed"
   | "subject_unresolved" | "homework" | "other_tutor" | "outside_lesson"
-  | "timestamps_unavailable" | "lesson_roster_unavailable" | "wrong_student";
+  | "timestamps_unavailable" | "lesson_roster_unavailable" | "wrong_student"
+  /** An Atom record of this lesson was skipped because its list entry and transcript disagree. */
+  | "record_skipped";
 
 export interface MatchedAtomActivity {
   id: string;

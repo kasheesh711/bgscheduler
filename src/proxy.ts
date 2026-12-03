@@ -11,22 +11,57 @@ import {
 } from "@/lib/maintenance";
 import { NextResponse } from "next/server";
 
+function isPublicHiringOnboarding(pathname: string) {
+  return /^\/hiring\/onboarding\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$/.test(pathname)
+    || /^\/api\/hiring\/onboarding\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?(?:\/line)?$/.test(pathname)
+    || pathname === "/api/hiring/onboarding/line-callback";
+}
+
 function isPublicRoute(pathname: string) {
   return (
     isTeacherEmailAsset(pathname) ||
+    pathname === "/brand/thea/avatar.png" ||
     isProgressTestBrandAsset(pathname) ||
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
     pathname === "/api/search/assistant" ||
+    // Each exact Progress integration route checks its own shared secret.
+    pathname === "/api/integrations/progress-export" ||
+    pathname === "/api/integrations/progress-mail" ||
     pathname === "/api/classrooms/floor-plan-map" ||
     pathname === "/api/line/webhook" ||
     // Wise webhook: authenticated in-handler by its shared key (no session).
     pathname === "/api/wise/webhook" ||
+    // Resend delivery webhook: authenticated in-handler by Svix signature.
+    pathname === "/api/email/resend-webhook" ||
     // Parent schedule links are opened from a LINE message, so they carry no
     // session. Access is the capability token in the path and nothing else —
     // see src/lib/student-schedule/links.ts. Note the trailing slash: it keeps
     // the authenticated /student-schedule admin page out of this allowlist.
     pathname.startsWith("/schedule/") ||
+    // Teacher feedback links from the LINE /feedback reply: the signed token in the path is the access check
+    // (FB-BOT-L1, src/lib/line/feedback-bot.ts).
+    /^\/feedback\/[A-Za-z0-9_.-]+$/.test(pathname) ||
+    /^\/weekend-schedule\/[A-Za-z0-9_-]{43}(?:\/print)?$/.test(pathname) ||
+    isPublicHiringOnboarding(pathname) ||
+    /^\/hiring\/book\/[^/]+$/.test(pathname) ||
+    /^\/api\/hiring\/book\/[^/]+$/.test(pathname) ||
+    // The interviewer's candidate page and its résumé file: the token in the path is the access check
+    // (briefView in src/lib/hiring/service.ts).
+    /^\/hiring\/brief\/[^/]+$/.test(pathname) ||
+    /^\/api\/hiring\/brief\/[^/]+\/(?:resume|paper)$/.test(pathname) ||
+    // The pdf.js files that draw those two files on the brief page. The route checks the same token.
+    /^\/api\/hiring\/brief\/[^/]+\/pdf-runtime\/[^/]+$/.test(pathname) ||
+    // The interviewer's score form posts here; the same token is the access check (saveBriefRubric).
+    /^\/api\/hiring\/brief\/[^/]+\/rubric$/.test(pathname) ||
+    // The head's decision from the same link. It records the decision and tells HR. No email leaves.
+    /^\/api\/hiring\/brief\/[^/]+\/decision$/.test(pathname) ||
+    // The head's check of a near-miss paper, from a LINE link: the token in the path is the access check (paperCheckView).
+    /^\/hiring\/paper-check\/[^/]+$/.test(pathname) ||
+    /^\/api\/hiring\/paper-check\/[^/]+(?:\/paper|\/runtime\/[^/]+)?$/.test(pathname) ||
+    // Aya's print page from the 08:30 LINE message: the token in the path is the access check (readPrintToken).
+    /^\/hiring\/print\/[^/]+$/.test(pathname) ||
+    /^\/api\/hiring\/print\/[^/]+\/(?:covers|paper\/[^/]+)$/.test(pathname) ||
     /^\/room\/[^/]+$/.test(pathname) ||
     pathname === "/api/room/availability" ||
     pathname === "/api/room/reservations" ||
@@ -47,6 +82,8 @@ function isPublicRoute(pathname: string) {
  */
 function isPathAllowed(pathname: string, allowedPages: string[] | null): boolean {
   if (!allowedPages) return true;
+  if (allowedPages.includes("/admissions") &&
+    (pathname === "/api/us-universities/search" || /^\/us-universities\/\d+$/.test(pathname))) return true;
   // The owner guard checks current designation and admin status independently.
   if (pathname === "/admin/users" || pathname === "/api/admin/users") return true;
   if (pathname === "/api/home/summary") return true;
@@ -116,10 +153,14 @@ export default edgeAuth(async (req) => {
 
   if (isPublicRoute(pathname)) {
     const response = NextResponse.next();
-    if (pathname.startsWith("/room/") || pathname.startsWith("/api/room/")) {
+    if (isPublicHiringOnboarding(pathname) || pathname.startsWith("/room/") || pathname.startsWith("/api/room/") || pathname.startsWith("/hiring/book/") || pathname.startsWith("/api/hiring/book/") || pathname.startsWith("/hiring/brief/") || pathname.startsWith("/api/hiring/brief/") || pathname.startsWith("/hiring/paper-check/") || pathname.startsWith("/api/hiring/paper-check/") || pathname.startsWith("/hiring/print/") || pathname.startsWith("/api/hiring/print/")) {
       response.headers.set("Cache-Control", "private, no-store");
       response.headers.set("Referrer-Policy", "no-referrer");
       response.headers.set("X-Robots-Tag", "noindex, nofollow");
+      // The Hiring screen frames the brief and the paper check pages itself; no other site may. Pages only: a file route
+      // keeps its own stricter Content-Security-Policy, which a proxy header would replace.
+      if (pathname.startsWith("/hiring/brief/") || pathname.startsWith("/hiring/paper-check/"))
+        response.headers.set("Content-Security-Policy", "frame-ancestors 'self'");
     }
     return response;
   }

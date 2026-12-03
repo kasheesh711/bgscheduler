@@ -16,16 +16,21 @@
 // single-flight guard as wise_activity_sync_runs (partial unique index on
 // status='running'; stale rows failed after 30 minutes).
 
-import { and, count, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, count, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/lib/db";
+import { createOutboundEmailSender } from "@/lib/email/outbound";
+import { createResendSender } from "@/lib/email/resend";
 import {
   admissionsCaseMembers,
   admissionsCases,
   admissionsCaseTasks,
+  admissionsCounselors,
   admissionsNotificationLog,
   admissionsNotificationRuns,
   admissionsSelfReportSections,
   admissionsStudents,
+  adminUsers,
 } from "@/lib/db/schema";
 import { BANGKOK_TIME_ZONE } from "@/lib/bangkok-time";
 import {
@@ -38,12 +43,6 @@ import type { AdmissionsTaskOwner } from "./meetings";
 import type { AdmissionsMemberDto, AdmissionsRole } from "./types";
 
 // ── Constants ───────────────────────────────────────────────────────────
-
-/** Resend REST endpoint (design §7 transport). */
-const RESEND_ENDPOINT = "https://api.resend.com/emails";
-
-/** Fallback sender when ADMISSIONS_EMAIL_FROM is not configured. */
-const DEFAULT_FROM = "BeGifted Admissions <onboarding@resend.dev>";
 
 /** Fallback reply-to (mirrors the schedule-email default). */
 const DEFAULT_REPLY_TO = "kevhsh7@gmail.com";
@@ -256,21 +255,32 @@ export function deriveStudentFirstName(student: {
 
 // ── Transport (CM-110) ──────────────────────────────────────────────────
 
-interface ResendEmailResponse {
-  id?: string;
-  message?: string;
+/** True when the address belongs to an enabled admin user, an active counselor, or an active counselor member. */
+async function isAdmissionsStaff(email: string, db: Database): Promise<boolean> {
+  // admin_users rows are not stored normalised, so match the way the sign-in checks do.
+  const [admin] = await db.select({ id: adminUsers.id }).from(adminUsers)
+    .where(and(sql`lower(btrim(${adminUsers.email})) = ${email}`, eq(adminUsers.disabled, false))).limit(1);
+  if (admin) return true;
+  const [counselor] = await db.select({ id: admissionsCounselors.id }).from(admissionsCounselors)
+    .where(and(eq(admissionsCounselors.email, email), eq(admissionsCounselors.active, true))).limit(1);
+  if (counselor) return true;
+  const [member] = await db.select({ id: admissionsCaseMembers.id }).from(admissionsCaseMembers)
+    .where(and(eq(admissionsCaseMembers.email, email), eq(admissionsCaseMembers.role, "counselor"),
+      eq(admissionsCaseMembers.status, "active"))).limit(1);
+  return Boolean(member);
 }
 
 /**
- * Sends one email through Resend and records it in
+ * Sends one email (staff through admin@ Gmail, everyone else through Resend) and records it in
  * admissions_notification_log.
  *
  * 1. Dedupe short-circuit: when `dedupeKey` is set and a log row already
  *    carries it, skip the send entirely and return `{ skipped: true }`.
- * 2. Send via the Resend REST API (RESEND_API_KEY required; optional
- *    ADMISSIONS_EMAIL_FROM / ADMISSIONS_EMAIL_REPLY_TO overrides) — non-2xx
- *    responses throw with the provider message, mirroring the
- *    schedule-email error discipline.
+ * 2. Send via the shared Resend sender (RESEND_API_KEY required).
+ *    ADMISSIONS_EMAIL_FROM overrides the sender; otherwise RESEND_FROM is
+ *    required. ADMISSIONS_EMAIL_REPLY_TO optionally overrides the reply-to.
+ *    Idempotency key is `admissions:<dedupeKey|uuid>`; non-2xx responses throw
+ *    via the shared Resend sender.
  * 3. Insert the log row capturing the Resend email id. A concurrent run that
  *    won the partial unique dedupe index races here — that unique violation
  *    is reported as skipped instead of thrown (the key was sent exactly once).
@@ -296,31 +306,24 @@ export async function sendAdmissionsEmail(
     }
   }
 
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) throw new Error("RESEND_API_KEY is not configured");
-  const from = process.env.ADMISSIONS_EMAIL_FROM?.trim() || DEFAULT_FROM;
-  const replyTo = process.env.ADMISSIONS_EMAIL_REPLY_TO?.trim() || DEFAULT_REPLY_TO;
-
-  const response = await fetch(RESEND_ENDPOINT, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      from,
-      to: [to],
-      subject: input.subject,
-      html: input.html,
-      reply_to: replyTo,
-    }),
+  // Staff (an admin user or an active counselor) hear from admin@ like all staff mail; students and parents keep Resend.
+  const staff = await isAdmissionsStaff(to, db);
+  const sender = staff
+    ? createOutboundEmailSender("primary", { strictOutcome: true, audience: "staff" })
+    : createResendSender(process.env, {
+      from: process.env.ADMISSIONS_EMAIL_FROM?.trim() || undefined,
+      replyTo: process.env.ADMISSIONS_EMAIL_REPLY_TO?.trim() || DEFAULT_REPLY_TO,
+    });
+  // Resend remembers the key for 24h, so a crashed run that retries the same dedupe key cannot double-send.
+  // Gmail (staff) has no such memory; its fixed Message-ID is the only guard (accepted risk, 26 Nov 2026).
+  const { id } = await sender.sendEmail({
+    to,
+    subject: input.subject,
+    html: input.html,
+    text: staff ? input.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : "",
+    idempotencyKey: `admissions:${dedupeKey ?? randomUUID()}`,
   });
-
-  const json = await response.json().catch(() => null) as ResendEmailResponse | null;
-  if (!response.ok) {
-    throw new Error(json?.message ?? `Resend returned HTTP ${response.status}`);
-  }
-  const resendEmailId = typeof json?.id === "string" && json.id.trim() ? json.id : null;
+  const resendEmailId = id;
 
   try {
     const rows = await db

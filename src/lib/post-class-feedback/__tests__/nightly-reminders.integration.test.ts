@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { startTestDb, stopTestDb, truncateAll } from "@/tests/integration/db-helper";
 import { seedPayoutAssessment } from "@/tests/integration/payout-fixtures";
 import type { Database } from "@/lib/db";
@@ -9,6 +9,7 @@ import * as schema from "@/lib/db/schema";
 import { runNightlyReminders, resolveNightlyUnknown } from "../nightly-reminders";
 import { loadNightlyReminderHealth } from "../nightly-reminder-health";
 import { nightlyWindow } from "../nightly-reminder-model";
+import type { NightlyInventoryItem } from "../nightly-reminder-source";
 import { updatePostClassSettings } from "../settings";
 import { encryptToken } from "@/lib/sales-dashboard/google-oauth";
 import { GmailRejection, GMAIL_SEND_SCOPE, FEEDBACK_MAILBOX } from "../gmail";
@@ -42,7 +43,7 @@ async function seed(name = "Buzz", hasEmail = true, wiseId = randomUUID()) {
 function dependencies(at = now) {
   const primary = { sendEmail: vi.fn().mockResolvedValue({ id: "accepted-primary" }) };
   const backup = { sendEmail: vi.fn().mockResolvedValue({ id: "accepted-backup" }) };
-  return { db: db(), now: at, senders: { primary, backup }, refresh: vi.fn().mockResolvedValue(undefined),
+  return { db: db(), now: at, senders: { primary, backup }, refresh: vi.fn<(items: NightlyInventoryItem[], now: Date) => Promise<void>>().mockResolvedValue(undefined),
     discover: vi.fn(async (date: string) => ({ items: [], pages: 1, checkedAt: at,
       startDate: nightlyWindow(date).startDate, endDate: nightlyWindow(date).endDate })) };
 }
@@ -146,6 +147,41 @@ describe("durable nightly reminders", () => {
     const mail = await handle.db.select().from(schema.postClassNotificationDeliveries);
     expect(mail.find((m) => m.canonicalTutorKey === "Buzz")?.frozenContent?.sessionIds).toHaveLength(2);
   });
+  it("refreshes more than 400 stale classes and sends the complete group in one pass", async () => {
+    const sessions = [];
+    for (let i = 0; i < 501; i++) sessions.push(await seed());
+    await handle.db.update(schema.postClassSessions).set({ lastObservedAt: new Date("2026-09-28") });
+    const options = dependencies();
+    options.refresh.mockImplementation(async (items, refreshedAt) => {
+      await handle.db.update(schema.postClassSessions).set({ lastObservedAt: refreshedAt })
+        .where(inArray(schema.postClassSessions.wiseSessionId, items.map((item) => item.wiseSessionId)));
+    });
+    const result = await runNightlyReminders(options);
+    expect(result.ok).toBe(true);
+    expect(options.refresh.mock.calls.map(([items]) => items.length)).toEqual([...Array(10).fill(50), 1]);
+    expect(new Set(options.refresh.mock.calls.flatMap(([items]) => items.map((item) => item.wiseSessionId))).size).toBe(501);
+    expect(options.senders.primary.sendEmail).toHaveBeenCalledOnce();
+    const [delivery] = await handle.db.select().from(schema.postClassNotificationDeliveries);
+    expect(delivery.frozenContent!.sessionIds.sort()).toEqual(sessions.map((session) => session.id).sort());
+    expect((await handle.db.select().from(schema.postClassReminderLedger)).every((row) => row.status === "sent")).toBe(true);
+  });
+  it("stops refreshing and sending when the eight-minute work budget is used", async () => {
+    for (let i = 0; i < 51; i++) await seed();
+    await handle.db.update(schema.postClassSessions).set({ lastObservedAt: new Date("2026-09-28") });
+    let current = now;
+    const options = { ...dependencies(), clock: () => current };
+    options.refresh.mockImplementation(async (items) => {
+      await handle.db.update(schema.postClassSessions).set({ lastObservedAt: now })
+        .where(inArray(schema.postClassSessions.wiseSessionId, items.map((item) => item.wiseSessionId)));
+      current = new Date(now.getTime() + 8 * 60_000);
+    });
+    expect((await runNightlyReminders(options)).ok).toBe(false);
+    expect(options.refresh).toHaveBeenCalledOnce();
+    expect(options.refresh.mock.calls[0][0]).toHaveLength(50);
+    expect(options.senders.primary.sendEmail).not.toHaveBeenCalled();
+    expect(options.senders.backup.sendEmail).not.toHaveBeenCalled();
+    expect((await handle.db.select().from(schema.postClassReminderLedger)).filter((row) => row.status === "blocked_source")).toHaveLength(1);
+  });
   it("refreshes untouched rows before permanent blockers on the next bounded run", async () => {
     for (let i = 0; i < 51; i++) {
       const row = await seed(`Tutor${i}`);
@@ -241,45 +277,26 @@ describe("durable nightly reminders", () => {
     expect(mail.find((m) => m.id === queued.id)?.status).toBe("cancelled");
     expect(mail.find((m) => m.status === "sent")?.frozenContent?.sessionIds).toHaveLength(2);
   });
-  it("uses Gmail as the production transport and records acceptance separately", async () => {
-    vi.stubEnv("AUTH_SECRET", "test-key"); vi.stubEnv("POST_CLASS_GMAIL_CLIENT_ID", "client");
-    vi.stubEnv("POST_CLASS_GMAIL_CLIENT_SECRET", "secret"); vi.stubEnv("POST_CLASS_GMAIL_WORKSPACE_TRUSTED", "true");
-    const request = vi.fn().mockResolvedValue(Response.json({ id: "gmail-message-id" })); vi.stubGlobal("fetch", request);
+  it.each([false, true])("uses Resend for tutor reminders without Gmail fallback (rejected: %s)", async (rejected) => {
+    vi.stubEnv("OUTBOUND_EMAIL_TRANSPORT", "resend"); vi.stubEnv("RESEND_AUDIENCE", "all");
+    vi.stubEnv("RESEND_API_KEY", "test-key");
+    const request = vi.fn().mockResolvedValue(rejected
+      ? Response.json({ name: "validation_error" }, { status: 403 })
+      : Response.json({ id: "resend-message-id" }));
+    vi.stubGlobal("fetch", request);
     try {
       await seed();
-      await handle.db.insert(schema.postClassEmailConnection).values({ id: "gmail", clientId: "client", mailbox: FEEDBACK_MAILBOX,
-        googleSubject: "subject", accessTokenCiphertext: encryptToken("token")!, refreshTokenCiphertext: encryptToken("refresh")!,
-        expiresAt: new Date(Date.now() + 3600000), scope: GMAIL_SEND_SCOPE, connectedBy: "admin@example.com", refreshedAt: now,
-        testEvidence: { hash: "proof", actor: "admin@example.com", binding: "client:subject:1", expiresAt: new Date(Date.now() + 86400000).toISOString(), attempts: 1, confirmedAt: now.toISOString(), acceptedAt: now.toISOString(), receipt: "verified-receipt" } });
-      const options = dependencies();
-      expect((await runNightlyReminders({ ...options, senders: undefined })).ok).toBe(true);
-      expect(request).toHaveBeenCalledWith("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", expect.any(Object));
-      expect((await handle.db.select().from(schema.postClassNotificationDeliveries))[0]).toMatchObject({ provider: "gmail", providerMessageId: "gmail-message-id", status: "sent" });
+      await runNightlyReminders({ ...dependencies(), senders: undefined });
+      expect(request).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledWith("https://api.resend.com/emails", expect.any(Object));
+      expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({ from: "BeGifted <no-reply@notify.begiftededucation.com>" });
+      expect((await handle.db.select().from(schema.postClassNotificationDeliveries))[0]).toMatchObject({
+        provider: "resend", status: rejected ? "failed" : "sent",
+        ...(rejected ? {} : { providerMessageId: "resend-message-id" }),
+      });
     } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals(); }
   });
-  it("recomposes a definitely unsent reminder when incomplete feedback changes during renewal", async () => {
-    vi.stubEnv("AUTH_SECRET", "test-key"); vi.stubEnv("POST_CLASS_GMAIL_CLIENT_ID", "client");
-    vi.stubEnv("POST_CLASS_GMAIL_CLIENT_SECRET", "secret"); vi.stubEnv("POST_CLASS_GMAIL_WORKSPACE_TRUSTED", "true");
-    try {
-      const session = await seed();
-      await handle.db.insert(schema.postClassEmailConnection).values({ id: "gmail", clientId: "client", mailbox: FEEDBACK_MAILBOX,
-        googleSubject: "subject", accessTokenCiphertext: encryptToken("token")!, refreshTokenCiphertext: encryptToken("refresh")!,
-        expiresAt: new Date(0), scope: GMAIL_SEND_SCOPE, connectedBy: "admin@example.com", refreshedAt: now,
-        testEvidence: { hash: "proof", actor: "admin@example.com", binding: "client:subject:1", expiresAt: new Date(Date.now() + 86400000).toISOString(), attempts: 1, confirmedAt: now.toISOString(), acceptedAt: now.toISOString(), receipt: "verified-receipt" } });
-      let sends = 0;
-      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-        if (url.includes("oauth2")) {
-          await seedPayoutAssessment(db(), session.id, { assessedAt: new Date(now.getTime() + 1), combinedRawCharCount: 100 });
-          return Response.json({ access_token: "renewed", expires_in: 3600 });
-        }
-        sends++; return Response.json({ id: "gmail-message-id" });
-      }));
-      const options = { ...dependencies(), senders: undefined };
-      await runNightlyReminders(options); expect(sends).toBe(0);
-      await runNightlyReminders(options); expect(sends).toBe(1);
-      expect((await handle.db.select().from(schema.postClassNotificationAttempts)).some(row => row.status === "cancelled")).toBe(true);
-    } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals(); }
-  });
+
   it("honors Gmail retry timing and does not retry permanent rejections", async () => {
     await seed(); const options = dependencies();
     const retryAt = new Date(now.getTime() + 2 * 60 * 60_000);

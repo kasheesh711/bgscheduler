@@ -1,3 +1,5 @@
+import { THEA_ACTOR_PREFIX } from "./thea-config";
+import { theaPublishAllowed } from "./thea-publish-access";
 import { isClassroomOperationsOwner, wiseClassroomAutomationEnabled } from "./operations-policy";
 import { createHash } from "node:crypto";
 import { stopNonOwnerClassroomPublications } from "./operations-shutdown";
@@ -27,11 +29,11 @@ import {
   type ExternalRoomBlock,
   type AssignmentResultRow,
   type AssignmentSession,
-  isOfflineSession,
   REMOTE_NO_ROOM_NEEDED,
 } from "./assignment-engine";
 import {
   DEFAULT_CLASSROOM_ROOMS,
+  UNAVAILABLE_CLASSROOM_NAMES,
   NO_ROOM_AVAILABLE,
   TV_ROOM_NAME_BY_PHYSICAL_NAME,
   type ClassroomRoomDefinition,
@@ -52,6 +54,7 @@ import { classroomTimestampToWiseIso } from "./timestamps";
 import { improveOverflowAllocation, liveVerifiedOnlineIds, sessionMatchesLive } from "./overflow-service";
 import { confirmedSuggestedRelease } from "./overflow-release";
 import { readOverflowPlan, type OverflowPlan } from "./overflow-types";
+import { getClassroomSessionMode, isRoomPublishSessionType } from "./session-mode";
 import { loadClassroomRecoveryContext, prepareClassroomRecoveryDay } from "./recovery-data";
 import { WEEKEND_ALLOCATION_ACTOR, WEEKEND_CHECK_LEASE_MS, type WeekendAllocationCheckpoint } from "./weekend-config";
 export { classroomTimestampToWiseIso } from "./timestamps";
@@ -229,7 +232,7 @@ function isLiveWiseRoomBlock(session: WiseSession, date: string): boolean {
     Boolean(location) &&
     bangkokDateKey(new Date(session.scheduledStartTime)) === date &&
     isBlockingStatus(session.meetingStatus) &&
-    isOfflineSession(session.type)
+    isRoomPublishSessionType(session.type)
   );
 }
 
@@ -628,7 +631,7 @@ async function loadLatestRunForDate(db: Database, date: string): Promise<Classro
 }
 
 async function loadRowsForRun(db: Database, runId: string): Promise<ClassroomRow[]> {
-  return db
+  const rows = await db
     .select()
     .from(schema.classroomAssignmentRows)
     .where(eq(schema.classroomAssignmentRows.runId, runId))
@@ -636,6 +639,11 @@ async function loadRowsForRun(db: Database, runId: string): Promise<ClassroomRow
       schema.classroomAssignmentRows.startTime,
       schema.classroomAssignmentRows.tutorDisplayName,
     );
+  return rows.map(row => UNAVAILABLE_CLASSROOM_NAMES.has(row.assignedRoom) ? {
+    ...row,
+    status: "needs_review" as const,
+    warnings: [...new Set([...row.warnings, "assigned_room_unavailable"])],
+  } : row);
 }
 
 export function isPublishJobTerminal(status: ClassroomPublishJob["status"]): boolean {
@@ -973,6 +981,7 @@ async function runIncrementalClassroomAssignmentUnlocked(
     snapshotId?: string;
     trustedSnapshotMeta?: ClassroomSnapshotMeta;
     weekendCheckpoint?: WeekendAllocationCheckpoint;
+    createOnlyIfMissing?: boolean;
   },
 ): Promise<ClassroomAssignmentDetail & {
   events: ClassroomAutomationEvent[];
@@ -981,6 +990,10 @@ async function runIncrementalClassroomAssignmentUnlocked(
 }> {
   const date = assertIsoDate(input.date);
   const checkpoint = input.weekendCheckpoint;
+  if (input.createOnlyIfMissing) {
+    const saved = await loadLatestRunForDate(db, date);
+    if (saved) return { ...await getClassroomAssignmentByRunId(db, saved.id), events: [], changeSummary: {}, allocationReused: true };
+  }
   if (checkpoint && !wiseClassroomAutomationEnabled()) throw new Error("Classroom automation is paused");
   const snapshot = input.snapshotId ? await loadSnapshotById(db, input.snapshotId) : await getActiveSnapshot(db);
   if (!snapshot) throw new Error("Wise snapshot not found for classroom assignment");
@@ -988,7 +1001,7 @@ async function runIncrementalClassroomAssignmentUnlocked(
     input.trustedSnapshotMeta?.snapshotId === snapshot.id
       ? input.trustedSnapshotMeta
       : await assertFreshClassroomSnapshot(db, snapshot.id);
-  if (checkpoint && snapshotMeta.syncErrorSummary) throw new Error(`Weekend allocation requires verified Wise data: ${snapshotMeta.syncErrorSummary}`);
+  if ((checkpoint || input.createOnlyIfMissing) && snapshotMeta.syncErrorSummary) throw new Error(`Weekend allocation requires verified Wise data: ${snapshotMeta.syncErrorSummary}`);
   const rooms = await listClassroomRooms(db);
   const previousRun = await loadLatestRunForDate(db, date);
   const previousRows = previousRun ? await loadRowsForRun(db, previousRun.id) : [];
@@ -999,11 +1012,11 @@ async function runIncrementalClassroomAssignmentUnlocked(
   let sessions = [...snapshotSessions, ...previousRows.filter(row => startedIds.has(row.wiseSessionId) && !currentIds.has(row.wiseSessionId)).map(rowToSession)];
   const instituteId = process.env.WISE_INSTITUTE_ID ?? "696e1f4d90102225641cc413";
   const liveSessions = input.liveSessions ?? await fetchWiseSessionsForBangkokDates(createWiseClientFromEnv(), instituteId, [input.date]);
-  if (checkpoint) {
+  if (checkpoint || input.createOnlyIfMissing) {
     // Verify old missing lessons before saving: absence is not cancellation.
     const context = await loadClassroomRecoveryContext(db, [date], snapshot.id);
     const prepared = await prepareClassroomRecoveryDay(context, liveSessions, date, createWiseClientFromEnv(), new Date(),
-      checkpoint.claimedAt.getTime() + WEEKEND_CHECK_LEASE_MS - 60_000);
+      checkpoint ? checkpoint.claimedAt.getTime() + WEEKEND_CHECK_LEASE_MS - 60_000 : Date.now() + 120_000);
     if (prepared.findings.length) throw new Error(prepared.findings.map(finding => finding.message).join(" "));
     sessions = sessions.filter(row => !prepared.confirmedInactiveSessionIds.has(row.wiseSessionId));
     const liveById = new Map(prepared.day.map(row => [row._id, row]));
@@ -1058,7 +1071,7 @@ async function runIncrementalClassroomAssignmentUnlocked(
     externalRoomBlocks: [...externalBlocks, ...reservations],
   });
 
-  const overflow = await improveOverflowAllocation(db, { reconciliation, rooms: rooms.map(toEngineRoom), assignmentDate: date,
+  const overflow = await improveOverflowAllocation(db, { reconciliation, roomPolicies, rooms: rooms.map(toEngineRoom), assignmentDate: date,
     snapshotId: snapshot.id, snapshotFinishedAt: snapshotMeta.latestSyncFinishedAt, liveSessions,
     externalRoomBlocks: [...externalBlocks, ...reservations], frozenSessionIds,
     unverifiedReasons: [snapshotMeta.syncErrorSummary,
@@ -1320,12 +1333,13 @@ export function isClassroomPublishEligible(
   if (row.status === "remote" || row.assignedRoom === REMOTE_NO_ROOM_NEEDED) {
     return { eligible: false, reason: "Remote online session has no Wise location to publish" };
   }
+  if (UNAVAILABLE_CLASSROOM_NAMES.has(row.assignedRoom)) return { eligible: false, reason: `${row.assignedRoom} is unavailable; review the room assignment` };
   if (row.status !== "assigned") return { eligible: false, reason: "Only assigned rows can publish" };
   if (!row.assignedRoom || row.assignedRoom === NO_ROOM_AVAILABLE) {
     return { eligible: false, reason: "No assigned room to publish" };
   }
-  if (!isOfflineSession(row.sessionType)) {
-    return { eligible: false, reason: "V1 publishes Wise locations for OFFLINE sessions only" };
+  if (!isRoomPublishSessionType(row.sessionType)) {
+    return { eligible: false, reason: "Unknown session modality; room publishing requires review" };
   }
   if (!row.wiseClassId) return { eligible: false, reason: "Missing Wise class id" };
   if (!row.wiseSessionId) return { eligible: false, reason: "Missing Wise session id" };
@@ -1567,7 +1581,7 @@ async function moveCycleRowToTemporaryLocation(
 
 export async function runClassroomPublishJob(db: Database, jobId: string, client?: WiseClient) {
   const existing = await loadPublishJob(db, jobId);
-  if (!wiseClassroomAutomationEnabled() && !isClassroomOperationsOwner(existing.createdBy)) {
+  if ((existing.createdBy?.startsWith(THEA_ACTOR_PREFIX) || (!wiseClassroomAutomationEnabled() && !isClassroomOperationsOwner(existing.createdBy))) && !await theaPublishAllowed(db, existing)) {
     await stopNonOwnerClassroomPublications(db, jobId);
     return getClassroomPublishJobProgress(db, existing.runId, jobId);
   }
@@ -1583,6 +1597,9 @@ export async function runClassroomPublishJob(db: Database, jobId: string, client
         const boundedClient = client ?? createWiseClientFromEnv(AbortSignal.timeout(Math.max(1, claim.deadlineAt - Date.now())), async (url, init) => {
           await assertPublishAttemptActive(db);
           if (init.method === "PUT") {
+            if ((existing.createdBy?.startsWith(THEA_ACTOR_PREFIX) || (!wiseClassroomAutomationEnabled() && !isClassroomOperationsOwner(existing.createdBy))) && !await theaPublishAllowed(db, existing)) {
+              throw new Error("Thea publication authorization expired.");
+            }
             const sessionId = /\/sessions\/([^/?]+)/.exec(new URL(url).pathname)?.[1];
             const [target] = await db.select({ startTime: schema.classroomAssignmentRows.startTime }).from(schema.classroomAssignmentRows)
               .where(and(eq(schema.classroomAssignmentRows.runId, run.id), eq(schema.classroomAssignmentRows.wiseSessionId, sessionId ?? ""))).limit(1);
@@ -1697,7 +1714,8 @@ async function runClassroomPublishJobUnlocked(
         || getLocalMinuteOfDay(live.scheduledStartTime) !== row.startMinute
         || getLocalMinuteOfDay(live.scheduledEndTime) !== row.endMinute
         || getWiseSessionClassId(live) !== row.wiseClassId
-        || !isOfflineSession(live.type) || !isBlockingStatus(live.meetingStatus)
+        || !isRoomPublishSessionType(live.type) || getClassroomSessionMode(live.type) !== getClassroomSessionMode(row.sessionType)
+        || !isBlockingStatus(live.meetingStatus)
       );
       if (plannedBlocker || staleSession) {
         const result = await publishRowResult(db, jobId, row, {
@@ -1895,7 +1913,9 @@ async function runClassroomPublishJobUnlocked(
       if (findPublishRoomBlockers(row, changedOnlineReleases).length) {
         await markPublishResult(db, row.id, "failed", "Online classroom-release evidence changed during publishing; review the assignment");
         failedRows.set(row.id, row);
-      } else if (!live || getWiseSessionClassId(live) !== row.wiseClassId || !isOfflineSession(live.type)
+      } else if (!live || getWiseSessionClassId(live) !== row.wiseClassId || !isRoomPublishSessionType(live.type)
+        || getClassroomSessionMode(live.type) !== getClassroomSessionMode(row.sessionType)
+        || bangkokDateKey(new Date(live.scheduledStartTime)) !== run.assignmentDate
         || !isBlockingStatus(live.meetingStatus) || getLocalMinuteOfDay(live.scheduledStartTime) !== row.startMinute
         || getLocalMinuteOfDay(live.scheduledEndTime) !== row.endMinute) {
         await markPublishResult(db, row.id, "failed", "Live Wise session changed during publishing; review the assignment");

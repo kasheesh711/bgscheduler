@@ -1,3 +1,7 @@
+import {sendProgressLineReminders} from "@/lib/line/progress-reminders";
+import { deliverBookingMessages } from "@/lib/hiring/worker";
+import { runResumeRetention } from "@/lib/hiring/resume-files";
+import { hiringError } from "@/lib/hiring/http";
 import { nightlyWorkerOutcome, runNightlyReminders } from "@/lib/post-class-feedback/nightly-reminders";
 import { isClassroomOperationsOwner, isWiseClassroomJob, pausedWiseClassroomResult, wiseClassroomAutomationEnabled } from "@/lib/classrooms/operations-policy";
 import { runClassroomPublishRecovery } from "@/lib/classrooms/publish-worker";
@@ -6,7 +10,6 @@ import { NextResponse } from "next/server";
 import { runWeekendClassroomCheck } from "@/lib/classrooms/weekend-check";
 import { getDb } from "@/lib/db";
 import { prepareNextDayClassrooms, deliverNextDayClassroomSchedules } from "@/lib/classrooms/daily-automation";
-import { runCompetitorIntelligenceSync } from "@/lib/competitor-intelligence/sync";
 import { runCreditControlSyncRequest } from "@/lib/credit-control/run-sync-request";
 import { syncLeaveRequests } from "@/lib/leave-requests/sync";
 import { syncRoomUtilizationSessions } from "@/lib/room-capacity/utilization";
@@ -42,6 +45,7 @@ import { processJobs as processSitInJobs, queueDailyDigests, runSitInWorker } fr
 import { runUnearnedRevenueSync } from "@/lib/unearned-revenue/sync";
 import { withCronInvocationAudit } from "./cron-audit";
 import { getCronJobDefinition, type CronJobKey } from "./cron-registry";
+import { sendDeductionReport } from "@/lib/post-class-feedback/deduction-report";
 
 const DEFAULT_INSTITUTE_ID = "696e1f4d90102225641cc413";
 
@@ -162,24 +166,6 @@ export async function runDataHealthJob(jobKey: CronJobKey, actorEmail: string | 
         }
       }
 
-      if (jobKey === "competitor_intelligence") {
-        try {
-          const result = await runCompetitorIntelligenceSync({
-            triggerType: "manual",
-            actorEmail: actorEmail ?? "data-health@begifted.local",
-          });
-          return NextResponse.json({ ok: result.status === "success", result }, {
-            status: result.status === "success" ? 200 : 500,
-          });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "Competitor intelligence sync failed";
-          return NextResponse.json(
-            { error: message },
-            { status: message.includes("already running") ? 409 : 500 },
-          );
-        }
-      }
-
       if (jobKey === "credit_control") {
         return runCreditControlSyncRequest();
       }
@@ -213,6 +199,10 @@ export async function runDataHealthJob(jobKey: CronJobKey, actorEmail: string | 
       if (jobKey === "post_class_feedback_digest") {
         const result = await sendPostClassAdminDigest();
         return NextResponse.json({ ok: true, result });
+      }
+      if (jobKey === "post_class_deduction_report") {
+        const result = await sendDeductionReport();
+        return NextResponse.json({ ok: result.status === "sent", result }, { status: result.status === "sent" ? 200 : 503 });
       }
 
       if (jobKey === "post_class_feedback_day_after" || jobKey === "post_class_feedback_deadline") {
@@ -315,6 +305,16 @@ export async function runDataHealthJob(jobKey: CronJobKey, actorEmail: string | 
         }
       }
 
+      if (jobKey === "hiring_delivery") return NextResponse.json({ sent: await deliverBookingMessages() });
+
+      if (jobKey === "hiring_resume_retention") {
+        try {
+          return NextResponse.json({ deleted: await runResumeRetention() });
+        } catch (error) {
+          return hiringError(error);
+        }
+      }
+
       if (jobKey === "tutor_sit_ins") {
         try {
           const result = await runSitInWorker();
@@ -384,6 +384,11 @@ export async function runDataHealthJob(jobKey: CronJobKey, actorEmail: string | 
         }
         const skipped = results.every((result) => result.skipped);
         return NextResponse.json({ ok: true, skipped, results }, { status: skipped ? 202 : 200 });
+      }
+
+      if (jobKey === "progress_line_reminders") {
+        const result=await sendProgressLineReminders();
+        return NextResponse.json(result,{status:result.failed?502:200});
       }
 
       if (jobKey === "line_credit_digest") {

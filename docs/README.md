@@ -1,5 +1,9 @@
 # BGScheduler Documentation Handbook
 
+**New feature:** [Tutor hiring](features/hiring.md) — application screening, editable scoring and limits, pre-screen scoring, one-visit onsite appointments checked against Wise, and original résumé files.
+
+**New page:** [Staff hiring screening criteria](features/staff-hiring-ats-criteria.md) — the first version of the screening criteria for the four office roles: four scored dimensions per role, the pass line, the knock-outs and how well each rule agrees with the human prescreen. Read-only on the Staff hiring tab.
+
 **New feature:** [Tutor Sit-ins](features/tutor-sit-ins.md) — quarterly observations, adaptive scheduling, Google Calendar consent, native rubrics and family communication. See the [rollout record](operations/tutor-sit-ins-rollout.md); delivery is opt-in.
 
 The entry point to the BGScheduler handbook. Start with the [reading order](#reading-order); use the
@@ -27,7 +31,7 @@ The docs are organized into five trees plus two loose sets, each with a distinct
 - **[`operations/`](#operations)** — collaborator setup, owner access, deployment/runbook, auth model, observability, maintenance, and dated operational records.
 - **[`OPEN-QUESTIONS.md`](#open-questions--gaps)** — the running list of things only a human can settle.
 - **[`proposals/`](#proposals)** — dated design proposals that are *not* system documentation.
-- **[Outside the handbook](#a-note-on-the-eval-reports-and-other-non-handbook-files)** — the AI-scheduler eval reports, `superpowers/`, and the admissions background docs.
+- **[Outside the handbook](#a-note-on-the-eval-reports-and-other-non-handbook-files)** — the AI-scheduler eval reports and the admissions background docs.
 
 ### Scale at this revision
 
@@ -351,8 +355,8 @@ this index, and `OPEN-QUESTIONS.md`. The five pages the previous revision listed
 `reference/api/student-promotions.md`, `reference/database/erd-student-promotions.md`,
 `reference/database/erd-university-admissions.md`) were regenerated and now carry it too.
 
-The files **without** that footer are out of scope by design, not drift: the six AI-scheduler eval
-and audit artifacts, the four `superpowers/` specs and plans, the two admissions background
+The files **without** that footer are out of scope by design, not drift: the AI-scheduler eval
+artifacts, the two admissions background
 documents, and the historical release checkpoint. The one dated proposal carries its own
 `_Verified against origin/main fed828d on 2026-09-02._` because it was written against the branch
 tip rather than the documentation baseline.
@@ -361,9 +365,7 @@ tip rather than the documentation baseline.
 
 ## A note on the eval reports and other non-handbook files
 
-The top-level AI-scheduler evaluation and audit artifacts — `docs/ai-scheduler-audit-2026-05-20.md`,
-`docs/ai-scheduler-audit-2026-05-21.md`, `docs/ai-scheduler-replay-eval-2026-05-20.md`,
-`docs/ai-scheduler-replay-eval-2026-05-21.md`, `docs/ai-scheduler-eval-latest.md`,
+The top-level AI-scheduler evaluation and audit artifacts — `docs/ai-scheduler-eval-latest.md`,
 `docs/ai-scheduler-model-comparison.md`, and `docs/ai-scheduler-eval-cases.json` — are a **separate
 body of work** from this handbook. They are point-in-time evaluation runs of the AI Scheduler's
 prompt and model choices, produced by `npm run ai-scheduler:evaluate` and
@@ -372,11 +374,8 @@ They are **left untouched** by documentation passes and are deliberately not lin
 of contents above. Do not read them as current system documentation; for the feature itself see
 [`features/ai-scheduler.md`](./features/ai-scheduler.md).
 
-Two other sets of files under `docs/` are likewise outside the handbook:
+One other set of files under `docs/` is likewise outside the handbook:
 
-- [`superpowers/`](./superpowers) — older design specs and plans (the 2026-04 range-search and
-  tutor-compare designs, the 2026-06 competitor-intelligence design), kept for historical context
-  only and not maintained.
 - `Casemanagementsystem_prd.md` and `casemanagementsystem_design.md` — the University Admissions
   background documents. They are build-time intent, linked from
   [that feature's page](./features/university-admissions.md), and are not maintained as system
