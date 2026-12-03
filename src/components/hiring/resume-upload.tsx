@@ -23,6 +23,8 @@ export function ResumeUpload({ token }: { token: string }) {
   }, [token]);
   async function choose(file: File | undefined) {
     if (!file) return;
+    // Larger bodies never reach the server (4.5 MB request limit), so the reason is given here.
+    if (file.size > 4 * 1024 * 1024) return setError("Choose a file smaller than 4 MB.");
     setBusy(true);
     setError("");
     try {

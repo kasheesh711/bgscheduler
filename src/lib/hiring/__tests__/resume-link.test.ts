@@ -13,7 +13,7 @@ import { bookingToken } from "../tokens";
 
 const ID = "00000000-0000-4000-8000-000000000001";
 const later = new Date(Date.now() + 86400000);
-const row = { id: ID, name: "Pat Example", resumeName: null, resumePath: null };
+const row = { id: ID, name: "Pat Example", stage: "pre_screen", resumeName: null, resumePath: null };
 const db = (rows: unknown[] = [row]) =>
   ({ select: () => ({ from: () => ({ where: async () => rows }) }) }) as unknown as Database;
 const pdf = (size = 10) => new File([Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(size)])], "My CV.pdf");
@@ -21,6 +21,7 @@ const pdf = (size = 10) => new File([Buffer.concat([Buffer.from("%PDF-"), Buffer
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.AUTH_SECRET = "test-secret";
+  process.env.HIRING_WRITES_ENABLED = "true";
   files.sniffResume.mockReturnValue({ type: "application/pdf", extension: "pdf" });
 });
 
@@ -42,5 +43,14 @@ it("refuses no file, a file over 4 MB and a file that is not PDF or Word, before
   await expect(uploadResumeByLink(token, pdf(RESUME_LINK_MAX_BYTES), db())).rejects.toMatchObject({ status: 400 });
   files.sniffResume.mockReturnValue(null);
   await expect(uploadResumeByLink(token, pdf(), db())).rejects.toMatchObject({ status: 400 });
+  expect(files.storeResume).not.toHaveBeenCalled();
+});
+
+it("closes for a stopped or decided candidate, and stores nothing while hiring writes are off", async () => {
+  const token = bookingToken(ID, "resume", later);
+  await expect(resumeLinkView(token, db([{ ...row, stage: "stopped" }]))).rejects.toMatchObject({ status: 404 });
+  await expect(uploadResumeByLink(token, pdf(), db([{ ...row, stage: "hired" }]))).rejects.toMatchObject({ status: 404 });
+  process.env.HIRING_WRITES_ENABLED = "false";
+  await expect(uploadResumeByLink(token, pdf(), db())).rejects.toMatchObject({ status: 503 });
   expect(files.storeResume).not.toHaveBeenCalled();
 });
