@@ -1663,7 +1663,10 @@ describe("hiring workflow persistence", () => {
         expect(rows.find((b) => b.id === exam.id)!.status).toBe("confirmed");
         expect(rows.find((b) => b.id === mock.id)!.status).toBe("cancelled");
         const moved = rows.find((b) => b.kind === "mock" && b.status === "confirmed")!;
-        expect(moved).toMatchObject({ visitId: exam.visitId, interviewerKey: "Peat", lineGroupId: "group", rescheduleOf: null });
+        expect(moved).toMatchObject({ interviewerKey: "Peat", lineGroupId: "group", rescheduleOf: null });
+        // The changed visit has a new id that its kept test shares, so no cancelled row is read as part of it.
+        expect(moved.visitId).not.toBe(exam.visitId);
+        expect(rows.filter((b) => b.visitId === moved.visitId).map((b) => [b.id, b.status])).toEqual([[exam.id, "confirmed"], [moved.id, "confirmed"]]);
         expect(moved.startTime.toISOString()).toBe(WED);
         expect(vi.mocked(verifyLiveSlot)).toHaveBeenLastCalledWith(db, expect.objectContaining({ start: WED, interviewerKey: "Peat" }));
         const jobs = (await jobsOf(row.id)).filter((j) => j.bookingId === moved.id);
@@ -1698,6 +1701,24 @@ describe("hiring workflow persistence", () => {
         await expect(staff(row.id, { start: WED })).rejects.toThrow(/test has started/);
         await staff(row.id, { mockStart: THU });
         expect((await confirmed()).map((b) => [b.id === exam.id, b.kind, b.startTime.toISOString()])).toEqual([[true, "paper", TUE], [false, "mock", THU]]);
+      });
+      it("re-makes a test still ahead when the mock teaching goes to another head, and keeps the candidate's move count", async () => {
+        const { row, token } = await booked();
+        await bookVisit(token, choice(EXAM, { move: true, mockStart: WED }), db);
+        const [exam] = (await rowsOf(row.id)).filter((b) => b.status === "confirmed");
+        // The first confirmation has not left: it must not follow the staff email.
+        await setVisit({ interviewers: [ek] } as never);
+        await staff(row.id, { mockStart: TUE });
+        const rows = (await rowsOf(row.id)).filter((b) => b.status === "confirmed");
+        expect(rows.map((b) => [b.kind, b.startTime.toISOString(), b.interviewerKey])).toEqual([["paper", EXAM, null], ["mock", TUE, "Ek"]]);
+        expect(rows[0].id).not.toBe(exam.id);
+        expect(rows[0].visitId).toBe(rows[1].visitId);
+        const jobs = await jobsOf(row.id);
+        expect(jobs.find((j) => j.key === `booking:${exam.id}:email`)!.status).toBe("cancelled");
+        expect(jobs.filter((j) => j.kind === "line" && j.status === "pending").map((j) => j.payload.notice).sort()).toEqual(["cancelled", "moved"]);
+        expect(jobs.some((j) => j.key === `booking:${rows[0].id}:calendar` && j.status === "pending")).toBe(true);
+        // One candidate move was used before the staff change, and one is left after it.
+        expect(await visitView(token, db)).toMatchObject({ canMove: true, movesLeft: 1 });
       });
       it("refuses when booking is paused or nothing is ahead", async () => {
         const { row } = await booked();

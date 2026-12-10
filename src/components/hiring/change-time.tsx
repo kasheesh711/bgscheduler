@@ -117,7 +117,19 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
         {times && (
           <>
             {times.exam && (times.exam.ahead ? (
-              <DayTimes legend="Test" items={times.tests} current={times.exam.start} value={test} onChange={setTest} empty="No test time is open." />
+              <DayTimes
+                legend="Test"
+                items={times.tests}
+                current={times.exam.start}
+                value={test}
+                onChange={(start) => {
+                  setTest(start);
+                  // A chosen mock teaching that no longer follows the new test leaves the list, so it is dropped.
+                  const end = times.tests.find((t) => same(t.start, start))?.end ?? times.exam!.end;
+                  if (mock && !mockCanFollow(end, mock)) setMock("");
+                }}
+                empty="No test time is open."
+              />
             ) : (
               <p className="mt-3 text-sm">Test: {range(times.exam)}. It has started, so it cannot change.</p>
             ))}

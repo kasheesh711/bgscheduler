@@ -2734,6 +2734,7 @@ export async function moveVisitByStaff(
   const plan = async (d: Database, c: HiringConfig, v: StaffVisit, at: Date) => {
     const newTest = !!input.start && Date.parse(input.start) !== v.exam?.startTime.getTime();
     const newMock = !!input.mockStart && Date.parse(input.mockStart) !== v.mock?.startTime.getTime();
+    if (newTest && !v.exam) throw new HiringError(409, "This booking has no test to change.");
     if (newTest && !v.examAhead) throw new HiringError(409, "The test has started, so its time cannot change.");
     if (newMock && !v.mock) throw new HiringError(409, "This candidate has no mock teaching ahead.");
     if (!newTest && !newMock) throw new HiringError(409, "Choose a new time first.");
@@ -2772,32 +2773,53 @@ export async function moveVisitByStaff(
       ? await tx.select().from(s.progressLineGroups).where(and(eq(s.progressLineGroups.canonicalKey, head.canonicalKey), eq(s.progressLineGroups.enabled, true)))
       : [];
     if (fresh.mock && (!head || !group)) throw new HiringError(409, "Interviewer notifications are not configured for this head.");
-    await endVisit(tx, [fresh.test ? v.exam! : null, fresh.mock ? v.mock! : null].filter((row) => row !== null), "cancelled", now, false);
-    const base = { candidateId: id, calendarOwner: latest.config.connectedEmail };
-    const [exam] = fresh.test
+    // A test still ahead with a new head gets a new row at the same time, so its calendar event invites the new head.
+    const newExam = fresh.test
+      ? { startTime: new Date(fresh.test.start), endTime: new Date(fresh.test.end) }
+      : fresh.mock && v.examAhead && v.mock!.interviewerKey !== head!.canonicalKey
+        ? { startTime: v.exam!.startTime, endTime: v.exam!.endTime }
+        : null;
+    await endVisit(tx, [newExam ? v.exam! : null, fresh.mock ? v.mock! : null].filter((row) => row !== null), "cancelled", now, false);
+    // The first confirmation holds both times. One that has not left yet must not follow the new email.
+    if (v.exam)
+      await tx
+        .update(s.hiringOutbox)
+        .set({ status: "cancelled" })
+        .where(and(eq(s.hiringOutbox.key, `booking:${v.exam.id}:email`), inArray(s.hiringOutbox.status, ["pending", "failed"])));
+    // Readers take a visit's rows by visit id and expect one status, so the changed visit gets a new id and a kept row
+    // moves to it. An old-flow booking has no visit id and stays so.
+    const visitId = (v.exam ?? v.mock)!.visitId ? randomUUID() : null;
+    if (visitId)
+      await tx
+        .update(s.hiringBookings)
+        .set({ visitId })
+        .where(inArray(s.hiringBookings.id, [newExam ? null : v.exam?.id, fresh.mock ? null : v.mock?.id].filter((x) => !!x) as string[]));
+    const base = { candidateId: id, calendarOwner: latest.config.connectedEmail, visitId };
+    const [exam] = newExam
       ? await tx
           .insert(s.hiringBookings)
           .values({
-            ...base, kind: "paper", subjects: v.exam!.subjects, visitId: v.exam!.visitId,
-            startTime: new Date(fresh.test.start), endTime: new Date(fresh.test.end),
+            ...base, kind: "paper", subjects: v.exam!.subjects, ...newExam,
+            // A row re-made only for its guests is not a move, so the candidate's count carries on.
+            rescheduleOf: fresh.test ? null : v.exam!.rescheduleOf,
             evidence: { checkedAt: new Date().toISOString(), source: "office-capacity" },
           })
           .returning()
-      : [v.exam];
+      : [v.exam && { ...v.exam, visitId }];
     const [mock] = fresh.mock
       ? await tx
           .insert(s.hiringBookings)
           .values({
-            ...base, kind: "mock", subjects: v.mock!.subjects, visitId: v.mock!.visitId,
+            ...base, kind: "mock", subjects: v.mock!.subjects,
             startTime: new Date(fresh.mock.start), endTime: new Date(fresh.mock.end),
             interviewerKey: head!.canonicalKey, interviewerEmail: head!.email, lineGroupId: group.groupId, evidence: evidence!,
           })
           .returning()
-      : [v.mock];
+      : [v.mock && { ...v.mock, visitId }];
     await tx.update(s.hiringCandidates).set({ revision: candidate.revision + 1, updatedAt: now }).where(eq(s.hiringCandidates.id, id));
-    const changed = [fresh.test ? exam! : null, fresh.mock ? mock! : null].filter((row) => row !== null);
-    // The candidate's own link still works for a visit whose test is ahead.
-    const link = candidate.inviteExpiresAt && candidate.stage === "onsite_booked" && exam?.visitId && exam.startTime > now
+    const changed = [newExam ? exam! : null, fresh.mock ? mock! : null].filter((row) => row !== null);
+    // The candidate's own link still works for a visit whose test is ahead, while a move is left.
+    const link = candidate.inviteExpiresAt && candidate.stage === "onsite_booked" && exam?.visitId && exam.startTime > now && (await movesUsed(tx, [exam])) < CANDIDATE_MOVES
       ? visitLink(id, candidate.inviteExpiresAt, mock ? "two-day" : "paper-visit")
       : null;
     if (candidate.email)
