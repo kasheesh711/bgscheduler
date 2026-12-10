@@ -38,6 +38,7 @@ const view = (patch = {}) => ({
   portfolioPath: null as string | null,
   knownDegree: null as { degree: "Bachelor's" | "Master's" | "PhD"; field: string } | null,
   testSubjects: [] as "Mathematics"[],
+  movesLeft: 2,
   timeRuleMet: false,
   liveDates: ["2026-11-03"] as string[],
   ...patch,
@@ -246,15 +247,15 @@ describe("CandidateInspector actions", () => {
     ["no reply", { stage: "no_reply" }, null, ["Stop processing"]],
     ["late reply", { stage: "no_reply", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],
     ["invited", { stage: "onsite_invited", preScreen: pre }, null, ["Send new link", "Stop processing"]],
-    ["booked, ahead", { stage: "onsite_booked", preScreen: pre }, ahead, ["Cancel visit"]],
-    ["booked, started", { stage: "onsite_booked", preScreen: pre }, started, ["Mark no-show", "Stop processing"]],
+    ["booked, ahead", { stage: "onsite_booked", preScreen: pre }, ahead, ["Change time", "Cancel visit"]],
+    ["booked, started", { stage: "onsite_booked", preScreen: pre }, started, ["Change time", "Mark no-show", "Stop processing"]],
     ["booked, ended", { stage: "onsite_booked", preScreen: pre }, null, ["Mark no-show", "Stop processing"]],
     ["no booking", { stage: "no_booking", preScreen: pre }, null, ["Send new link", "Stop processing"]],
     ["stopped, response", { stage: "stopped", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],
     ["stopped, no response", { stage: "stopped" }, null, ["Stop processing"]],
     // The server decides whether the fail counts and whether a retest was already sent.
     ["rejected", { stage: "rejected", preScreen: pre }, null, ["Send retest link", "Withdraw retest link"]],
-    ["old paper", { stage: "paper_booked" }, { kind: "paper", startTime: "2099-01-01T03:00:00Z" }, ["Record paper pass and invite to mock", "Stop processing"]],
+    ["old paper", { stage: "paper_booked" }, { kind: "paper", startTime: "2099-01-01T03:00:00Z" }, ["Change time", "Record paper pass and invite to mock", "Stop processing"]],
   ])("%s", (_name, candidate, visit, expected) => {
     expect(buttons(panel(candidate, visit))).toEqual(expected);
   });

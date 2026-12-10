@@ -15,6 +15,7 @@ import { CRITERION_LABELS, PILL_CLASS, RESULT_CLASS, RESULT_LABELS } from "./pip
 import { Pentagon } from "./pentagon";
 import { phoneView } from "@/lib/hiring/phone";
 import { PdfPages } from "./pdf-pages";
+import { ChangeTime } from "./change-time";
 import { nextRecordRead, readHiringRecord, type RecordRead } from "./record-read";
 import css from "./dashboard.module.css";
 
@@ -678,6 +679,8 @@ export function CandidateInspector({
             ) : (
               extras.visit && <p className={css.inspectorText}>Booked: {visitText(extras.visit)}</p>
             )}
+            {/* The server refuses when nothing is ahead; `command` is the dashboard's, so the list reloads after a save. */}
+            {extras.visit && <ChangeTime candidate={candidate} command={command} busy={busy} />}
             {candidate.preScreen && (
               <details>
                 <summary className={css.inlineLink}>Read the full response</summary>

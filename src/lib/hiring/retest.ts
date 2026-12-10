@@ -65,5 +65,5 @@ export const retestEmail = (input: {
     stepsHeading: "Your test and mock teaching",
     steps: TWO_DAY_STEPS,
     list: VISIT_BRING,
-    after: ["This is your one retest. You can move your times once, up to 24 hours before the test starts."],
+    after: ["This is your one retest. You can move your times 2 times, up to 24 hours before the test starts."],
   });

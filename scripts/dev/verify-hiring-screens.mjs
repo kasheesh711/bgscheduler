@@ -702,6 +702,16 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (url.pathname === "/api/hiring" && url.searchParams.get("candidateId"))
     return new Response(JSON.stringify({ id: url.searchParams.get("candidateId"), profileText: "Extracted resume text for the fixture." }));
+  // The "Change time" panel: a test on Monday 09:00 and a mock teaching at 14:00, with open times on three days.
+  if (url.pathname === "/api/hiring" && url.searchParams.get("visitTimes")) {
+    const slot = (date: string, hour: number, hours: number, head?: string) => ({
+      date, start: new Date(date + "T" + String(hour).padStart(2, "0") + ":00:00+07:00").toISOString(),
+      end: new Date(date + "T" + String(hour + hours).padStart(2, "0") + ":00:00+07:00").toISOString(), ...(head ? { head } : {}),
+    });
+    const tests = [slot("2026-11-30", 9, 2), slot("2026-11-30", 13, 2), slot("2026-12-01", 9, 2), slot("2026-12-01", 13, 2), slot("2026-12-02", 9, 2)];
+    const mocks = [slot("2026-11-30", 14, 1, "Ek"), slot("2026-11-30", 15, 1, "Ek"), slot("2026-12-01", 10, 1, "Ek"), slot("2026-12-01", 14, 1, "Ek"), slot("2026-12-02", 11, 1, "Ek")];
+    return Response.json({ subject: "Physics", exam: { ...tests[0], ahead: true }, mock: mocks[0], tests, mocks, gapMinutes: 15, checkedAt: new Date().toISOString(), notice: null });
+  }
   if (url.pathname === "/api/hiring" && url.searchParams.get("head"))
     return new Response(JSON.stringify({ name: "Kru Peat", subjects: ["Mathematics"], days: [0, 1, 2, 3, 4].map((i) => ({ date: "2026-11-0" + (2 + i), office: { start: "09:00", end: "18:00" }, blocks: [] })), visits: [], mocks: 0, limit: 2, stale: false, staleReason: null, weekStart: "2026-11-02", head: "Peat" }));
   if (url.pathname === "/api/hiring") {
@@ -1303,6 +1313,38 @@ try {
     }
   });
   // Only the open tab is mounted (rung 1): what a tab shows must still come back after a change of tab.
+  await check("Change time lists days then open times, hides a mock before the test ends, and saves the chosen times", async () => {
+    const tab = await context.newPage();
+    try {
+      await tab.goto(origin + "/hiring?view=overview");
+      await tab.locator("#hiring-candidate-search").fill("Reply Low");
+      await tab.locator("#candidate-table").getByRole("button", { name: "Reply Low", exact: true }).click();
+      await tab.getByLabel("Candidate Reply Low", { exact: true }).getByRole("button", { name: "Change time" }).click();
+      const dialog = tab.getByRole("dialog", { name: "Change appointment time" });
+      const save = dialog.getByRole("button", { name: "Save and email the candidate" });
+      const test = dialog.locator("fieldset").nth(0);
+      const mock = dialog.locator("fieldset").nth(1);
+      await test.getByRole("button", { name: /09:00–11:00 · Booked now/ }).waitFor();
+      await mock.getByRole("button", { name: /14:00–15:00 · Ek · Booked now/ }).waitFor();
+      assert.equal(await save.isDisabled(), true);
+      // Tuesday 13:00 to 15:00: the booked mock is now before the test, and no earlier mock time stays in the list.
+      await test.getByRole("button", { name: "Tue 1 Dec" }).click();
+      await test.getByRole("button", { name: "13:00–15:00" }).click();
+      await dialog.getByRole("alert").filter({ hasText: "Choose a new mock teaching time too." }).waitFor();
+      assert.deepEqual(await mock.getByRole("group", { name: /day$/ }).getByRole("button").allInnerTexts(), ["Wed 2 Dec"]);
+      await mock.getByRole("button", { name: /11:00–12:00 · Ek/ }).click();
+      assert.equal(await dialog.getByRole("alert").count(), 0);
+      assert.equal(await save.isDisabled(), true);
+      await dialog.getByLabel("Reason").fill("The head works from home on Monday");
+      await shot(tab, "change-time");
+      await save.click();
+      await dialog.waitFor({ state: "hidden" });
+      const sent = (await tab.evaluate(() => window.posted)).at(-1);
+      assert.deepEqual({ action: sent.action, id: sent.id, start: sent.start, mockStart: sent.mockStart }, { action: "move_visit", id: "r2", start: "2026-12-01T06:00:00.000Z", mockStart: "2026-12-02T04:00:00.000Z" });
+    } finally {
+      await tab.close();
+    }
+  });
   await check("a tab change keeps the table search, the open candidate, the Paper test search and the staged rejection", async () => {
     const tab = await context.newPage();
     const go = (view) => tab.evaluate((view) => window.history.pushState(null, "", `?view=${view}`), view);

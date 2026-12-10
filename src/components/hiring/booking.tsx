@@ -752,7 +752,7 @@ export function VisitBooking({
                 {showForm && keep}
                 {view.canMove && !moving && (
                   <div className={c.move}>
-                    <p className={c.note}>You can move this visit once, up to 24 hours before your test.</p>
+                    <p className={c.note}>You can move this visit {view.movesLeft === 1 ? "one more time" : `${view.movesLeft} times`}, up to 24 hours before your test.</p>
                     <button
                       id="move-visit"
                       type="button"
