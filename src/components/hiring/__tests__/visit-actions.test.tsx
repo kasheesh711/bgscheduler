@@ -259,6 +259,10 @@ describe("CandidateInspector actions", () => {
   ])("%s", (_name, candidate, visit, expected) => {
     expect(buttons(panel(candidate, visit))).toEqual(expected);
   });
+  it("hides Change time for a stopped or decided candidate, though a booking is still ahead", () => {
+    for (const stage of ["stopped", "rejected", "hired"]) expect(buttons(panel({ stage, preScreen: pre }, ahead))).not.toContain("Change time");
+    expect(buttons(panel({ stage: "onsite_booked", preScreen: pre }, ahead))).toContain("Change time");
+  });
   it("tells staff to clear SEEK before inviting a stopped candidate", () => {
     const hint = "Move this candidate out of Not Suitable in SEEK first.";
     expect(panel({ stage: "stopped", preScreen: pre })).toContain(hint);

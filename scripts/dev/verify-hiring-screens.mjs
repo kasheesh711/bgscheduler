@@ -605,6 +605,8 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const moves = window as unknown as { moveRefused?: boolean };
     if (body.action === "move_visit" && !moves.moveRefused) {
       moves.moveRefused = true;
+      // The page reload after the refusal brings the new revision.
+      payload.candidates.find((c) => c.id === body.id)!.revision += 1;
       return new Response(JSON.stringify({ error: "This candidate changed. Refresh the page." }), { status: 409 });
     }
     if (["invite_onsite", "send_new_link", "stop", "bring_back", "pre_screen_score"].includes(body.action)) {
@@ -716,7 +718,10 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     });
     const tests = [slot("2026-11-30", 9, 2), slot("2026-11-30", 13, 2), slot("2026-12-01", 9, 2), slot("2026-12-01", 13, 2), slot("2026-12-02", 9, 2)];
     const mocks = [slot("2026-11-30", 14, 1, "Ek"), slot("2026-11-30", 15, 1, "Ek"), slot("2026-12-01", 10, 1, "Ek"), slot("2026-12-01", 14, 1, "Ek"), slot("2026-12-02", 11, 1, "Ek")];
-    return Response.json({ subject: "Physics", exam: { ...tests[0], ahead: true }, mock: mocks[0], tests, mocks, gapMinutes: 15, checkedAt: new Date().toISOString(), notice: null });
+    // window.headAway: Ek, who holds the mock teaching, is not in the office that day. Only Peat can take the booked hour.
+    const away = (window as unknown as { headAway?: boolean }).headAway;
+    const open = away ? [{ ...mocks[0], head: "Peat" }, ...mocks.slice(2)] : mocks;
+    return Response.json({ subject: "Physics", exam: { ...tests[0], ahead: true }, mock: mocks[0], tests, mocks: open, gapMinutes: 15, checkedAt: new Date().toISOString(), notice: null });
   }
   if (url.pathname === "/api/hiring" && url.searchParams.get("head"))
     return new Response(JSON.stringify({ name: "Kru Peat", subjects: ["Mathematics"], days: [0, 1, 2, 3, 4].map((i) => ({ date: "2026-11-0" + (2 + i), office: { start: "09:00", end: "18:00" }, blocks: [] })), visits: [], mocks: 0, limit: 2, stale: false, staleReason: null, weekStart: "2026-11-02", head: "Peat" }));
@@ -1360,8 +1365,41 @@ try {
       await mock.getByRole("button", { name: /11:00–12:00 · Ek/ }).click();
       await save.click();
       await dialog.waitFor({ state: "hidden" });
+      // The retry carries the revision that the reload brought, so it is not refused again.
+      const tries = (await tab.evaluate(() => window.posted)).filter((p) => p.action === "move_visit");
+      assert.equal(tries.length, 2);
+      assert.equal(tries[1].revision, tries[0].revision + 1);
       const sent = (await tab.evaluate(() => window.posted)).at(-1);
       assert.deepEqual({ action: sent.action, id: sent.id, start: sent.start, mockStart: sent.mockStart }, { action: "move_visit", id: "r2", start: "2026-12-01T06:00:00.000Z", mockStart: "2026-12-02T04:00:00.000Z" });
+    } finally {
+      await tab.close();
+    }
+  });
+  await check("Change time gives the booked hour to another head when the booked head is not in the office", async () => {
+    const tab = await context.newPage();
+    try {
+      await tab.goto(origin + "/hiring?view=overview");
+      await tab.evaluate(() => { window.headAway = true; window.moveRefused = true; });
+      await tab.locator("#hiring-candidate-search").fill("Reply Low");
+      await tab.locator("#candidate-table").getByRole("button", { name: "Reply Low", exact: true }).click();
+      await tab.getByLabel("Candidate Reply Low", { exact: true }).getByRole("button", { name: "Change time" }).click();
+      const dialog = tab.getByRole("dialog", { name: "Change appointment time" });
+      const mock = dialog.locator("fieldset").nth(1);
+      // The booked hour with Peat is not the booking: no "Booked now" mark, not pressed, and the panel says why.
+      await mock.getByText("The booked time is not open under the rules now (Ek is not in the office, or has a class or leave).").waitFor();
+      const swap = mock.getByRole("button", { name: "14:00–15:00 · Peat", exact: true });
+      await swap.waitFor();
+      assert.equal(await swap.getAttribute("aria-pressed"), "false");
+      assert.equal(await mock.getByRole("button", { name: /Booked now/ }).count(), 0);
+      await swap.click();
+      assert.equal(await swap.getAttribute("aria-pressed"), "true");
+      await dialog.getByText("Mon 30 Nov, 14:00–15:00 · Ek → Mon 30 Nov, 14:00–15:00 · Peat").waitFor();
+      await dialog.getByLabel("Reason").fill("Ek works from home on Monday");
+      await shot(tab, "change-time-head");
+      await dialog.getByRole("button", { name: "Save and email the candidate" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      const sent = (await tab.evaluate(() => window.posted)).at(-1);
+      assert.deepEqual({ action: sent.action, start: sent.start, mockStart: sent.mockStart }, { action: "move_visit", start: undefined, mockStart: "2026-11-30T07:00:00.000Z" });
     } finally {
       await tab.close();
     }

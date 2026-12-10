@@ -428,7 +428,7 @@ export function SetupPanel({
             Cancel and no-show free the open places. They do not free the weekly count, because the email has already gone. To send more this week, raise the number.
           </p>
           <p className={css.railMeta}>
-            The booking link lasts 30 days, so the link can expire after 30 days at most. Candidates can move a booking once, up to 24 hours before the visit. Later changes go through staff.
+            The booking link lasts 30 days, so the link can expire after 30 days at most. Candidates can move a visit two times, up to 24 hours before the test. Later changes go through staff (Change time in the candidate panel).
           </p>
         </section>
 

@@ -2674,33 +2674,43 @@ type StaffVisit = Awaited<ReturnType<typeof staffVisit>>;
  * leave, lunch, sit-ins, other hiring bookings and the weekly limit. The candidate's own times stay in the lists. When
  * two heads are free at one time, the current head keeps the mock.
  */
-async function staffSlots(db: Database, config: HiringConfig, id: string, visit: StaffVisit, now: Date, indexDb = db, live?: LiveBusy) {
-  const tests = visit.examAhead ? await availableSlots(db, config, "paper", visit.exam!.subjects, now, db, undefined, id) : [];
+async function staffSlots(db: Database, config: HiringConfig, id: string, visit: StaffVisit, now: Date, indexDb = db, live?: LiveBusy, want = { tests: true, mocks: true }) {
+  const tests = want.tests && visit.examAhead ? await availableSlots(db, config, "paper", visit.exam!.subjects, now, db, undefined, id) : [];
   const byStart = new Map<string, Awaited<ReturnType<typeof availableSlots>>[number]>();
-  if (visit.mock)
+  if (want.mocks && visit.mock)
     for (const slot of await availableSlots(db, config, "mock", visit.mock.subjects, now, indexDb, live, id))
       if (!byStart.has(slot.start) || slot.interviewerKey === visit.mock.interviewerKey) byStart.set(slot.start, slot);
   return { tests, mocks: [...byStart.values()] };
 }
 
+/** The worker drops every message for a stopped or decided candidate, so a change would tell no one. */
+function staffChangeAllowed(stage: string) {
+  if (stage === "stopped" || isDecided(stage as never))
+    throw new HiringError(409, "This candidate is stopped or has a sent decision. Cancel the visit instead.");
+}
+
 /** What the "Change time" panel shows: the booked times and every time that is open now. */
 export async function staffVisitTimes(id: string, db: Database = getDb(), now = new Date()) {
   const { config } = await settings(db);
+  staffChangeAllowed((await candidateById(db, id)).stage);
   const visit = await staffVisit(db, id, now);
   const { exam, mock } = visit;
   let lists: Awaited<ReturnType<typeof staffSlots>> = { tests: [], mocks: [] };
   let notice: string | null = null;
   let live: LiveBusy | null = null;
   if (!bookable(config, id)) notice = "Booking is paused in Hiring settings, so no time can change.";
-  else
+  else {
+    // The test list does not read Wise, so a stale Wise copy leaves it open.
+    lists = await staffSlots(db, config, id, visit, now, db, undefined, { tests: true, mocks: false });
     try {
       live = mock ? await liveForList(db, config, mock.subjects, now) : null;
-      lists = await staffSlots(db, config, id, visit, now, db, live ?? undefined);
+      lists.mocks = (await staffSlots(db, config, id, visit, now, db, live ?? undefined, { tests: false, mocks: true })).mocks;
     } catch (error) {
-      // A stale Wise copy: no time is shown, as on the candidate's page.
+      // A stale Wise copy: no mock teaching time is shown, as on the candidate's page.
       if (!(error instanceof HiringError)) throw error;
       notice = error.message;
     }
+  }
   return {
     subject: (mock ?? exam)!.subjects.join(", "),
     exam: exam ? { start: exam.startTime.toISOString(), end: exam.endTime.toISOString(), ahead: visit.examAhead } : null,
@@ -2728,19 +2738,23 @@ export async function moveVisitByStaff(
   const { config } = await settings(db);
   if (!bookable(config, id)) throw new HiringError(503, "Booking is paused in Hiring settings.");
   const visit = await staffVisit(db, id, now);
-  const live = visit.mock ? ((await liveForList(db, config, visit.mock.subjects, now)) ?? undefined) : undefined;
+  // A test-only change reads no Wise data, so a stale Wise copy does not stop it.
+  const want = { tests: !!input.start, mocks: !!input.mockStart };
+  const live = want.mocks && visit.mock ? ((await liveForList(db, config, visit.mock.subjects, now)) ?? undefined) : undefined;
   const gone = (what: string) => new HiringError(409, `That ${what} time is no longer open. Choose another time.`);
   /** The rows to replace: null keeps a row. */
   const plan = async (d: Database, c: HiringConfig, v: StaffVisit, at: Date) => {
     const newTest = !!input.start && Date.parse(input.start) !== v.exam?.startTime.getTime();
-    const newMock = !!input.mockStart && Date.parse(input.mockStart) !== v.mock?.startTime.getTime();
     if (newTest && !v.exam) throw new HiringError(409, "This booking has no test to change.");
     if (newTest && !v.examAhead) throw new HiringError(409, "The test has started, so its time cannot change.");
-    if (newMock && !v.mock) throw new HiringError(409, "This candidate has no mock teaching ahead.");
-    if (!newTest && !newMock) throw new HiringError(409, "Choose a new time first.");
-    const { tests, mocks } = await staffSlots(d, c, id, v, at, db, live);
+    if (input.mockStart && !v.mock) throw new HiringError(409, "This candidate has no mock teaching ahead.");
+    const { tests, mocks } = await staffSlots(d, c, id, v, at, db, live, want);
     const test = newTest ? tests.find((slot) => Date.parse(slot.start) === Date.parse(input.start!)) : null;
-    const mock = newMock ? mocks.find((slot) => Date.parse(slot.start) === Date.parse(input.mockStart!)) : null;
+    const open = input.mockStart ? mocks.find((slot) => Date.parse(slot.start) === Date.parse(input.mockStart!)) : null;
+    // The booked hour is a change too when only another head can take it (the booked head is not in the office).
+    const sameHour = !!input.mockStart && Date.parse(input.mockStart) === v.mock?.startTime.getTime();
+    const mock = sameHour && (!open || open.interviewerKey === v.mock!.interviewerKey) ? null : open;
+    if (!newTest && !mock && (!input.mockStart || sameHour)) throw new HiringError(409, "Choose a new time first.");
     if (test === undefined) throw gone("test");
     if (mock === undefined) throw gone("mock teaching");
     const examEnd = test?.end ?? v.exam?.endTime;
@@ -2762,9 +2776,7 @@ export async function moveVisitByStaff(
     const latest = await settings(tx);
     if (!bookable(latest.config, id)) throw new HiringError(503, "Booking is paused in Hiring settings.");
     const candidate = await candidateById(tx, id);
-    // The worker drops every message for a stopped or decided candidate, so a change would tell no one.
-    if (candidate.stage === "stopped" || isDecided(candidate.stage))
-      throw new HiringError(409, "This candidate is stopped or has a sent decision. Cancel the visit instead.");
+    staffChangeAllowed(candidate.stage);
     const v = await staffVisit(tx, id, now);
     if (candidate.revision !== input.revision || v.exam?.id !== visit.exam?.id || v.mock?.id !== visit.mock?.id)
       throw new HiringError(409, "This candidate changed. Refresh the page.");

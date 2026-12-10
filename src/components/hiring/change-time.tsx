@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { mockCanFollow } from "@/lib/hiring/model";
 import type { Command } from "./dashboard";
@@ -25,11 +25,15 @@ const range = (t: { start: string; end: string }) => `${day(t.start)}, ${hour(t.
 const same = (a: string, b: string) => Date.parse(a) === Date.parse(b);
 
 /** Days first, then the open times of the chosen day. Every time comes from the server's open list. */
-function DayTimes({ legend, items, current, value, onChange, empty }: {
+function DayTimes({ legend, items, current, currentHead, lost, value, onChange, empty }: {
   legend: string;
   items: Time[];
   /** The booked time: marked "Booked now". */
   current: string;
+  /** The head who holds the booked mock teaching. The same hour with another head is a change. */
+  currentHead?: string | null;
+  /** The booked time is no longer open under the rules. */
+  lost?: boolean;
   /** The chosen new time, or "" to keep the booked one. */
   value: string;
   onChange: (start: string) => void;
@@ -37,6 +41,9 @@ function DayTimes({ legend, items, current, value, onChange, empty }: {
 }) {
   const days = [...new Set(items.map((i) => i.date))].sort();
   const [picked, setPicked] = useState("");
+  // The booked hour offered with another head is not the booking.
+  const isBooked = (i: Time) => same(i.start, current) && (!i.head || !currentHead || i.head === currentHead);
+  const pressed = (i: Time) => (value ? same(i.start, value) : isBooked(i));
   const shown = value || current;
   const active = days.includes(picked) ? picked : (items.find((i) => same(i.start, shown))?.date ?? days[0]);
   return (
@@ -46,6 +53,11 @@ function DayTimes({ legend, items, current, value, onChange, empty }: {
         Booked now: {day(current)}, {hour(current)}.{" "}
         {value && <button type="button" className={css.inlineLink} onClick={() => { onChange(""); setPicked(""); }}>Keep the booked time</button>}
       </p>
+      {lost && (
+        <p className="text-sm text-destructive">
+          The booked time is not open under the rules now{currentHead ? ` (${currentHead} is not in the office, or has a class or leave)` : ""}. Choose a time below.
+        </p>
+      )}
       {!days.length && <p className="text-sm text-muted-foreground">{empty}</p>}
       <div className={css.timeChips} role="group" aria-label={`${legend}: day`}>
         {days.map((d) => (
@@ -56,9 +68,9 @@ function DayTimes({ legend, items, current, value, onChange, empty }: {
       </div>
       <div className={css.timeChips} role="group" aria-label={`${legend}: time`}>
         {items.filter((i) => i.date === active).map((i) => {
-          const booked = same(i.start, current);
+          const booked = isBooked(i);
           return (
-            <button key={i.start} type="button" aria-pressed={same(i.start, shown)} className={css.timeChip} onClick={() => onChange(booked ? "" : i.start)}>
+            <button key={i.start} type="button" aria-pressed={pressed(i)} className={css.timeChip} onClick={() => onChange(booked ? "" : i.start)}>
               {hour(i.start)}–{hour(i.end)}
               {i.head ? ` · ${i.head}` : ""}
               {booked ? " · Booked now" : ""}
@@ -81,7 +93,10 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
   const [test, setTest] = useState("");
   const [mock, setMock] = useState("");
   const [reason, setReason] = useState("");
+  // Only the newest read counts: a slow earlier read must not replace it.
+  const reads = useRef(0);
   async function load() {
+    const read = ++reads.current;
     setTimes(null);
     setTest("");
     setMock("");
@@ -89,9 +104,9 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
       const response = await fetch(`/api/hiring?visitTimes=${candidate.id}`);
       const value = await response.json();
       if (!response.ok) throw new Error(value.error);
-      setTimes(value);
+      if (read === reads.current) setTimes(value);
     } catch (e) {
-      setError(e instanceof Error && e.message ? e.message : "The times could not be read. Try again.");
+      if (read === reads.current) setError(e instanceof Error && e.message ? e.message : "The times could not be read. Try again.");
     }
   }
   // The mock teaching must follow the test that will stand: the new one, or the booked one.
@@ -107,6 +122,8 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
         setOpen(next);
         setError("");
         if (next) void load();
+        // A read still on its way belongs to the closed panel.
+        else reads.current++;
       }}
     >
       <DialogTrigger className={css.secondary}>Change time</DialogTrigger>
@@ -142,6 +159,8 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
                 legend={`Mock teaching${times.mock.head ? ` (now with ${times.mock.head})` : ""}`}
                 items={mocks}
                 current={times.mock.start}
+                currentHead={times.mock.head}
+                lost={!times.notice && !times.mocks.some((m) => same(m.start, times.mock!.start) && (!m.head || !times.mock!.head || m.head === times.mock!.head))}
                 value={mock}
                 onChange={setMock}
                 empty={`No mock teaching time is open${times.exam ? " after this test" : ""}. The head must be in the office and free.`}
@@ -153,7 +172,7 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
             </p>
             <dl className={css.facts} aria-label="Change">
               {times.exam && test && <div><dt>Test</dt><dd>{range(times.exam)} → {range(chosen(times.tests, test)!)}</dd></div>}
-              {times.mock && mock && <div><dt>Mock teaching</dt><dd>{range(times.mock)} → {range(chosen(times.mocks, mock)!)}</dd></div>}
+              {times.mock && mock && <div><dt>Mock teaching</dt><dd>{range(times.mock)}{times.mock.head ? ` · ${times.mock.head}` : ""} → {range(chosen(times.mocks, mock)!)}{chosen(times.mocks, mock)!.head ? ` · ${chosen(times.mocks, mock)!.head}` : ""}</dd></div>}
             </dl>
             {clash && <p role="alert" className="text-sm text-destructive">The booked mock teaching is before this test ends. Choose a new mock teaching time too.</p>}
             <label className={css.fieldLabel}>
@@ -163,6 +182,7 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
           </>
         )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {!times && error && <button type="button" className={css.secondary} onClick={() => { setError(""); void load(); }}>Try again</button>}
         <div className={css.decisionActions}>
           <button
             type="button"
