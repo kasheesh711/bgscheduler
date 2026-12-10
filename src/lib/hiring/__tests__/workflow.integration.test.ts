@@ -1720,6 +1720,17 @@ describe("hiring workflow persistence", () => {
         // One candidate move was used before the staff change, and one is left after it.
         expect(await visitView(token, db)).toMatchObject({ canMove: true, movesLeft: 1 });
       });
+      it("gives no mock teaching time on a weekday the head works from home, and refuses a stopped candidate", async () => {
+        const { row } = await booked();
+        // Peat is not in the office on Wednesday (index 3 of the week, from Sunday).
+        await setVisit({ interviewers: [{ ...peat, fallbackWeek: week.map((d, i) => (i === 3 ? null : d)) }] } as never);
+        const times = await staffVisitTimes(row.id, db);
+        expect(times.mocks.some((m) => m.date === "2026-11-04")).toBe(false);
+        expect(times.mocks.some((m) => m.date === "2026-11-05")).toBe(true);
+        await expect(staff(row.id, { mockStart: WED })).rejects.toThrow(/no longer open/);
+        await db.update(s.hiringCandidates).set({ stage: "stopped" }).where(eq(s.hiringCandidates.id, row.id));
+        await expect(staff(row.id, { mockStart: "2026-11-05T04:00:00.000Z" })).rejects.toThrow(/stopped/);
+      });
       it("refuses when booking is paused or nothing is ahead", async () => {
         const { row } = await booked();
         await setVisit({ enabled: false });

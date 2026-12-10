@@ -42,6 +42,10 @@ function DayTimes({ legend, items, current, value, onChange, empty }: {
   return (
     <fieldset className="mt-3 grid gap-2">
       <legend className="text-sm font-medium">{legend}</legend>
+      <p className="text-sm">
+        Booked now: {day(current)}, {hour(current)}.{" "}
+        {value && <button type="button" className={css.inlineLink} onClick={() => onChange("")}>Keep the booked time</button>}
+      </p>
       {!days.length && <p className="text-sm text-muted-foreground">{empty}</p>}
       <div className={css.timeChips} role="group" aria-label={`${legend}: day`}>
         {days.map((d) => (
@@ -145,7 +149,7 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
             )}
             <p className="mt-2 text-xs text-muted-foreground">
               {times.mock && `A head has times only on saved office days, with no class, leave or other booking. The mock teaching starts at least ${times.gapMinutes} minutes after the test ends. `}
-              {times.checkedAt ? `Checked against live Wise at ${hour(times.checkedAt)}.` : times.mock ? "From the 30-minute Wise copy. Live Wise is checked when you save." : ""}
+              {times.checkedAt ? `The first 5 working days were checked against live Wise at ${hour(times.checkedAt)}. Live Wise is checked again when you save.` : times.mock ? "From the 30-minute Wise copy. Live Wise is checked when you save." : ""}
             </p>
             <dl className={css.facts} aria-label="Change">
               {times.exam && test && <div><dt>Test</dt><dd>{range(times.exam)} → {range(chosen(times.tests, test)!)}</dd></div>}

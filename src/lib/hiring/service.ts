@@ -2762,6 +2762,9 @@ export async function moveVisitByStaff(
     const latest = await settings(tx);
     if (!bookable(latest.config, id)) throw new HiringError(503, "Booking is paused in Hiring settings.");
     const candidate = await candidateById(tx, id);
+    // The worker drops every message for a stopped or decided candidate, so a change would tell no one.
+    if (candidate.stage === "stopped" || isDecided(candidate.stage))
+      throw new HiringError(409, "This candidate is stopped or has a sent decision. Cancel the visit instead.");
     const v = await staffVisit(tx, id, now);
     if (candidate.revision !== input.revision || v.exam?.id !== visit.exam?.id || v.mock?.id !== visit.mock?.id)
       throw new HiringError(409, "This candidate changed. Refresh the page.");
@@ -2780,12 +2783,14 @@ export async function moveVisitByStaff(
         ? { startTime: v.exam!.startTime, endTime: v.exam!.endTime }
         : null;
     await endVisit(tx, [newExam ? v.exam! : null, fresh.mock ? v.mock! : null].filter((row) => row !== null), "cancelled", now, false);
-    // The first confirmation holds both times. One that has not left yet must not follow the new email.
-    if (v.exam)
-      await tx
-        .update(s.hiringOutbox)
-        .set({ status: "cancelled" })
-        .where(and(eq(s.hiringOutbox.key, `booking:${v.exam.id}:email`), inArray(s.hiringOutbox.status, ["pending", "failed"])));
+    // An earlier email holds both times, keyed by either row. One that has not left yet must not follow the new email.
+    await tx
+      .update(s.hiringOutbox)
+      .set({ status: "cancelled" })
+      .where(and(
+        inArray(s.hiringOutbox.key, [v.exam, v.mock].filter((row) => !!row).map((row) => `booking:${row!.id}:email`)),
+        inArray(s.hiringOutbox.status, ["pending", "failed"]),
+      ));
     // Readers take a visit's rows by visit id and expect one status, so the changed visit gets a new id and a kept row
     // moves to it. An old-flow booking has no visit id and stays so.
     const visitId = (v.exam ?? v.mock)!.visitId ? randomUUID() : null;
@@ -2818,8 +2823,9 @@ export async function moveVisitByStaff(
       : [v.mock && { ...v.mock, visitId }];
     await tx.update(s.hiringCandidates).set({ revision: candidate.revision + 1, updatedAt: now }).where(eq(s.hiringCandidates.id, id));
     const changed = [newExam ? exam! : null, fresh.mock ? mock! : null].filter((row) => row !== null);
-    // The candidate's own link still works for a visit whose test is ahead, while a move is left.
-    const link = candidate.inviteExpiresAt && candidate.stage === "onsite_booked" && exam?.visitId && exam.startTime > now && (await movesUsed(tx, [exam])) < CANDIDATE_MOVES
+    // The candidate's own link works only while the test is more than 24 hours ahead, inside the link's life, with a move left.
+    const link = candidate.inviteExpiresAt && candidate.stage === "onsite_booked" && exam?.visitId
+      && exam.startTime.getTime() - now.getTime() >= DAY && exam.startTime < candidate.inviteExpiresAt && (await movesUsed(tx, [exam])) < CANDIDATE_MOVES
       ? visitLink(id, candidate.inviteExpiresAt, mock ? "two-day" : "paper-visit")
       : null;
     if (candidate.email)
