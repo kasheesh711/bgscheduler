@@ -2737,6 +2737,8 @@ export async function moveVisitByStaff(
 ) {
   const { config } = await settings(db);
   if (!bookable(config, id)) throw new HiringError(503, "Booking is paused in Hiring settings.");
+  // Before any Wise read: a refused candidate must get this answer, not a Wise one. Checked again inside the lock.
+  staffChangeAllowed((await candidateById(db, id)).stage);
   const visit = await staffVisit(db, id, now);
   // A test-only change reads no Wise data, so a stale Wise copy does not stop it.
   const want = { tests: !!input.start, mocks: !!input.mockStart };

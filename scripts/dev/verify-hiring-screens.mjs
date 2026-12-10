@@ -1358,6 +1358,8 @@ try {
       // A refused save keeps the panel open with the server's words, reads the times again, and refreshes the page data.
       await save.click();
       await dialog.getByRole("alert").filter({ hasText: "This candidate changed. Refresh the page." }).waitFor();
+      // While the times are read again there is no second "Try again" control.
+      assert.equal(await dialog.getByRole("button", { name: "Try again" }).count(), 0);
       await test.getByRole("button", { name: /09:00–11:00 · Booked now/, pressed: true }).waitFor();
       assert.equal(await dialog.getByLabel("Reason").inputValue(), "The head works from home on Monday");
       await test.getByRole("button", { name: "Tue 1 Dec" }).click();

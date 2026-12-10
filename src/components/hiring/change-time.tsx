@@ -93,10 +93,12 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
   const [test, setTest] = useState("");
   const [mock, setMock] = useState("");
   const [reason, setReason] = useState("");
+  const [loading, setLoading] = useState(false);
   // Only the newest read counts: a slow earlier read must not replace it.
   const reads = useRef(0);
   async function load() {
     const read = ++reads.current;
+    setLoading(true);
     setTimes(null);
     setTest("");
     setMock("");
@@ -107,6 +109,8 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
       if (read === reads.current) setTimes(value);
     } catch (e) {
       if (read === reads.current) setError(e instanceof Error && e.message ? e.message : "The times could not be read. Try again.");
+    } finally {
+      if (read === reads.current) setLoading(false);
     }
   }
   // The mock teaching must follow the test that will stand: the new one, or the booked one.
@@ -123,7 +127,10 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
         setError("");
         if (next) void load();
         // A read still on its way belongs to the closed panel.
-        else reads.current++;
+        else {
+          reads.current++;
+          setLoading(false);
+        }
       }}
     >
       <DialogTrigger className={css.secondary}>Change time</DialogTrigger>
@@ -133,7 +140,7 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
           {candidate.name}
           {times ? ` · ${times.subject}` : ""}. Bangkok time. The lists show only times that are open under the booking rules, from the next working day.
         </DialogDescription>
-        {!times && !error && <p className="text-sm text-muted-foreground">Reading the open times…</p>}
+        {loading && <p className="text-sm text-muted-foreground">Reading the open times…</p>}
         {times?.notice && <p role="alert" className="text-sm text-destructive">{times.notice}</p>}
         {times && (
           <>
@@ -182,7 +189,7 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
           </>
         )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {!times && error && <button type="button" className={css.secondary} onClick={() => { setError(""); void load(); }}>Try again</button>}
+        {!times && !loading && error && <button type="button" className={css.secondary} onClick={() => { setError(""); void load(); }}>Try again</button>}
         <div className={css.decisionActions}>
           <button
             type="button"

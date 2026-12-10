@@ -1750,11 +1750,15 @@ describe("hiring workflow persistence", () => {
         expect(times.mocks.some((m) => m.date === "2026-11-05")).toBe(true);
         await expect(staff(row.id, { mockStart: WED })).rejects.toThrow(/no longer open/);
         // A stopped or decided candidate gets no message, so neither the lists nor the save are given.
+        // The refusal comes before any Wise read, so the answer is never a Wise one.
+        vi.mocked(verifyLiveSlot).mockClear();
+        vi.mocked(verifyLiveSlot).mockRejectedValue(new HiringError(409, "The interviewer now has a class. Choose another time."));
         for (const stage of ["stopped", "rejected", "hired"] as const) {
           await db.update(s.hiringCandidates).set({ stage }).where(eq(s.hiringCandidates.id, row.id));
           await expect(staff(row.id, { mockStart: "2026-11-05T04:00:00.000Z" })).rejects.toThrow(/stopped or has a sent decision/);
           await expect(staffVisitTimes(row.id, db)).rejects.toThrow(/stopped or has a sent decision/);
         }
+        expect(verifyLiveSlot).not.toHaveBeenCalled();
       });
       it("gives the booked hour to a second head when the booked head is not in the office that day", async () => {
         const { row } = await booked();
