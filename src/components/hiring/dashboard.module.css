@@ -477,6 +477,12 @@
 .surface .secondary { justify-self: start; border: 1px solid var(--stone-dark); margin-top: 6px; }
 .decisionActions .secondary { margin-top: 0; }
 .surface .secondary:hover:not(:disabled) { background: var(--tint); }
+/* Change time: day and time choices. The pressed one is the time that will stand. */
+.timeChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.surface .timeChip { min-height: 36px; padding: 6px 12px; border: 1px solid var(--stone-dark); border-radius: 8px; background: var(--paper); font-variant-numeric: tabular-nums; }
+.surface .timeChip:hover { background: var(--tint); }
+.surface .timeChip[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.surface .timeChip:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .surface .stopButton { color: var(--danger); font-weight: 500; }
 
 .surface .finalReview :is(.primary, .secondary) { min-width: 44px; min-height: 44px; max-width: 100%; text-align: center; overflow-wrap: anywhere; }

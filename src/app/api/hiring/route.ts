@@ -8,7 +8,7 @@ import { changePaperMarks, changePaperSubject, changeRubric, clearResultCheck } 
 import { RUBRIC_ITEMS, type RubricItem } from "@/lib/hiring/marking-sheet";
 import { configSchema, localDate, subjectSchema } from "@/lib/hiring/model";
 import { headWeek } from "@/lib/hiring/head-schedule";
-import { callCalendarState, candidateById, changePreScreenScore, dashboard, hiringCandidateRecord, reviewCandidate, saveHeadDays, saveSettings, searchHiringCandidates, settings } from "@/lib/hiring/service";
+import { callCalendarState, candidateById, changePreScreenScore, dashboard, hiringCandidateRecord, moveVisitByStaff, reviewCandidate, saveHeadDays, saveSettings, searchHiringCandidates, settings, staffVisitTimes } from "@/lib/hiring/service";
 import { moveInQueue, recordCall, resetQueueOrder, saveCallNotes } from "@/lib/hiring/queue";
 import { discardDecision, draftDecision, saveDraft, sendDecision } from "@/lib/hiring/decisions";
 import { deliverBookingMessages, deliverOutbox } from "@/lib/hiring/worker";
@@ -117,6 +117,17 @@ const command = z.discriminatedUnion("action", [
       reason: z.string().trim().min(5).max(2000),
     })
     .strict(),
+  // Staff change a booked test or mock teaching time. A time is an instant from the open list.
+  z
+    .object({
+      action: z.literal("move_visit"),
+      id: z.uuid(),
+      revision: z.number().int().nonnegative(),
+      start: z.iso.datetime({ offset: true }).optional(),
+      mockStart: z.iso.datetime({ offset: true }).optional(),
+      reason: z.string().trim().min(5).max(2000),
+    })
+    .strict(),
   z
     .object({
       action: z.enum(["advance", "paper_pass", "stop", "invite_onsite", "send_new_link", "cancel_visit", "mark_no_show", "bring_back", "send_retest_link", "withdraw_retest_link"]),
@@ -155,6 +166,9 @@ export async function GET(request: Request) {
       const query = z.string().trim().min(1).max(200).parse(search);
       return NextResponse.json({ candidates: await searchHiringCandidates(getDb(), query) }, { headers: { "Cache-Control": "no-store" } });
     }
+    const visitTimes = params.get("visitTimes");
+    if (visitTimes !== null)
+      return NextResponse.json(await staffVisitTimes(z.uuid().parse(visitTimes)), { headers: { "Cache-Control": "no-store" } });
     const candidateId = params.get("candidateId");
     if (candidateId !== null) {
       const id = z.uuid().parse(candidateId);
@@ -267,6 +281,11 @@ export async function POST(request: Request) {
     if (input.action === "pre_screen_score") {
       await changePreScreenScore(input.id, input, actor);
       return NextResponse.json({ ok: true });
+    }
+    if (input.action === "move_visit") {
+      const moved = await moveVisitByStaff(input.id, input, actor);
+      after(() => deliverBookingMessages());
+      return NextResponse.json({ ok: true, ...moved });
     }
     await reviewCandidate(input.id, input, actor);
     after(() => deliverBookingMessages());

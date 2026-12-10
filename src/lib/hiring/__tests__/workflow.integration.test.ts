@@ -46,6 +46,8 @@ import {
   sourceHash,
   prestigeCatalogHash,
   visitView,
+  moveVisitByStaff,
+  staffVisitTimes,
   type Candidate,
 } from "../service";
 import { importApplication, observeSeekState } from "../sources";
@@ -1534,7 +1536,7 @@ describe("hiring workflow persistence", () => {
       await expect(visitView(bookingToken(row.id, "paper", LINK), db)).rejects.toThrow(HiringError);
       await expect(bookingView(link(row), undefined, db)).rejects.toThrow(HiringError);
     });
-    it("moves once, cancels the old rows, and notifies the head", async () => {
+    it("moves, cancels the old rows, and notifies the head", async () => {
       const row = await invited();
       await bookVisit(link(row), choice(), db);
       const before = await rowsOf(row.id);
@@ -1570,7 +1572,11 @@ describe("hiring workflow persistence", () => {
       // The same link still opens the moved visit.
       const view = await visitView(link(row), db);
       expect(view.visit?.examStart).toBe(EXAM_TUE);
-      expect(view.canMove).toBe(false);
+      // One of the two moves is left, and the moved confirmation still holds the button.
+      expect(view).toMatchObject({ canMove: true, movesLeft: 1 });
+      const email = String((await jobsOf(row.id)).find((j) => j.key === `booking:${fresh[0].id}:email`)!.payload.text);
+      expect(email).toContain("one more time");
+      expect(email).toContain("Move your visit");
     });
     it("tells the old head when a move assigns another head", async () => {
       const row = await invited();
@@ -1597,12 +1603,19 @@ describe("hiring workflow persistence", () => {
       await bookVisit(link(row), choice(EXAM_TUE, { move: true }), db);
       expect((await rowsOf(row.id)).filter((b) => b.status === "confirmed")).toHaveLength(2);
     });
-    it("refuses a second move and a move inside 24 hours, with the LINE contact", async () => {
+    it("refuses a third move and a move inside 24 hours, with the LINE contact", async () => {
       const row = await invited();
       await bookVisit(link(row), choice(), db);
       await bookVisit(link(row), choice(EXAM_TUE, { move: true }), db);
-      await expect(bookVisit(link(row), choice("2026-11-04T04:00:00.000Z", { move: true }), db)).rejects.toThrow(LINE);
+      // Kevin, 10 Dec 2026: two moves through the link, not one.
+      const back = (await visitView(link(row), db)).slots.find((v) => v.examStart !== EXAM_TUE)!.examStart;
+      const second = await bookVisit(link(row), choice(back, { move: true }), db);
+      const email = String((await jobsOf(row.id)).find((j) => j.key === `booking:${second.id}:email`)!.payload.text);
+      expect(email).toContain("cannot move again");
+      expect(email).not.toContain("Move your visit");
+      await expect(bookVisit(link(row), choice("2026-11-05T04:00:00.000Z", { move: true }), db)).rejects.toThrow(/already moved twice.*line\.me/);
       const view = await visitView(link(row), db);
+      expect(view).toMatchObject({ canMove: false, movesLeft: 0 });
       expect(view.notice).toContain(LINE);
       expect(view.slots).toEqual([]);
 
@@ -1615,6 +1628,245 @@ describe("hiring workflow persistence", () => {
       // At exactly 24 hours the move is still allowed.
       vi.setSystemTime(new Date("2026-11-03T04:00:00Z"));
       expect((await visitView(link(late), db)).canMove).toBe(true);
+    });
+    describe("staff change a time", () => {
+      const TUE = "2026-11-03T04:00:00.000Z";
+      const WED = "2026-11-04T04:00:00.000Z";
+      const staff = async (id: string, change: { start?: string; mockStart?: string }) =>
+        moveVisitByStaff(id, { revision: (await read(id)).revision, reason: "The head is away", ...change }, "staff@example.com", db);
+      /** A two-day visit: the test on Monday and the mock teaching on Tuesday, from the real lists. */
+      async function booked() {
+        const real = await vi.importActual<typeof import("../availability")>("../availability");
+        vi.mocked(availableSlots).mockImplementation((...args) => real.availableSlots(...args));
+        const row = await invited();
+        const token = bookingToken(row.id, "two-day", row.inviteExpiresAt!);
+        await bookVisit(token, choice(EXAM, { mockStart: TUE }), db);
+        return { row, token };
+      }
+      it("moves only the mock teaching, from the open list, and tells the candidate and the head", async () => {
+        const { row, token } = await booked();
+        const [exam, mock] = await rowsOf(row.id);
+        const times = await staffVisitTimes(row.id, db);
+        expect(times).toMatchObject({ subject: "Mathematics", exam: { start: EXAM, ahead: true }, mock: { start: TUE, head: "Peat" }, notice: null });
+        // The booked times stay in the lists, and a day the head is not in the office gives no time.
+        expect(times.mocks.map((m) => m.start)).toEqual(expect.arrayContaining([TUE, WED]));
+        expect(times.mocks.some((m) => m.date === "2026-11-07")).toBe(false);
+        await expect(staff(row.id, {})).rejects.toThrow(/Choose a new time/);
+        await expect(staff(row.id, { mockStart: "2026-11-07T04:00:00.000Z" })).rejects.toThrow(/no longer open/);
+        // The test cannot move to after the mock teaching that stays.
+        await expect(staff(row.id, { start: WED })).rejects.toThrow(/after the test ends/);
+        await expect(moveVisitByStaff(row.id, { revision: row.revision - 1, mockStart: WED, reason: "The head is away" }, "staff@example.com", db)).rejects.toThrow(/Refresh/);
+        expect((await rowsOf(row.id)).filter((b) => b.status === "confirmed").map((b) => b.id)).toEqual([exam.id, mock.id]);
+
+        await staff(row.id, { mockStart: WED });
+        const rows = await rowsOf(row.id);
+        expect(rows.find((b) => b.id === exam.id)!.status).toBe("confirmed");
+        expect(rows.find((b) => b.id === mock.id)!.status).toBe("cancelled");
+        const moved = rows.find((b) => b.kind === "mock" && b.status === "confirmed")!;
+        expect(moved).toMatchObject({ interviewerKey: "Peat", lineGroupId: "group", rescheduleOf: null });
+        // The changed visit has a new id that its kept test shares, so no cancelled row is read as part of it.
+        expect(moved.visitId).not.toBe(exam.visitId);
+        expect(rows.filter((b) => b.visitId === moved.visitId).map((b) => [b.id, b.status])).toEqual([[exam.id, "confirmed"], [moved.id, "confirmed"]]);
+        expect(moved.startTime.toISOString()).toBe(WED);
+        expect(vi.mocked(verifyLiveSlot)).toHaveBeenLastCalledWith(db, expect.objectContaining({ start: WED, interviewerKey: "Peat" }));
+        const jobs = (await jobsOf(row.id)).filter((j) => j.bookingId === moved.id);
+        expect(jobs.map((j) => j.kind).sort()).toEqual(["calendar", "email", "line"]);
+        expect(jobs.find((j) => j.kind === "line")!.payload).toEqual({ notice: "moved", movedFrom: TUE });
+        const email = String(jobs.find((j) => j.kind === "email")!.payload.text);
+        expect(email).toContain("Mock teaching (new time): Wednesday 4 November");
+        expect(email).toContain("Test: Monday 2 November");
+        expect((await jobsOf(row.id)).some((j) => j.key === `booking:${mock.id}:calendar-cancel`)).toBe(true);
+        expect((await db.select().from(s.hiringAudit)).find((a) => a.action === "visit-move-staff")).toMatchObject({
+          actor: "staff@example.com",
+          detail: { reason: "The head is away", mockFrom: TUE, mockStart: WED, head: "Peat" },
+        });
+        // A staff change takes none of the candidate's own moves, and the stage stays.
+        expect(await visitView(token, db)).toMatchObject({ canMove: true, movesLeft: 2 });
+        expect((await read(row.id)).stage).toBe("onsite_booked");
+      });
+      it("moves both times inside 24 hours, and only the mock teaching after the test has started", async () => {
+        const { row } = await booked();
+        const THU = "2026-11-05T04:00:00.000Z";
+        // Monday 10:00 Bangkok: one hour before the test. The candidate's link is closed, staff are not.
+        vi.setSystemTime(new Date("2026-11-02T03:00:00Z"));
+        await staff(row.id, { start: TUE, mockStart: WED });
+        const confirmed = async () => (await rowsOf(row.id)).filter((b) => b.status === "confirmed");
+        expect((await confirmed()).map((b) => [b.kind, b.startTime.toISOString()])).toEqual([["paper", TUE], ["mock", WED]]);
+        const [exam] = await confirmed();
+        // Tuesday 12:00 Bangkok: the test has started.
+        vi.setSystemTime(new Date("2026-11-03T05:00:00Z"));
+        const times = await staffVisitTimes(row.id, db);
+        expect(times.exam).toMatchObject({ ahead: false });
+        expect(times.tests).toEqual([]);
+        // The mock teaching is tomorrow, in the lists, and still open with its head.
+        expect(times.mockLost).toBe(false);
+        // On the day itself the lists do not cover today, so they cannot say that the booked hour is lost.
+        expect(await staffVisitTimes(row.id, db, new Date("2026-11-04T02:00:00Z"))).toMatchObject({ mock: { start: WED }, mockLost: false });
+        await expect(staff(row.id, { start: WED })).rejects.toThrow(/test has started/);
+        await staff(row.id, { mockStart: THU });
+        expect((await confirmed()).map((b) => [b.id === exam.id, b.kind, b.startTime.toISOString()])).toEqual([[true, "paper", TUE], [false, "mock", THU]]);
+      });
+      it("keeps the test row when the mock teaching goes to another head, and brings its calendar event up to date in place", async () => {
+        const { row, token } = await booked();
+        await bookVisit(token, choice(EXAM, { move: true, mockStart: WED }), db);
+        const [exam] = (await rowsOf(row.id)).filter((b) => b.status === "confirmed");
+        await setVisit({ interviewers: [ek] } as never);
+        await staff(row.id, { mockStart: TUE });
+        const rows = (await rowsOf(row.id)).filter((b) => b.status === "confirmed");
+        expect(rows.map((b) => [b.id === exam.id, b.kind, b.startTime.toISOString(), b.interviewerKey])).toEqual([[true, "paper", EXAM, null], [false, "mock", TUE, "Ek"]]);
+        expect(rows[0].visitId).toBe(rows[1].visitId);
+        const jobs = await jobsOf(row.id);
+        // The first confirmation has not left: it must not follow the staff email.
+        expect(jobs.find((j) => j.key === `booking:${exam.id}:email`)!.status).toBe("cancelled");
+        expect(jobs.filter((j) => j.kind === "line" && j.status === "pending").map((j) => j.payload.notice).sort()).toEqual(["cancelled", "moved"]);
+        // The test's event is updated, never cancelled: the candidate gets no cancel and no second invitation for it.
+        expect(jobs.some((j) => j.key === `booking:${exam.id}:calendar:head:${rows[1].id}` && j.kind === "calendar" && j.status === "pending")).toBe(true);
+        expect(jobs.some((j) => j.key === `booking:${exam.id}:calendar-cancel`)).toBe(false);
+        // One candidate move was used before the staff change, and one is left after it.
+        expect(await visitView(token, db)).toMatchObject({ canMove: true, movesLeft: 1 });
+      });
+      it("refuses a head's hour that live Wise now shows as busy, and changes nothing", async () => {
+        const { row } = await booked();
+        const before = (await rowsOf(row.id)).map((b) => [b.id, b.status]);
+        const jobs = (await jobsOf(row.id)).length;
+        vi.mocked(verifyLiveSlot).mockRejectedValueOnce(new HiringError(409, "The interviewer now has a class. Choose another time."));
+        await expect(staff(row.id, { mockStart: WED })).rejects.toThrow(/now has a class/);
+        expect((await rowsOf(row.id)).map((b) => [b.id, b.status])).toEqual(before);
+        expect((await jobsOf(row.id)).length).toBe(jobs);
+      });
+      it("cancels an unsent email of an earlier staff change, so only the last email leaves", async () => {
+        const { row } = await booked();
+        await staff(row.id, { mockStart: WED });
+        const mock = (await rowsOf(row.id)).find((b) => b.kind === "mock" && b.status === "confirmed")!;
+        expect((await jobsOf(row.id)).find((j) => j.key === `booking:${mock.id}:email`)!.status).toBe("pending");
+        await staff(row.id, { start: TUE });
+        const exam = (await rowsOf(row.id)).find((b) => b.kind === "paper" && b.status === "confirmed")!;
+        const emails = (await jobsOf(row.id)).filter((j) => j.kind === "email" && j.status === "pending");
+        expect(emails.map((j) => j.key)).toEqual([`booking:${exam.id}:email`]);
+        expect(String(emails[0].payload.text)).toMatch(/Test \(new time\): Tuesday 3 November[\s\S]+Mock teaching: Wednesday 4 November/);
+      });
+      it("gives no mock teaching time on a weekday the head works from home, and refuses a stopped candidate", async () => {
+        const { row } = await booked();
+        // Peat is not in the office on Wednesday (index 3 of the week, from Sunday).
+        await setVisit({ interviewers: [{ ...peat, fallbackWeek: week.map((d, i) => (i === 3 ? null : d)) }] } as never);
+        const times = await staffVisitTimes(row.id, db);
+        expect(times.mocks.some((m) => m.date === "2026-11-04")).toBe(false);
+        expect(times.mocks.some((m) => m.date === "2026-11-05")).toBe(true);
+        await expect(staff(row.id, { mockStart: WED })).rejects.toThrow(/no longer open/);
+        // A stopped or decided candidate gets no message, so neither the lists nor the save are given.
+        // The refusal comes before any Wise read, so the answer is never a Wise one.
+        vi.mocked(verifyLiveSlot).mockClear();
+        vi.mocked(verifyLiveSlot).mockRejectedValue(new HiringError(409, "The interviewer now has a class. Choose another time."));
+        for (const stage of ["stopped", "rejected", "hired"] as const) {
+          await db.update(s.hiringCandidates).set({ stage }).where(eq(s.hiringCandidates.id, row.id));
+          await expect(staff(row.id, { mockStart: "2026-11-05T04:00:00.000Z" })).rejects.toThrow(/stopped or has a sent decision/);
+          await expect(staffVisitTimes(row.id, db)).rejects.toThrow(/stopped or has a sent decision/);
+        }
+        expect(verifyLiveSlot).not.toHaveBeenCalled();
+      });
+      it("gives the booked hour to a second head when the booked head is not in the office that day", async () => {
+        const { row } = await booked();
+        const [exam, mock] = await rowsOf(row.id);
+        // Both heads free on Tuesday: the hour stays with Peat, and choosing it is no change.
+        await setVisit({ interviewers: [peat, ek] } as never);
+        expect((await staffVisitTimes(row.id, db)).mocks.find((m) => m.start === TUE)).toMatchObject({ head: "Peat" });
+        expect(await staffVisitTimes(row.id, db)).toMatchObject({ mockLost: false });
+        await expect(staff(row.id, { mockStart: TUE })).rejects.toThrow(/Choose a new time/);
+        // Peat now works from home on Tuesday (index 2 of the week, from Sunday). Ek is in the office.
+        await setVisit({ interviewers: [{ ...peat, fallbackWeek: week.map((d, i) => (i === 2 ? null : d)) }, ek] } as never);
+        const home = { ...peat, fallbackWeek: week.map((d, i) => (i === 2 ? null : d)) };
+        // With no second head, the booked hour is open to no one. A save that names it is refused with the true
+        // reason, alone or with a new test time, and nothing changes: the old head is never kept without a word.
+        await setVisit({ interviewers: [home] } as never);
+        expect(await staffVisitTimes(row.id, db)).toMatchObject({ mockLost: true });
+        await expect(staff(row.id, { mockStart: TUE })).rejects.toThrow(/mock teaching time is no longer open/);
+        await expect(staff(row.id, { start: "2026-11-02T06:00:00.000Z", mockStart: TUE })).rejects.toThrow(/mock teaching time is no longer open/);
+        expect((await rowsOf(row.id)).filter((b) => b.status === "confirmed").map((b) => b.id)).toEqual([exam.id, mock.id]);
+        await setVisit({ interviewers: [home, ek] } as never);
+        const times = await staffVisitTimes(row.id, db);
+        expect(times.mock).toMatchObject({ start: TUE, head: "Peat" });
+        expect(times.mockLost).toBe(true);
+        expect(times.mocks.filter((m) => m.start === TUE)).toEqual([expect.objectContaining({ head: "Ek" })]);
+        await staff(row.id, { mockStart: TUE });
+        const rows = (await rowsOf(row.id)).filter((b) => b.status === "confirmed");
+        expect(rows.map((b) => [b.id === exam.id, b.kind, b.startTime.toISOString(), b.interviewerKey])).toEqual([[true, "paper", EXAM, null], [false, "mock", TUE, "Ek"]]);
+        expect((await rowsOf(row.id)).find((b) => b.id === mock.id)!.status).toBe("cancelled");
+        expect(vi.mocked(verifyLiveSlot)).toHaveBeenLastCalledWith(db, expect.objectContaining({ start: TUE, interviewerKey: "Ek" }));
+        // Peat hears that the hour is free, and Ek hears of the new one.
+        expect((await jobsOf(row.id)).filter((j) => j.kind === "line" && j.status === "pending").map((j) => j.payload.notice).sort()).toEqual(["cancelled", "moved"]);
+      });
+      it("changes the test time while the Wise copy is stale, because the test reads no Wise data", async () => {
+        const { row } = await booked();
+        await staff(row.id, { mockStart: WED });
+        vi.mocked(ensureIndex).mockResolvedValue({ snapshotId: "x", syncedAt: new Date(now.getTime() - 86400000), tutorGroups: [] } as never);
+        try {
+          const times = await staffVisitTimes(row.id, db);
+          expect(times.notice).toMatch(/stale/);
+          expect(times.mocks).toEqual([]);
+          expect(times.tests.map((t) => t.start)).toContain(TUE);
+          await expect(staff(row.id, { mockStart: "2026-11-05T04:00:00.000Z" })).rejects.toThrow(/stale/);
+          await staff(row.id, { start: TUE });
+          expect((await rowsOf(row.id)).filter((b) => b.status === "confirmed").map((b) => [b.kind, b.startTime.toISOString()])).toEqual([["paper", TUE], ["mock", WED]]);
+        } finally {
+          vi.mocked(ensureIndex).mockReset();
+        }
+      });
+      describe("the move button in the staff email", () => {
+        const THU = "2026-11-05T04:00:00.000Z";
+        const button = async (id: string) => {
+          const emails = (await jobsOf(id)).filter((j) => j.kind === "email" && j.status === "pending");
+          expect(emails).toHaveLength(1);
+          return /Move your times/.test(String(emails[0].payload.text));
+        };
+        it("is there when the test is over 24 hours ahead, inside the link's life, with a move left; not when the link ends first", async () => {
+          const { row } = await booked();
+          await staff(row.id, { mockStart: WED });
+          expect(await button(row.id)).toBe(true);
+          // The link ends before the test: the button would open a dead page.
+          await db.update(s.hiringCandidates).set({ inviteExpiresAt: new Date("2026-11-01T00:00:00Z") }).where(eq(s.hiringCandidates.id, row.id));
+          await staff(row.id, { mockStart: THU });
+          expect(await button(row.id)).toBe(false);
+        });
+        it("is not there when both candidate moves are used", async () => {
+          const { row, token } = await booked();
+          await bookVisit(token, choice(EXAM, { move: true, mockStart: WED }), db);
+          await bookVisit(token, choice(EXAM, { move: true, mockStart: THU }), db);
+          expect(await visitView(token, db)).toMatchObject({ canMove: false, movesLeft: 0 });
+          await staff(row.id, { mockStart: TUE });
+          expect(await button(row.id)).toBe(false);
+        });
+        it("is not there less than 24 hours before the test", async () => {
+          const { row } = await booked();
+          vi.setSystemTime(new Date("2026-11-02T03:00:00Z"));
+          await staff(row.id, { mockStart: WED });
+          expect(await button(row.id)).toBe(false);
+        });
+      });
+      it("gives a test-only visit two moves through its own link, then staff can still change it", async () => {
+        const real = await vi.importActual<typeof import("../availability")>("../availability");
+        vi.mocked(availableSlots).mockImplementation((...args) => real.availableSlots(...args));
+        const row = await invited();
+        const paper = bookingToken(row.id, "paper-visit", row.inviteExpiresAt!);
+        await bookVisit(paper, choice(EXAM), db);
+        await bookVisit(paper, choice(TUE, { move: true }), db);
+        expect(await visitView(paper, db)).toMatchObject({ canMove: true, movesLeft: 1 });
+        await bookVisit(paper, choice(WED, { move: true }), db);
+        expect(await visitView(paper, db)).toMatchObject({ canMove: false, movesLeft: 0 });
+        await expect(bookVisit(paper, choice("2026-11-05T04:00:00.000Z", { move: true }), db)).rejects.toThrow(/already moved twice/);
+        // Staff are not held by the count, and a test-only visit has no mock teaching list.
+        const times = await staffVisitTimes(row.id, db);
+        expect(times).toMatchObject({ exam: { start: WED, ahead: true }, mock: null, mocks: [] });
+        await staff(row.id, { start: "2026-11-05T04:00:00.000Z" });
+        expect((await rowsOf(row.id)).filter((b) => b.status === "confirmed").map((b) => [b.kind, b.startTime.toISOString()])).toEqual([["paper", "2026-11-05T04:00:00.000Z"]]);
+      });
+      it("refuses when booking is paused or nothing is ahead", async () => {
+        const { row } = await booked();
+        await setVisit({ enabled: false });
+        await expect(staff(row.id, { mockStart: WED })).rejects.toMatchObject({ status: 503 });
+        expect((await staffVisitTimes(row.id, db)).notice).toMatch(/paused/);
+        await setVisit();
+        await expect(staffVisitTimes((await invited()).id, db)).rejects.toThrow(/no appointment ahead/);
+      });
     });
     it("keeps a booked link valid until the visit starts, past the unbooked expiry", async () => {
       const booked = await invited();
@@ -1904,7 +2156,7 @@ describe("hiring workflow persistence", () => {
       expect((await visitView(fresh, db)).canMove).toBe(true);
       // The move changes the test and keeps a later mock.
       await bookVisit(fresh, choice(EXAM_TUE, { move: true, mockStart: "2026-11-04T04:00:00.000Z" }), db);
-      expect((await visitView(fresh, db)).canMove).toBe(false);
+      expect(await visitView(fresh, db)).toMatchObject({ canMove: true, movesLeft: 1 });
       expect((await db.select().from(s.hiringAudit)).find((a) => a.action === "send_new_link")!.detail).toMatchObject({ reason: "Candidate can come next week" });
       // The new link counts as a send.
       expect((await readLimitUsage(db, "onsite", new Date())).perWeek).toBe(2);

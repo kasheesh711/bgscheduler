@@ -38,6 +38,7 @@ const view = (patch = {}) => ({
   portfolioPath: null as string | null,
   knownDegree: null as { degree: "Bachelor's" | "Master's" | "PhD"; field: string } | null,
   testSubjects: [] as "Mathematics"[],
+  movesLeft: 2,
   timeRuleMet: false,
   liveDates: ["2026-11-03"] as string[],
   ...patch,
@@ -223,7 +224,7 @@ describe("CandidateInspector actions", () => {
             universityAssessment: null,
             ...extra,
           })}
-        extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit, visitFacts: [], onsiteQueued: false }}
+        extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit, visitFacts: [], onsiteQueued: false, visitAhead: !!visit && new Date(visit.startTime) > new Date() }}
         seekJobId="94844236"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
         busy={false}
@@ -246,7 +247,7 @@ describe("CandidateInspector actions", () => {
     ["no reply", { stage: "no_reply" }, null, ["Stop processing"]],
     ["late reply", { stage: "no_reply", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],
     ["invited", { stage: "onsite_invited", preScreen: pre }, null, ["Send new link", "Stop processing"]],
-    ["booked, ahead", { stage: "onsite_booked", preScreen: pre }, ahead, ["Cancel visit"]],
+    ["booked, ahead", { stage: "onsite_booked", preScreen: pre }, ahead, ["Change time", "Cancel visit"]],
     ["booked, started", { stage: "onsite_booked", preScreen: pre }, started, ["Mark no-show", "Stop processing"]],
     ["booked, ended", { stage: "onsite_booked", preScreen: pre }, null, ["Mark no-show", "Stop processing"]],
     ["no booking", { stage: "no_booking", preScreen: pre }, null, ["Send new link", "Stop processing"]],
@@ -254,9 +255,13 @@ describe("CandidateInspector actions", () => {
     ["stopped, no response", { stage: "stopped" }, null, ["Stop processing"]],
     // The server decides whether the fail counts and whether a retest was already sent.
     ["rejected", { stage: "rejected", preScreen: pre }, null, ["Send retest link", "Withdraw retest link"]],
-    ["old paper", { stage: "paper_booked" }, { kind: "paper", startTime: "2099-01-01T03:00:00Z" }, ["Record paper pass and invite to mock", "Stop processing"]],
+    ["old paper", { stage: "paper_booked" }, { kind: "paper", startTime: "2099-01-01T03:00:00Z" }, ["Change time", "Record paper pass and invite to mock", "Stop processing"]],
   ])("%s", (_name, candidate, visit, expected) => {
     expect(buttons(panel(candidate, visit))).toEqual(expected);
+  });
+  it("hides Change time for a stopped or decided candidate, though a booking is still ahead", () => {
+    for (const stage of ["stopped", "rejected", "hired"]) expect(buttons(panel({ stage, preScreen: pre }, ahead))).not.toContain("Change time");
+    expect(buttons(panel({ stage: "onsite_booked", preScreen: pre }, ahead))).toContain("Change time");
   });
   it("tells staff to clear SEEK before inviting a stopped candidate", () => {
     const hint = "Move this candidate out of Not Suitable in SEEK first.";

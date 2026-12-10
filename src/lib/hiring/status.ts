@@ -105,6 +105,8 @@ export type CandidateExtras = {
   visitFacts: [string, string][];
   /** In the onsite queue: the Queued filter shows it, and its pill stays Replied. */
   onsiteQueued: boolean;
+  /** A confirmed test or mock teaching still ahead: staff can change its time. */
+  visitAhead?: boolean;
 };
 
 type BookingRow = {
@@ -160,6 +162,7 @@ export function candidateExtras(
           // All rows of the visit, because a finished exam leaves `confirmed` but is still part of it.
           visitFacts: latest?.visitId ? visitFacts(bookings.filter((b) => b.visitId === latest.visitId)) : [],
           onsiteQueued: onsiteQueue.has(c.id),
+          visitAhead: confirmed.some((b) => b.candidateId === c.id && (b.kind === "paper" || b.kind === "mock") && new Date(b.startTime) > now),
         },
       ];
     }),
