@@ -721,7 +721,7 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     // window.headAway: Ek, who holds the mock teaching, is not in the office that day. Only Peat can take the booked hour.
     const away = (window as unknown as { headAway?: boolean }).headAway;
     const open = away ? [{ ...mocks[0], head: "Peat" }, ...mocks.slice(2)] : mocks;
-    return Response.json({ subject: "Physics", exam: { ...tests[0], ahead: true }, mock: mocks[0], tests, mocks: open, gapMinutes: 15, checkedAt: new Date().toISOString(), notice: null });
+    return Response.json({ subject: "Physics", exam: { ...tests[0], ahead: true }, mock: mocks[0], tests, mocks: open, gapMinutes: 15, checkedAt: new Date().toISOString(), mockLost: !!away, notice: null });
   }
   if (url.pathname === "/api/hiring" && url.searchParams.get("head"))
     return new Response(JSON.stringify({ name: "Kru Peat", subjects: ["Mathematics"], days: [0, 1, 2, 3, 4].map((i) => ({ date: "2026-11-0" + (2 + i), office: { start: "09:00", end: "18:00" }, blocks: [] })), visits: [], mocks: 0, limit: 2, stale: false, staleReason: null, weekStart: "2026-11-02", head: "Peat" }));

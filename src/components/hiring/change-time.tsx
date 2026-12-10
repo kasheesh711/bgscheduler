@@ -15,6 +15,8 @@ type Times = {
   mocks: Time[];
   gapMinutes: number;
   checkedAt: string | null;
+  /** The booked head cannot take the booked hour now, on a day the lists cover. */
+  mockLost: boolean;
   notice: string | null;
 };
 
@@ -167,7 +169,7 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
                 items={mocks}
                 current={times.mock.start}
                 currentHead={times.mock.head}
-                lost={!times.notice && !times.mocks.some((m) => same(m.start, times.mock!.start) && (!m.head || !times.mock!.head || m.head === times.mock!.head))}
+                lost={times.mockLost}
                 value={mock}
                 onChange={setMock}
                 empty={`No mock teaching time is open${times.exam ? " after this test" : ""}. The head must be in the office and free.`}

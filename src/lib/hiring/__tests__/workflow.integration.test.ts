@@ -1698,6 +1698,10 @@ describe("hiring workflow persistence", () => {
         const times = await staffVisitTimes(row.id, db);
         expect(times.exam).toMatchObject({ ahead: false });
         expect(times.tests).toEqual([]);
+        // The mock teaching is tomorrow, in the lists, and still open with its head.
+        expect(times.mockLost).toBe(false);
+        // On the day itself the lists do not cover today, so they cannot say that the booked hour is lost.
+        expect(await staffVisitTimes(row.id, db, new Date("2026-11-04T02:00:00Z"))).toMatchObject({ mock: { start: WED }, mockLost: false });
         await expect(staff(row.id, { start: WED })).rejects.toThrow(/test has started/);
         await staff(row.id, { mockStart: THU });
         expect((await confirmed()).map((b) => [b.id === exam.id, b.kind, b.startTime.toISOString()])).toEqual([[true, "paper", TUE], [false, "mock", THU]]);
@@ -1766,11 +1770,22 @@ describe("hiring workflow persistence", () => {
         // Both heads free on Tuesday: the hour stays with Peat, and choosing it is no change.
         await setVisit({ interviewers: [peat, ek] } as never);
         expect((await staffVisitTimes(row.id, db)).mocks.find((m) => m.start === TUE)).toMatchObject({ head: "Peat" });
+        expect(await staffVisitTimes(row.id, db)).toMatchObject({ mockLost: false });
         await expect(staff(row.id, { mockStart: TUE })).rejects.toThrow(/Choose a new time/);
         // Peat now works from home on Tuesday (index 2 of the week, from Sunday). Ek is in the office.
         await setVisit({ interviewers: [{ ...peat, fallbackWeek: week.map((d, i) => (i === 2 ? null : d)) }, ek] } as never);
+        const home = { ...peat, fallbackWeek: week.map((d, i) => (i === 2 ? null : d)) };
+        // With no second head, the booked hour is open to no one. A save that names it is refused with the true
+        // reason, alone or with a new test time, and nothing changes: the old head is never kept without a word.
+        await setVisit({ interviewers: [home] } as never);
+        expect(await staffVisitTimes(row.id, db)).toMatchObject({ mockLost: true });
+        await expect(staff(row.id, { mockStart: TUE })).rejects.toThrow(/mock teaching time is no longer open/);
+        await expect(staff(row.id, { start: "2026-11-02T06:00:00.000Z", mockStart: TUE })).rejects.toThrow(/mock teaching time is no longer open/);
+        expect((await rowsOf(row.id)).filter((b) => b.status === "confirmed").map((b) => b.id)).toEqual([exam.id, mock.id]);
+        await setVisit({ interviewers: [home, ek] } as never);
         const times = await staffVisitTimes(row.id, db);
         expect(times.mock).toMatchObject({ start: TUE, head: "Peat" });
+        expect(times.mockLost).toBe(true);
         expect(times.mocks.filter((m) => m.start === TUE)).toEqual([expect.objectContaining({ head: "Ek" })]);
         await staff(row.id, { mockStart: TUE });
         const rows = (await rowsOf(row.id)).filter((b) => b.status === "confirmed");

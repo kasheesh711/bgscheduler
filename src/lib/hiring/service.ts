@@ -2719,6 +2719,9 @@ export async function staffVisitTimes(id: string, db: Database = getDb(), now = 
     mocks: lists.mocks.map(({ date, start, end, interviewerKey }) => ({ date, start, end, head: interviewerKey ?? null })),
     gapMinutes: VISIT_GAP_MINUTES,
     checkedAt: live?.checkedAt ?? null,
+    // The booked head cannot take the booked hour now. Only days the lists cover can say so: today is never listed.
+    mockLost: !!mock && !notice && businessDates(now, config.holidays).includes(localDate(mock.startTime))
+      && !lists.mocks.some((slot) => Date.parse(slot.start) === mock.startTime.getTime() && slot.interviewerKey === mock.interviewerKey),
     notice,
   };
 }
@@ -2755,10 +2758,11 @@ export async function moveVisitByStaff(
     const open = input.mockStart ? mocks.find((slot) => Date.parse(slot.start) === Date.parse(input.mockStart!)) : null;
     // The booked hour is a change too when only another head can take it (the booked head is not in the office).
     const sameHour = !!input.mockStart && Date.parse(input.mockStart) === v.mock?.startTime.getTime();
-    const mock = sameHour && (!open || open.interviewerKey === v.mock!.interviewerKey) ? null : open;
-    if (!newTest && !mock && (!input.mockStart || sameHour)) throw new HiringError(409, "Choose a new time first.");
+    // An hour that no head can take now is refused, never kept without a word: `undefined` stays `undefined`.
+    const mock = sameHour && open?.interviewerKey === v.mock!.interviewerKey ? null : open;
     if (test === undefined) throw gone("test");
     if (mock === undefined) throw gone("mock teaching");
+    if (!test && !mock) throw new HiringError(409, "Choose a new time first.");
     const examEnd = test?.end ?? v.exam?.endTime;
     const mockAt = mock?.start ?? v.mock?.startTime;
     if (examEnd && mockAt && !mockCanFollow(examEnd, mockAt))
