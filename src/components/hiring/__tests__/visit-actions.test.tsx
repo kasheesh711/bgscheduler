@@ -224,7 +224,7 @@ describe("CandidateInspector actions", () => {
             universityAssessment: null,
             ...extra,
           })}
-        extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit, visitFacts: [], onsiteQueued: false }}
+        extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit, visitFacts: [], onsiteQueued: false, visitAhead: !!visit && new Date(visit.startTime) > new Date() }}
         seekJobId="94844236"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
         busy={false}
@@ -248,7 +248,7 @@ describe("CandidateInspector actions", () => {
     ["late reply", { stage: "no_reply", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],
     ["invited", { stage: "onsite_invited", preScreen: pre }, null, ["Send new link", "Stop processing"]],
     ["booked, ahead", { stage: "onsite_booked", preScreen: pre }, ahead, ["Change time", "Cancel visit"]],
-    ["booked, started", { stage: "onsite_booked", preScreen: pre }, started, ["Change time", "Mark no-show", "Stop processing"]],
+    ["booked, started", { stage: "onsite_booked", preScreen: pre }, started, ["Mark no-show", "Stop processing"]],
     ["booked, ended", { stage: "onsite_booked", preScreen: pre }, null, ["Mark no-show", "Stop processing"]],
     ["no booking", { stage: "no_booking", preScreen: pre }, null, ["Send new link", "Stop processing"]],
     ["stopped, response", { stage: "stopped", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],

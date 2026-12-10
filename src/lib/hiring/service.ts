@@ -2776,12 +2776,7 @@ export async function moveVisitByStaff(
       ? await tx.select().from(s.progressLineGroups).where(and(eq(s.progressLineGroups.canonicalKey, head.canonicalKey), eq(s.progressLineGroups.enabled, true)))
       : [];
     if (fresh.mock && (!head || !group)) throw new HiringError(409, "Interviewer notifications are not configured for this head.");
-    // A test still ahead with a new head gets a new row at the same time, so its calendar event invites the new head.
-    const newExam = fresh.test
-      ? { startTime: new Date(fresh.test.start), endTime: new Date(fresh.test.end) }
-      : fresh.mock && v.examAhead && v.mock!.interviewerKey !== head!.canonicalKey
-        ? { startTime: v.exam!.startTime, endTime: v.exam!.endTime }
-        : null;
+    const newExam = fresh.test ? { startTime: new Date(fresh.test.start), endTime: new Date(fresh.test.end) } : null;
     await endVisit(tx, [newExam ? v.exam! : null, fresh.mock ? v.mock! : null].filter((row) => row !== null), "cancelled", now, false);
     // An earlier email holds both times, keyed by either row. One that has not left yet must not follow the new email.
     await tx
@@ -2805,8 +2800,6 @@ export async function moveVisitByStaff(
           .insert(s.hiringBookings)
           .values({
             ...base, kind: "paper", subjects: v.exam!.subjects, ...newExam,
-            // A row re-made only for its guests is not a move, so the candidate's count carries on.
-            rescheduleOf: fresh.test ? null : v.exam!.rescheduleOf,
             evidence: { checkedAt: new Date().toISOString(), source: "office-capacity" },
           })
           .returning()
@@ -2857,6 +2850,10 @@ export async function moveVisitByStaff(
       });
     for (const row of changed)
       await enqueue(tx, { key: `booking:${row.id}:calendar`, candidateId: id, bookingId: row.id, kind: "calendar", payload: {} });
+    // A kept test still ahead names the head in its title and color. With a new head, its event is brought up to date
+    // in place: no cancel, no new invitation.
+    if (fresh.mock && !newExam && v.examAhead && v.mock!.interviewerKey !== mock!.interviewerKey)
+      await enqueue(tx, { key: `booking:${exam!.id}:calendar:head:${mock!.id}`, candidateId: id, bookingId: exam!.id, kind: "calendar", payload: {} });
     if (fresh.mock) {
       await queueRecruitmentMock(tx, mock!, "moved", v.mock!.startTime);
       await enqueue(tx, headNotice(mock!, "moved", v.mock!.startTime));

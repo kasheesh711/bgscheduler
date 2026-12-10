@@ -601,6 +601,12 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.pathname === "/api/hiring" && init?.method === "POST") {
     const body = JSON.parse(String(init.body));
     (window as unknown as { posted: unknown[] }).posted.push(body);
+    // The first time change is refused, as when another person changed the candidate.
+    const moves = window as unknown as { moveRefused?: boolean };
+    if (body.action === "move_visit" && !moves.moveRefused) {
+      moves.moveRefused = true;
+      return new Response(JSON.stringify({ error: "This candidate changed. Refresh the page." }), { status: 409 });
+    }
     if (["invite_onsite", "send_new_link", "stop", "bring_back", "pre_screen_score"].includes(body.action)) {
       if (failPreScreenAction) {
         failPreScreenAction = false;
@@ -1337,6 +1343,21 @@ try {
       assert.equal(await save.isDisabled(), true);
       await dialog.getByLabel("Reason").fill("The head works from home on Monday");
       await shot(tab, "change-time");
+      // "Keep the booked time" puts a choice back, and the booked time is always in view.
+      await mock.getByText("Booked now: Mon 30 Nov, 14:00.").waitFor();
+      await test.getByRole("button", { name: "Keep the booked time" }).click();
+      await test.getByRole("button", { name: /09:00–11:00 · Booked now/, pressed: true }).waitFor();
+      assert.equal(await test.getByRole("button", { name: "Keep the booked time" }).count(), 0);
+      await test.getByRole("button", { name: "Tue 1 Dec" }).click();
+      await test.getByRole("button", { name: "13:00–15:00" }).click();
+      // A refused save keeps the panel open with the server's words, reads the times again, and refreshes the page data.
+      await save.click();
+      await dialog.getByRole("alert").filter({ hasText: "This candidate changed. Refresh the page." }).waitFor();
+      await test.getByRole("button", { name: /09:00–11:00 · Booked now/, pressed: true }).waitFor();
+      assert.equal(await dialog.getByLabel("Reason").inputValue(), "The head works from home on Monday");
+      await test.getByRole("button", { name: "Tue 1 Dec" }).click();
+      await test.getByRole("button", { name: "13:00–15:00" }).click();
+      await mock.getByRole("button", { name: /11:00–12:00 · Ek/ }).click();
       await save.click();
       await dialog.waitFor({ state: "hidden" });
       const sent = (await tab.evaluate(() => window.posted)).at(-1);

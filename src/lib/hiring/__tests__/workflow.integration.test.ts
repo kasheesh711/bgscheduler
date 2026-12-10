@@ -1702,23 +1702,44 @@ describe("hiring workflow persistence", () => {
         await staff(row.id, { mockStart: THU });
         expect((await confirmed()).map((b) => [b.id === exam.id, b.kind, b.startTime.toISOString()])).toEqual([[true, "paper", TUE], [false, "mock", THU]]);
       });
-      it("re-makes a test still ahead when the mock teaching goes to another head, and keeps the candidate's move count", async () => {
+      it("keeps the test row when the mock teaching goes to another head, and brings its calendar event up to date in place", async () => {
         const { row, token } = await booked();
         await bookVisit(token, choice(EXAM, { move: true, mockStart: WED }), db);
         const [exam] = (await rowsOf(row.id)).filter((b) => b.status === "confirmed");
-        // The first confirmation has not left: it must not follow the staff email.
         await setVisit({ interviewers: [ek] } as never);
         await staff(row.id, { mockStart: TUE });
         const rows = (await rowsOf(row.id)).filter((b) => b.status === "confirmed");
-        expect(rows.map((b) => [b.kind, b.startTime.toISOString(), b.interviewerKey])).toEqual([["paper", EXAM, null], ["mock", TUE, "Ek"]]);
-        expect(rows[0].id).not.toBe(exam.id);
+        expect(rows.map((b) => [b.id === exam.id, b.kind, b.startTime.toISOString(), b.interviewerKey])).toEqual([[true, "paper", EXAM, null], [false, "mock", TUE, "Ek"]]);
         expect(rows[0].visitId).toBe(rows[1].visitId);
         const jobs = await jobsOf(row.id);
+        // The first confirmation has not left: it must not follow the staff email.
         expect(jobs.find((j) => j.key === `booking:${exam.id}:email`)!.status).toBe("cancelled");
         expect(jobs.filter((j) => j.kind === "line" && j.status === "pending").map((j) => j.payload.notice).sort()).toEqual(["cancelled", "moved"]);
-        expect(jobs.some((j) => j.key === `booking:${rows[0].id}:calendar` && j.status === "pending")).toBe(true);
+        // The test's event is updated, never cancelled: the candidate gets no cancel and no second invitation for it.
+        expect(jobs.some((j) => j.key === `booking:${exam.id}:calendar:head:${rows[1].id}` && j.kind === "calendar" && j.status === "pending")).toBe(true);
+        expect(jobs.some((j) => j.key === `booking:${exam.id}:calendar-cancel`)).toBe(false);
         // One candidate move was used before the staff change, and one is left after it.
         expect(await visitView(token, db)).toMatchObject({ canMove: true, movesLeft: 1 });
+      });
+      it("refuses a head's hour that live Wise now shows as busy, and changes nothing", async () => {
+        const { row } = await booked();
+        const before = (await rowsOf(row.id)).map((b) => [b.id, b.status]);
+        const jobs = (await jobsOf(row.id)).length;
+        vi.mocked(verifyLiveSlot).mockRejectedValueOnce(new HiringError(409, "The interviewer now has a class. Choose another time."));
+        await expect(staff(row.id, { mockStart: WED })).rejects.toThrow(/now has a class/);
+        expect((await rowsOf(row.id)).map((b) => [b.id, b.status])).toEqual(before);
+        expect((await jobsOf(row.id)).length).toBe(jobs);
+      });
+      it("cancels an unsent email of an earlier staff change, so only the last email leaves", async () => {
+        const { row } = await booked();
+        await staff(row.id, { mockStart: WED });
+        const mock = (await rowsOf(row.id)).find((b) => b.kind === "mock" && b.status === "confirmed")!;
+        expect((await jobsOf(row.id)).find((j) => j.key === `booking:${mock.id}:email`)!.status).toBe("pending");
+        await staff(row.id, { start: TUE });
+        const exam = (await rowsOf(row.id)).find((b) => b.kind === "paper" && b.status === "confirmed")!;
+        const emails = (await jobsOf(row.id)).filter((j) => j.kind === "email" && j.status === "pending");
+        expect(emails.map((j) => j.key)).toEqual([`booking:${exam.id}:email`]);
+        expect(String(emails[0].payload.text)).toMatch(/Test \(new time\): Tuesday 3 November[\s\S]+Mock teaching: Wednesday 4 November/);
       });
       it("gives no mock teaching time on a weekday the head works from home, and refuses a stopped candidate", async () => {
         const { row } = await booked();

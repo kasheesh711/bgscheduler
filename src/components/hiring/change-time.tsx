@@ -44,7 +44,7 @@ function DayTimes({ legend, items, current, value, onChange, empty }: {
       <legend className="text-sm font-medium">{legend}</legend>
       <p className="text-sm">
         Booked now: {day(current)}, {hour(current)}.{" "}
-        {value && <button type="button" className={css.inlineLink} onClick={() => onChange("")}>Keep the booked time</button>}
+        {value && <button type="button" className={css.inlineLink} onClick={() => { onChange(""); setPicked(""); }}>Keep the booked time</button>}
       </p>
       {!days.length && <p className="text-sm text-muted-foreground">{empty}</p>}
       <div className={css.timeChips} role="group" aria-label={`${legend}: day`}>
@@ -114,7 +114,7 @@ export function ChangeTime({ candidate, command, busy }: { candidate: { id: stri
         <DialogTitle>Change appointment time</DialogTitle>
         <DialogDescription>
           {candidate.name}
-          {times ? ` · ${times.subject}` : ""}. Bangkok time. The lists show only times that are open under the booking rules.
+          {times ? ` · ${times.subject}` : ""}. Bangkok time. The lists show only times that are open under the booking rules, from the next working day.
         </DialogDescription>
         {!times && !error && <p className="text-sm text-muted-foreground">Reading the open times…</p>}
         {times?.notice && <p role="alert" className="text-sm text-destructive">{times.notice}</p>}

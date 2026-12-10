@@ -141,6 +141,15 @@ describe("candidateExtras visit", () => {
     expect(shown.startTime).toBe("2026-11-05T03:00:00Z");
     expect(visitText(shown)).toBe("Visit · 5 Nov, 10:00");
   });
+  it("says a time can change only while a confirmed test or mock teaching is still ahead", () => {
+    const paper = visit("paper", "2026-11-04T03:00:00Z", "2026-11-04T06:00:00Z");
+    // The test has started (now is 12:00): the mock teaching later that day is still ahead.
+    expect(extras([paper, visit("mock", "2026-11-04T07:00:00Z", "2026-11-04T08:00:00Z")]).visitAhead).toBe(true);
+    expect(extras([paper]).visitAhead).toBe(false);
+    expect(extras([visit("mock", "2026-11-05T05:00:00Z", "2026-11-05T06:00:00Z", "cancelled")]).visitAhead).toBe(false);
+    // An old-flow booking in the past still shows, and has nothing to change.
+    expect(extras([{ candidateId: "a", kind: "mock" as const, status: "confirmed", startTime: "2026-10-01T05:00:00Z" }]).visitAhead).toBe(false);
+  });
   it("drops a visit that has ended or was cancelled, and keeps an old-flow booking as today", () => {
     expect(extras([visit("mock", "2026-11-03T05:00:00Z", "2026-11-03T06:00:00Z")]).visit).toBeNull();
     expect(extras([visit("mock", "2026-11-05T05:00:00Z", "2026-11-05T06:00:00Z", "cancelled")]).visit).toBeNull();

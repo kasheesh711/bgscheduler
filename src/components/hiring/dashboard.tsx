@@ -390,6 +390,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
       if (!response.ok && onError) {
         const value = await response.json().catch(() => null);
         onError(typeof value?.error === "string" ? value.error : "", response.status);
+        // A refused time change often means the candidate changed. The panel stays open, so it needs the new revision.
+        if ((body as { action?: string }).action === "move_visit") void reloadWithRecord(true).catch(() => null);
         return false;
       }
       const value = await response.json();
