@@ -212,7 +212,9 @@ export async function reassessPostClassSessions(options: {
           db,
           row.id,
           row.wiseSessionId,
-          cleared ?? "timing",
+          // Lateness that rested only on event absence outside coverage
+          // (D-EVT-06) was never proven; say so rather than claim an event.
+          cleared === "timing" && eventTiming.status !== "on_time" ? "coverage" : cleared ?? "timing",
         );
         if (deductionWaived) result.deductionsWaived += 1;
       }
@@ -359,7 +361,7 @@ async function waiveClearedDeduction(
   db: Database,
   sessionId: string,
   wiseSessionId: string,
-  clearedBy: "timing" | "content",
+  clearedBy: "timing" | "coverage" | "content",
 ): Promise<boolean> {
   const [deduction] = await db.select({
     id: schema.postClassDeductions.id,
@@ -379,7 +381,14 @@ async function waiveClearedDeduction(
   // Reason-scoped notes and idempotency keys: a timing clearance and a later
   // content clearance must never collide on the same key with different
   // payloads (the idempotent-replay check compares category and note).
-  const reason = clearedBy === "timing"
+  const reason = clearedBy === "coverage"
+    ? {
+      waiverCategory: "incorrect_session_tutor_data" as const,
+      note: "Reassessment: the Wise activity feed did not cover this deadline, so a missing "
+        + "submission event never proved lateness (D-EVT-06).",
+      idempotencyKey: `reassess-waive:coverage:${wiseSessionId}`,
+    }
+    : clearedBy === "timing"
     ? {
       waiverCategory: "incorrect_session_tutor_data" as const,
       note: "Reassessment proved a qualifying Wise submission event at or before the deadline.",
