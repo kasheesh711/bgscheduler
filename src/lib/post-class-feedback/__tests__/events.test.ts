@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { toFeedbackEventEvidence, type PostClassActivityEventRow } from "../events";
-import { deriveEventTimingEvidence, feedbackSubmitterRole, mergeEventCoverageWindows } from "../policy";
+import {
+  deriveEventTimingEvidence,
+  eventCoverageSpanFromRun,
+  feedbackSubmitterRole,
+  mergeEventCoverageWindows,
+} from "../policy";
 
 /**
  * Payloads below are verbatim shapes returned by
@@ -134,5 +139,17 @@ describe("event coverage windows (D-EVT-06)", () => {
       eventCoverageWindows: windows,
     });
     expect(timing.status).toBe("on_time");
+  });
+
+  it("a page-1 crawl vouches for quiet time up to its start, capped at 3 h past the newest event", () => {
+    const run = (startedAt: string, newest: string, startPage: string | null = null) =>
+      eventCoverageSpanFromRun({ oldest: at("2026-10-20T10:00:00Z"), newest: at(newest), startedAt: at(startedAt), startPage });
+
+    // Quiet evening: last event 16:20Z, the :02 run covers the 16:59:59Z deadline.
+    expect(run("2026-10-20T17:02:10Z", "2026-10-20T16:20:00Z").end).toEqual(at("2026-10-20T17:00:10Z"));
+    // Feed answers but stopped growing: coverage stops 3 h after the newest event.
+    expect(run("2026-10-21T09:02:00Z", "2026-10-20T16:20:00Z").end).toEqual(at("2026-10-20T19:20:00Z"));
+    // A deep crawl (startPage > 1) proves only what it saw.
+    expect(run("2026-10-20T17:02:10Z", "2026-10-20T16:20:00Z", "40").end).toEqual(at("2026-10-20T16:20:00Z"));
   });
 });

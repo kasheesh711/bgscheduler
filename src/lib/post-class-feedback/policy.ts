@@ -417,6 +417,35 @@ export function deriveEventTimingEvidence(input: {
   };
 }
 
+// Small on purpose: the :02 activity run must cover a 16:59:59Z deadline, or the
+// :13 collection writes "unknown" and the session leaves the deadline lane. A
+// tutor event Wise lists a bit late still clears a false late via the event lane.
+const HEAD_CRAWL_MARGIN_MS = 2 * 60 * 1000;
+// Longest quiet stretch a page-1 crawl may vouch for past its newest event.
+// Normal evenings go quiet ~0.5-1.5 h before the 16:59:59Z deadline (nights
+// run 8-10 h, Aug-Oct 2026); a longer gap, or a feed that answers but stopped
+// growing, leaves the deadline uncovered -> "unknown", never "late".
+const HEAD_CRAWL_MAX_QUIET_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * The span one successful, unfiltered sync run proves (D-EVT-06): oldest to
+ * newest event it saw; a crawl from page 1 (runs before 2026-07-26 carry no
+ * startPage) also vouches for the quiet time up to its start, capped.
+ */
+export function eventCoverageSpanFromRun(run: {
+  oldest: Date;
+  newest: Date;
+  startedAt: Date;
+  startPage: string | number | null;
+}): EventCoverageWindow {
+  const newest = run.newest.getTime();
+  const headCrawl = Number(run.startPage ?? 1) <= 1;
+  const end = headCrawl
+    ? Math.max(newest, Math.min(run.startedAt.getTime() - HEAD_CRAWL_MARGIN_MS, newest + HEAD_CRAWL_MAX_QUIET_MS))
+    : newest;
+  return { start: run.oldest, end: new Date(end) };
+}
+
 /**
  * Merge per-run event spans into the stretches the store covers without a
  * hole (D-EVT-06). Two runs join when the later one reaches back to the

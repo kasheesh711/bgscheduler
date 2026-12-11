@@ -25,7 +25,7 @@ import { getWiseSessionTeacherUserId, getWiseUserId } from "@/lib/wise/types";
 import { autoChargeLowerBoundUtc } from "./auto-approval";
 import { toFeedbackEventEvidence } from "./events";
 import { lockPostClassFinance } from "./finance-lock";
-import { assessFeedbackContent, calculateFeedbackDeadline, compareVersions, mergeEventCoverageWindows } from "./policy";
+import { assessFeedbackContent, calculateFeedbackDeadline, compareVersions, eventCoverageSpanFromRun, mergeEventCoverageWindows } from "./policy";
 import { DEFAULT_FEEDBACK_FIELD_MAPPINGS } from "./wise";
 import { resolvePostClassParticipantName } from "./participant-name";
 
@@ -860,11 +860,6 @@ export function timingEvidence(
   return "observed_state";
 }
 
-// Small on purpose: the :02 activity run must cover a 16:59:59Z deadline, or the
-// :13 collection writes "unknown" and the session leaves the deadline lane. A
-// tutor event Wise lists a bit late still clears a false late via the event lane.
-const HEAD_CRAWL_MARGIN_MS = 2 * 60 * 1000;
-
 class DrizzlePostClassFeedbackRepository implements PostClassFeedbackRepository {
   constructor(private readonly db: Database) {}
 
@@ -1309,15 +1304,12 @@ class DrizzlePostClassFeedbackRepository implements PostClassFeedbackRepository 
       isNotNull(runs.oldestEventTimestamp),
       isNotNull(runs.newestEventTimestamp),
     ));
-    return mergeEventCoverageWindows(rows.map((row) => {
-      const newest = new Date(row.newest as Date);
-      // A crawl from page 1 saw the whole feed up to its start, quiet minutes
-      // included, less a small margin for Wise listing an event late.
-      const headEnd = Number(row.startPage ?? 1) <= 1
-        ? new Date(new Date(row.startedAt).getTime() - HEAD_CRAWL_MARGIN_MS)
-        : newest;
-      return { start: new Date(row.start as Date), end: headEnd > newest ? headEnd : newest };
-    }));
+    return mergeEventCoverageWindows(rows.map((row) => eventCoverageSpanFromRun({
+      oldest: new Date(row.start as Date),
+      newest: new Date(row.newest as Date),
+      startedAt: new Date(row.startedAt),
+      startPage: row.startPage,
+    })));
   }
 
   async loadHistoricalFeedbackVersions(sessionId: string): Promise<FeedbackVersion[]> {
