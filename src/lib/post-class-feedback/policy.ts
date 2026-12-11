@@ -346,10 +346,14 @@ export function calculateFeedbackDeadline(scheduledEndAt: Date): Date {
  *  4. A deadline predating the coverage floor proves nothing (fail closed to
  *     `unknown`) — the events were never collected, so their absence is not
  *     evidence of tutor inaction.
- *  5. Likewise a deadline outside every coverage window (D-EVT-06): when the
- *     Wise feed is down, the store simply stops, and absence proves nothing.
- *     Callers without window data (`undefined`) keep the floor-only rule.
+ *  5. Likewise unless one coverage window spans the whole submission period
+ *     (D-EVT-06): when the Wise feed is down the store simply stops, and
+ *     absence proves nothing. `undefined` windows (unit tests) keep the
+ *     floor-only rule; production always passes them.
  */
+/** Deadline minus this is before any class it governs started (3 days + 1 spare). */
+const SUBMISSION_SPAN_MS = 4 * 24 * 60 * 60 * 1000;
+
 export function deriveEventTimingEvidence(input: {
   events: FeedbackEventEvidence[];
   deadlineAt: Date;
@@ -386,9 +390,13 @@ export function deriveEventTimingEvidence(input: {
   // Absence of a tutor event only proves lateness where the event store
   // actually covers the deadline. D-EVT-01.
   const deadline = deadlineAt.getTime();
+  // A tutor can submit from class start, up to ~3 days before the deadline
+  // (class day + 2, 23:59 Bangkok). One window must span all of it, else a
+  // submission made before the window opened is simply missing. D-EVT-06.
+  const submissionOpens = deadline - SUBMISSION_SPAN_MS;
   const covered = Boolean(eventCoverageFrom && deadline >= eventCoverageFrom.getTime()) && (
     !eventCoverageWindows ||
-    eventCoverageWindows.some((window) => window.start.getTime() <= deadline && deadline <= window.end.getTime())
+    eventCoverageWindows.some((window) => window.start.getTime() <= submissionOpens && deadline <= window.end.getTime())
   );
   if (covered) {
     return {

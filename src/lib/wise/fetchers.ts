@@ -872,8 +872,10 @@ export async function fetchWisePayoutInvoices(
   client: WiseClient,
   instituteId: string,
   params: { startDate: Date; endDate: Date; pageNumber?: number; pageSize?: number },
-): Promise<{ payouts: WisePayoutInvoice[]; pageCount: number }> {
-  const res = await client.get<{ data?: { payouts?: WisePayoutInvoice[]; page_count?: number } }>(
+): Promise<{ payouts: WisePayoutInvoice[]; pageCount: number | null; totalRecords: number | null }> {
+  const res = await client.get<{
+    data?: { payouts?: WisePayoutInvoice[]; page_count?: number; totalRecords?: number };
+  }>(
     `/institutes/${instituteId}/payoutInvoices`,
     {
       page_number: String(params.pageNumber ?? 1),
@@ -882,7 +884,11 @@ export async function fetchWisePayoutInvoices(
       endDate: params.endDate.toISOString(),
     },
   );
-  return { payouts: res.data?.payouts ?? [], pageCount: res.data?.page_count ?? 0 };
+  return {
+    payouts: res.data?.payouts ?? [],
+    pageCount: res.data?.page_count ?? null,
+    totalRecords: res.data?.totalRecords ?? null,
+  };
 }
 
 export async function fetchWiseSessionStats(

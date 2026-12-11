@@ -99,9 +99,8 @@ function fakeRepository(overrides: {
       overrides.coverageFrom === undefined
         ? new Date("2026-01-01T00:00:00.000Z")
         : overrides.coverageFrom,
-    ...(overrides.coverageWindows
-      ? { loadFeedbackEventCoverageWindows: async () => overrides.coverageWindows }
-      : {}),
+    loadFeedbackEventCoverageWindows: async () =>
+      overrides.coverageWindows ?? [{ start: new Date(0), end: new Date(8.64e15) }],
     loadHistoricalFeedbackVersions: async () => overrides.versions ?? [],
     loadFeedbackEvents: async () => overrides.events ?? [],
   } as unknown as PostClassFeedbackRepository;

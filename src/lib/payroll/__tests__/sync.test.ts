@@ -55,6 +55,7 @@ function payoutInvoice(id: string, sessionId: string): WisePayoutInvoice {
 
 function makeClient(input: {
   invoicePages: WisePayoutInvoice[][];
+  totalRecords?: number;
   sessions?: WiseSession[];
 }): WiseClient {
   return {
@@ -75,6 +76,8 @@ function makeClient(input: {
           data: {
             payouts: input.invoicePages[Number(params?.page_number) - 1] ?? [],
             page_count: input.invoicePages.length,
+            totalRecords: input.totalRecords
+              ?? new Set(input.invoicePages.flat().map((invoice) => invoice._id)).size,
           },
         };
       }
@@ -241,6 +244,20 @@ describe("runPayrollSync", () => {
       maxEventPages: 1,
     })).rejects.toThrow("exceed 1 pages");
     expect(db.tableRows(schema.payrollPayoutInvoices)).toEqual([]);
+  });
+
+  it("fails when Wise returns fewer unique invoices than it reports", async () => {
+    const db = new FakePayrollDb();
+    const client = makeClient({
+      // Paging ignored: page 2 repeats page 1.
+      invoicePages: [[payoutInvoice("invoice-1", "session-1")], [payoutInvoice("invoice-1", "session-1")]],
+      totalRecords: 2,
+    });
+
+    await expect(runPayrollSync(db as unknown as Database, client, "institute-1", "2026-05", {
+      now,
+      maxEventPages: 5,
+    })).rejects.toThrow("got 1 of 2");
   });
 
   it("rolls back month replacement rows and stores a short error summary on insert failure", async () => {

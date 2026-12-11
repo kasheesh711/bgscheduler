@@ -95,13 +95,13 @@ describe("event coverage windows (D-EVT-06)", () => {
   const windows = mergeEventCoverageWindows([
     { start: at("2026-07-31T23:00:00Z"), end: at("2026-11-04T06:32:27Z") },
     { start: at("2026-05-27T05:00:00Z"), end: at("2026-08-01T00:00:00Z") },
-    { start: at("2026-12-12T00:00:00Z"), end: at("2026-12-13T00:00:00Z") },
+    { start: at("2026-12-12T00:00:00Z"), end: at("2026-12-30T00:00:00Z") },
   ]);
 
   it("merges overlapping run spans and keeps real holes", () => {
     expect(windows).toEqual([
       { start: at("2026-05-27T05:00:00Z"), end: at("2026-11-04T06:32:27Z") },
-      { start: at("2026-12-12T00:00:00Z"), end: at("2026-12-13T00:00:00Z") },
+      { start: at("2026-12-12T00:00:00Z"), end: at("2026-12-30T00:00:00Z") },
     ]);
   });
 
@@ -111,12 +111,19 @@ describe("event coverage windows (D-EVT-06)", () => {
     });
     expect(late.status).toBe("late");
 
-    for (const deadline of ["2026-11-10T16:59:59Z", "2026-12-20T16:59:59Z"]) {
+    // Inside the gap; and just after recovery, where the class (and any
+    // submission) happened before the new window opened.
+    for (const deadline of ["2026-11-10T16:59:59Z", "2026-12-13T16:59:59Z"]) {
       const timing = deriveEventTimingEvidence({
         events: [], deadlineAt: at(deadline), eventCoverageFrom: coverageFrom, eventCoverageWindows: windows,
       });
       expect(timing).toMatchObject({ status: "unknown", source: "none" });
     }
+
+    const afterRecovery = deriveEventTimingEvidence({
+      events: [], deadlineAt: at("2026-12-20T16:59:59Z"), eventCoverageFrom: coverageFrom, eventCoverageWindows: windows,
+    });
+    expect(afterRecovery.status).toBe("late");
   });
 
   it("an on-time tutor event still counts inside the gap", () => {

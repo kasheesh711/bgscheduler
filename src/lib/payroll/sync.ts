@@ -197,9 +197,10 @@ async function fetchPayrollPayoutInvoices(
   maxPages: number,
 ): Promise<{ invoices: WisePayoutInvoice[]; pagesFetched: number }> {
   const range = payrollMonthRange(month);
-  // One Bangkok day of slack each side; rows are re-filtered to the month below.
+  // One Bangkok day of slack each side (endDate is exclusive); rows are
+  // re-filtered to the month below.
   const startDate = bangkokDateStartUtc(range.queryStartDate);
-  const endDate = bangkokDateStartUtc(range.queryEndDate);
+  const endDate = new Date(bangkokDateStartUtc(range.queryEndDate).getTime() + 24 * 60 * 60 * 1000);
   const invoices: WisePayoutInvoice[] = [];
   let pagesFetched = 0;
 
@@ -212,19 +213,19 @@ async function fetchPayrollPayoutInvoices(
     });
     pagesFetched += 1;
     invoices.push(...page.payouts);
-    if (page.payouts.length === 0 || pageNumber >= page.pageCount) return { invoices, pagesFetched };
+    if (page.pageCount === null || page.totalRecords === null) {
+      throw new Error("Wise payoutInvoices response has no page_count/totalRecords");
+    }
+    if (page.payouts.length === 0 || pageNumber >= page.pageCount) {
+      // A partial month would under-pay silently (e.g. paging ignored); fail instead.
+      const unique = new Set(invoices.map((invoice) => invoice._id)).size;
+      if (unique < page.totalRecords) {
+        throw new Error(`Payout invoices for ${month}: got ${unique} of ${page.totalRecords}`);
+      }
+      return { invoices, pagesFetched };
+    }
   }
-  // A partial month would under-pay silently; fail the run instead.
   throw new Error(`Payout invoices for ${month} exceed ${maxPages} pages`);
-}
-
-function schemaDateKey(date: Date): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Bangkok",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
 }
 
 export async function runPayrollSync(

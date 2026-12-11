@@ -639,7 +639,7 @@ export async function syncPostClassFeedback(
       // Read once per run: sessions whose deadline predates the oldest
       // collected feedback event cannot be judged late from event absence.
       dependencies.repository.loadFeedbackEventCoverageFloor(),
-      dependencies.repository.loadFeedbackEventCoverageWindows?.(),
+      dependencies.repository.loadFeedbackEventCoverageWindows(),
       options.reminderTargets ? Promise.resolve([]) : fetchWisePastSessionsByBangkokDate(
         dependencies.client,
         dependencies.instituteId,

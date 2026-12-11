@@ -329,11 +329,10 @@ export interface PostClassFeedbackRepository {
    */
   loadFeedbackEventCoverageFloor(): Promise<Date | null>;
   /**
-   * Stretches the event store covers without a hole (D-EVT-06). A deadline
-   * outside all of them cannot be judged late from event absence. Optional
-   * only so test fakes may omit it; production always supplies it.
+   * Stretches the event store covers without a hole (D-EVT-06). Event absence
+   * proves lateness only inside one of them.
    */
-  loadFeedbackEventCoverageWindows?(): Promise<EventCoverageWindow[]>;
+  loadFeedbackEventCoverageWindows(): Promise<EventCoverageWindow[]>;
   loadHistoricalFeedbackVersions(sessionId: string): Promise<FeedbackVersion[]>;
   loadPreviousComplianceLock(
     sessionId: string,
@@ -861,6 +860,11 @@ export function timingEvidence(
   return "observed_state";
 }
 
+// Small on purpose: the :02 activity run must cover a 16:59:59Z deadline, or the
+// :13 collection writes "unknown" and the session leaves the deadline lane. A
+// tutor event Wise lists a bit late still clears a false late via the event lane.
+const HEAD_CRAWL_MARGIN_MS = 2 * 60 * 1000;
+
 class DrizzlePostClassFeedbackRepository implements PostClassFeedbackRepository {
   constructor(private readonly db: Database) {}
 
@@ -1295,7 +1299,9 @@ class DrizzlePostClassFeedbackRepository implements PostClassFeedbackRepository 
     // into SQL (gaps-and-islands) if this read becomes slow.
     const rows = await this.db.select({
       start: runs.oldestEventTimestamp,
-      end: runs.newestEventTimestamp,
+      newest: runs.newestEventTimestamp,
+      startedAt: runs.startedAt,
+      startPage: sql<string | null>`${runs.metadata}->>'startPage'`,
     }).from(runs).where(and(
       eq(runs.status, "success"),
       // An eventName-filtered crawl skips feedback events, so it proves nothing.
@@ -1303,10 +1309,15 @@ class DrizzlePostClassFeedbackRepository implements PostClassFeedbackRepository 
       isNotNull(runs.oldestEventTimestamp),
       isNotNull(runs.newestEventTimestamp),
     ));
-    return mergeEventCoverageWindows(rows.map((row) => ({
-      start: new Date(row.start as Date),
-      end: new Date(row.end as Date),
-    })));
+    return mergeEventCoverageWindows(rows.map((row) => {
+      const newest = new Date(row.newest as Date);
+      // A crawl from page 1 saw the whole feed up to its start, quiet minutes
+      // included, less a small margin for Wise listing an event late.
+      const headEnd = Number(row.startPage ?? 1) <= 1
+        ? new Date(new Date(row.startedAt).getTime() - HEAD_CRAWL_MARGIN_MS)
+        : newest;
+      return { start: new Date(row.start as Date), end: headEnd > newest ? headEnd : newest };
+    }));
   }
 
   async loadHistoricalFeedbackVersions(sessionId: string): Promise<FeedbackVersion[]> {

@@ -135,7 +135,7 @@ export async function reassessPostClassSessions(options: {
   const [policy, eventCoverageFrom, eventCoverageWindows] = await Promise.all([
     repository.loadPolicyContext(),
     repository.loadFeedbackEventCoverageFloor(),
-    repository.loadFeedbackEventCoverageWindows?.(),
+    repository.loadFeedbackEventCoverageWindows(),
   ]);
 
   const result: PostClassReassessResult = {
@@ -214,7 +214,10 @@ export async function reassessPostClassSessions(options: {
           row.wiseSessionId,
           // Lateness that rested only on event absence outside coverage
           // (D-EVT-06) was never proven; say so rather than claim an event.
-          cleared === "timing" && eventTiming.status !== "on_time" ? "coverage" : cleared ?? "timing",
+          cleared === "timing" && eventTiming.status === "unknown" && eventTiming.source === "none"
+            && assessment.timingEvidenceSource !== "source_timestamp"
+            ? "coverage"
+            : cleared ?? "timing",
         );
         if (deductionWaived) result.deductionsWaived += 1;
       }
