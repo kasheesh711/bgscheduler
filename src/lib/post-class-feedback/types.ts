@@ -123,6 +123,16 @@ export type FeedbackSubmitterRole = "TEACHER" | "ADMIN" | "STUDENT" | "AUTO" | "
 /** Where a timing verdict came from. Persisted on the assessment. */
 export type TimingEvidenceSource = "activity_event" | "source_timestamp" | "none";
 
+/**
+ * A stretch of time the persisted activity-event store fully covers: one
+ * merged run of successful, unfiltered `wise_activity` syncs (oldest to
+ * newest event each saw). D-EVT-06.
+ */
+export interface EventCoverageWindow {
+  start: Date;
+  end: Date;
+}
+
 export interface EventTimingEvidence {
   status: TimingStatus;
   /** Earliest qualifying tutor-authored event, when one exists. */

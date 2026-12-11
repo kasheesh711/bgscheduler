@@ -76,6 +76,12 @@ describe("persisted evidence recovery", () => {
       { eventId: "student-before", sessionId: "rew-recovery", eventName: "SessionFeedbackSubmittedEvent", eventTimestamp: new Date("2026-09-26T06:08:16Z"), actorRole: "STUDENT" },
       { eventId: "teacher-after", sessionId: "rew-recovery", eventName: "SessionFeedbackSubmittedEvent", eventTimestamp: new Date("2026-09-29T18:40:13.034Z"), actorRole: "TEACHER" },
     ]);
+    // The feed was healthy over the whole submission period (D-EVT-06).
+    await handle.db.insert(schema.wiseActivitySyncRuns).values({
+      status: "success", triggerType: "cron", startedAt: new Date("2026-09-29T18:47:00Z"),
+      oldestEventTimestamp: new Date("2026-09-20T00:00:00Z"), newestEventTimestamp: new Date("2026-09-29T18:40:13.034Z"),
+      metadata: { startPage: 1, eventName: null },
+    });
     const [deduction] = await handle.db.insert(schema.postClassDeductions).values({ sessionId: session.id, status: "approved", amountMinor: 10_000, defaultFinanceMonth: "2026-09-01", decisionByEmail: "reviewer@example.com" }).returning();
     // Enforcement comes from the session's historical activation window.
     await handle.db.update(schema.postClassEnforcementWindows).set({ mode: "live", startsAt: new Date("2026-08-25T17:00:00Z"), policyEffectiveAt: new Date("2026-08-25T17:00:00Z"), actorEmail: "reviewer@example.com" });

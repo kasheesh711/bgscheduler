@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Database } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
 import type { WiseClient } from "@/lib/wise/client";
-import type { WiseActivityEvent, WiseSession, WiseTeacher } from "@/lib/wise/types";
+import type { WisePayoutInvoice } from "@/lib/wise/fetchers";
+import type { WiseSession, WiseTeacher } from "@/lib/wise/types";
 import { runPayrollSync } from "../sync";
 
 const now = new Date("2026-05-31T00:00:00.000Z");
@@ -35,35 +36,26 @@ function session(id: string): WiseSession {
   };
 }
 
-function payoutEvent(eventId: string, transactionId: string, sessionId: string): WiseActivityEvent {
+function payoutInvoice(id: string, sessionId: string): WisePayoutInvoice {
   return {
-    user: { _id: "admin-1" },
-    event: {
-      eventId,
-      eventName: "TutorPayoutInvoiceCreatedEvent",
-      eventTimestamp: "2026-05-10T05:00:00.000Z",
-      type: "BILLING",
-      payload: {
-        transaction: {
-          id: transactionId,
-          senderId: "user-1",
-          status: "CREATED",
-          note: "Session conducted",
-          amount: { value: 70000, currency: "THB" },
-          metadata: {
-            classId: "class-1",
-            sessionId,
-            sessionStartTime: "2026-05-10T03:00:00.000Z",
-            sessionCredits: 1,
-          },
-        },
-      },
+    _id: id,
+    senderId: "user-1",
+    status: "CREATED",
+    note: "Session conducted",
+    createdAt: "2026-05-10T05:00:00.000Z",
+    amount: { value: 70000, currency: "THB" },
+    metadata: {
+      classId: "class-1",
+      sessionId,
+      sessionStartTime: "2026-05-10T03:00:00.000Z",
+      sessionCredits: 1,
     },
   };
 }
 
 function makeClient(input: {
-  events: WiseActivityEvent[];
+  invoicePages: WisePayoutInvoice[][];
+  totalRecords?: number;
   sessions?: WiseSession[];
 }): WiseClient {
   return {
@@ -79,10 +71,13 @@ function makeClient(input: {
           },
         };
       }
-      if (path.endsWith("/events")) {
+      if (path.endsWith("/payoutInvoices")) {
         return {
           data: {
-            events: params?.page_number === "1" ? input.events : [],
+            payouts: input.invoicePages[Number(params?.page_number) - 1] ?? [],
+            page_count: input.invoicePages.length,
+            totalRecords: input.totalRecords
+              ?? new Set(input.invoicePages.flat().map((invoice) => invoice._id)).size,
           },
         };
       }
@@ -206,35 +201,63 @@ function seedExistingMonthRows(db: FakePayrollDb) {
 }
 
 describe("runPayrollSync", () => {
-  it("preserves duplicate Wise transaction ids when event ids are distinct", async () => {
+  it("reads every page of payout invoices and drops repeats", async () => {
     const db = new FakePayrollDb();
     const client = makeClient({
       sessions: [session("session-1"), session("session-2")],
-      events: [
-        payoutEvent("event-1", "shared-transaction", "session-1"),
-        payoutEvent("event-2", "shared-transaction", "session-2"),
+      invoicePages: [
+        [payoutInvoice("invoice-1", "session-1")],
+        // Wise added an invoice mid-crawl, so invoice-1 slid onto page 2.
+        [payoutInvoice("invoice-1", "session-1"), payoutInvoice("invoice-2", "session-2")],
       ],
     });
 
     const result = await runPayrollSync(db as unknown as Database, client, "institute-1", "2026-05", {
       now,
-      maxEventPages: 2,
+      maxEventPages: 5,
     });
 
     expect(result.invoiceCount).toBe(2);
     expect(db.tableRows(schema.payrollPayoutInvoices)).toEqual([
-      expect.objectContaining({ eventId: "event-1", transactionId: "shared-transaction" }),
-      expect.objectContaining({ eventId: "event-2", transactionId: "shared-transaction" }),
+      expect.objectContaining({ eventId: "payout-invoice:invoice-1", transactionId: "invoice-1", wiseSessionId: "session-1" }),
+      expect.objectContaining({ eventId: "payout-invoice:invoice-2", transactionId: "invoice-2", wiseSessionId: "session-2" }),
     ]);
     expect(db.tableRows(schema.payrollSyncRuns)[0]).toEqual(expect.objectContaining({
       status: "success",
       invoiceCount: 2,
       metadata: expect.objectContaining({
-        eventPagesFetched: 1,
+        eventPagesFetched: 2,
         invoiceRowsNormalized: 2,
-        rawPayoutEventsMatched: 2,
+        rawPayoutEventsMatched: 3,
       }),
     }));
+  });
+
+  it("fails rather than store a partial month when pages run out", async () => {
+    const db = new FakePayrollDb();
+    const client = makeClient({
+      invoicePages: [[payoutInvoice("invoice-1", "session-1")], [payoutInvoice("invoice-2", "session-1")]],
+    });
+
+    await expect(runPayrollSync(db as unknown as Database, client, "institute-1", "2026-05", {
+      now,
+      maxEventPages: 1,
+    })).rejects.toThrow("exceed 1 pages");
+    expect(db.tableRows(schema.payrollPayoutInvoices)).toEqual([]);
+  });
+
+  it("fails when Wise returns fewer unique invoices than it reports", async () => {
+    const db = new FakePayrollDb();
+    const client = makeClient({
+      // Paging ignored: page 2 repeats page 1.
+      invoicePages: [[payoutInvoice("invoice-1", "session-1")], [payoutInvoice("invoice-1", "session-1")]],
+      totalRecords: 2,
+    });
+
+    await expect(runPayrollSync(db as unknown as Database, client, "institute-1", "2026-05", {
+      now,
+      maxEventPages: 5,
+    })).rejects.toThrow("got 1 of 2");
   });
 
   it("rolls back month replacement rows and stores a short error summary on insert failure", async () => {
@@ -244,7 +267,7 @@ describe("runPayrollSync", () => {
     db.invoiceInsertError = new Error("x".repeat(3_000));
 
     const client = makeClient({
-      events: [payoutEvent("event-1", "transaction-1", "session-1")],
+      invoicePages: [[payoutInvoice("invoice-1", "session-1")]],
     });
 
     await expect(runPayrollSync(db as unknown as Database, client, "institute-1", "2026-05", {

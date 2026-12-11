@@ -132,9 +132,10 @@ export async function reassessPostClassSessions(options: {
     .orderBy(schema.postClassSessions.scheduledEndAt)
     .limit(options.limit ?? Number.MAX_SAFE_INTEGER);
 
-  const [policy, eventCoverageFrom] = await Promise.all([
+  const [policy, eventCoverageFrom, eventCoverageWindows] = await Promise.all([
     repository.loadPolicyContext(),
     repository.loadFeedbackEventCoverageFloor(),
+    repository.loadFeedbackEventCoverageWindows(),
   ]);
 
   const result: PostClassReassessResult = {
@@ -154,7 +155,7 @@ export async function reassessPostClassSessions(options: {
         repository.loadSessionEnforcementContext(row.scheduledEndAt),
       ]);
       const deadlineAt = calculateFeedbackDeadline(row.scheduledEndAt);
-      const eventTiming = deriveEventTimingEvidence({ events, deadlineAt, eventCoverageFrom });
+      const eventTiming = deriveEventTimingEvidence({ events, deadlineAt, eventCoverageFrom, eventCoverageWindows });
       // The previous lock is deliberately not loaded. A violation lock was
       // written by the rule this pass exists to correct, and feeding it back in
       // would pin the very verdict being re-decided; a genuine on-time lock is
@@ -211,7 +212,12 @@ export async function reassessPostClassSessions(options: {
           db,
           row.id,
           row.wiseSessionId,
-          cleared ?? "timing",
+          // Lateness that rested only on event absence outside coverage
+          // (D-EVT-06) was never proven; say so rather than claim an event.
+          cleared === "timing" && eventTiming.status === "unknown" && eventTiming.source === "none"
+            && assessment.timingEvidenceSource !== "source_timestamp"
+            ? "coverage"
+            : cleared ?? "timing",
         );
         if (deductionWaived) result.deductionsWaived += 1;
       }
@@ -358,7 +364,7 @@ async function waiveClearedDeduction(
   db: Database,
   sessionId: string,
   wiseSessionId: string,
-  clearedBy: "timing" | "content",
+  clearedBy: "timing" | "coverage" | "content",
 ): Promise<boolean> {
   const [deduction] = await db.select({
     id: schema.postClassDeductions.id,
@@ -378,7 +384,14 @@ async function waiveClearedDeduction(
   // Reason-scoped notes and idempotency keys: a timing clearance and a later
   // content clearance must never collide on the same key with different
   // payloads (the idempotent-replay check compares category and note).
-  const reason = clearedBy === "timing"
+  const reason = clearedBy === "coverage"
+    ? {
+      waiverCategory: "incorrect_session_tutor_data" as const,
+      note: "Reassessment: the Wise activity feed did not cover this deadline, so a missing "
+        + "submission event never proved lateness (D-EVT-06).",
+      idempotencyKey: `reassess-waive:coverage:${wiseSessionId}`,
+    }
+    : clearedBy === "timing"
     ? {
       waiverCategory: "incorrect_session_tutor_data" as const,
       note: "Reassessment proved a qualifying Wise submission event at or before the deadline.",
