@@ -18,9 +18,12 @@ export async function fetchWiseSessionsForBangkokDates(
   }
   const nowWindow = (options.now ?? new Date()).toISOString().slice(0, 10);
   const all: WiseSession[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, WiseSession>();
   for (const window of [...new Set([...wanted].flatMap((date) => [addBangkokDays(date, -1), date]))].sort()) {
-    const statuses = options.pastOnly ? ["PAST"] : window === nowWindow ? ["PAST", "FUTURE"] : [window < nowWindow ? "PAST" : "FUTURE"];
+    // The window before the one that holds "now" can still hold a class in progress, which Wise lists under FUTURE.
+    // FUTURE is read first: a class that ends between the two reads is then in one list at least.
+    const statuses = options.pastOnly ? ["PAST"]
+      : window > nowWindow ? ["FUTURE"] : window >= addBangkokDays(nowWindow, -1) ? ["FUTURE", "PAST"] : ["PAST"];
     for (const status of statuses) {
       const listed = new Set<string>();
       let pageCount = 1;
@@ -46,16 +49,19 @@ export async function fetchWiseSessionsForBangkokDates(
             || Date.parse(session.scheduledEndTime) <= Date.parse(session.scheduledStartTime)) {
             throw new Error(`Invalid Wise session for ${window}`);
           }
-          const start = new Date(session.scheduledStartTime);
-          // Wise also lists older cancelled classes in a later window. Each class counts only in its own window, so
-          // none is read twice, and a class on a date nobody asked for is left out.
-          if (start.toISOString().slice(0, 10) !== window || !wanted.has(bangkokDateKey(start))) continue;
+          // Wise also lists a class in other windows and under both statuses (seen for cancelled classes). A class
+          // on a date nobody asked for is left out; a second copy counts once, and only when it says the same.
+          if (!wanted.has(bangkokDateKey(new Date(session.scheduledStartTime)))) continue;
           // A class moving between statuses mid-read can shift one session onto two pages: callers may read again.
           if (listed.has(session._id)) throw new Error(`Duplicate Wise session for ${window} (the listing changed between pages)`);
           listed.add(session._id);
-          // Wise lists a cancelled class that is over under PAST and under FUTURE: it counts once.
-          if (seen.has(session._id)) continue;
-          seen.add(session._id);
+          const first = seen.get(session._id);
+          if (first) {
+            if (first.meetingStatus !== session.meetingStatus || first.scheduledStartTime !== session.scheduledStartTime
+              || first.scheduledEndTime !== session.scheduledEndTime) throw new Error(`Wise lists one session in two states for ${window}`);
+            continue;
+          }
+          seen.set(session._id, session);
           all.push(session);
         }
         pageCount = pages!;

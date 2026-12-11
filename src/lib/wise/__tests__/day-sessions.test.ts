@@ -31,7 +31,7 @@ describe("complete Bangkok-day Wise reads", () => {
     const client = raw(page([], 0), page([], 0), page([row("future")]));
     await fetchWiseSessionsForBangkokDates(client, "i", [date], { now: new Date("2026-09-11T17:01:00Z") });
     expect(vi.mocked(client.get).mock.calls.map(call => [call[1]?.startDate, call[1]?.status])).toEqual([
-      ["2026-09-11", "PAST"], ["2026-09-11", "FUTURE"], [date, "FUTURE"],
+      ["2026-09-11", "FUTURE"], ["2026-09-11", "PAST"], [date, "FUTURE"],
     ]);
   });
   it("finds a class before 07:00 Bangkok in the window before its date, and leaves out other dates", async () => {
@@ -40,16 +40,29 @@ describe("complete Bangkok-day Wise reads", () => {
     const nextDay = { _id: "next", scheduledStartTime: "2026-09-12T23:00:00Z", scheduledEndTime: "2026-09-13T00:00:00Z" };
     const dayBefore = { _id: "before", scheduledStartTime: "2026-09-11T02:00:00Z", scheduledEndTime: "2026-09-11T03:00:00Z" };
     // An older cancelled class that Wise lists again in a later window.
-    const client = raw(page([], 0), page([dayBefore, early]), page([dayBefore, row("a"), nextDay]));
+    const client = raw(page([dayBefore, early]), page([], 0), page([dayBefore, row("a"), nextDay, early]));
     expect((await fetchWiseSessionsForBangkokDates(client, "i", [date], { now })).map(s => s._id)).toEqual(["early", "a"]);
   });
   it("counts once a cancelled class that Wise lists under PAST and under FUTURE", async () => {
     const client = mock(page([row("cancelled")]), page([row("cancelled"), row("later")]));
     expect(await fetchWiseSessionsForBangkokDates(client, "i", [date], { now: new Date("2026-09-12T05:00:00Z") })).toHaveLength(2);
   });
+  it("refuses a class that Wise lists in two different states", async () => {
+    const client = mock(page([{ ...row("x"), meetingStatus: "UPCOMING" }]), page([{ ...row("x"), meetingStatus: "CANCELLED" }]));
+    await expect(fetchWiseSessionsForBangkokDates(client, "i", [date], { now: new Date("2026-09-12T05:00:00Z") })).rejects.toThrow("two states");
+  });
+  it("reads FUTURE too for the window before now, for a class still in progress across 07:00 Bangkok", async () => {
+    // 07:10 Bangkok on the date: a 06:30 to 07:30 class sits in the window before, and is not PAST yet.
+    const running = { _id: "running", scheduledStartTime: "2026-09-11T23:30:00Z", scheduledEndTime: "2026-09-12T00:30:00Z" };
+    const client = raw(page([running]), page([], 0), page([], 0), page([], 0));
+    expect(await fetchWiseSessionsForBangkokDates(client, "i", [date], { now: new Date("2026-09-12T00:10:00Z") })).toHaveLength(1);
+    expect(vi.mocked(client.get).mock.calls.map(call => [call[1]?.startDate, call[1]?.status])).toEqual([
+      ["2026-09-11", "FUTURE"], ["2026-09-11", "PAST"], [date, "FUTURE"], [date, "PAST"],
+    ]);
+  });
   it("reads PAST for an earlier date and accepts an explicitly empty day", async () => {
     const client = mock(page([], 0));
-    expect(await fetchWiseSessionsForBangkokDates(client, "i", [date], { now: new Date("2026-09-13T00:00:00Z") })).toEqual([]);
+    expect(await fetchWiseSessionsForBangkokDates(client, "i", [date], { now: new Date("2026-09-14T00:00:00Z") })).toEqual([]);
     expect(vi.mocked(client.get).mock.calls.map(call => call[1]?.status)).toEqual(["PAST", "PAST"]);
   });
   it("can read only the strict PAST listing when the caller handles FUTURE separately", async () => {
@@ -69,7 +82,13 @@ describe("complete Bangkok-day Wise reads", () => {
     await expect(fetchWiseSessionsForBangkokDates(mock(first, page([], 2)), "i", [date], { now })).rejects.toThrow("pagination");
   });
   it("does not return partial results after a later request fails", async () => {
-    const client = mock(page(Array.from({ length: 100 }, (_, i) => row(String(i))), 2), Promise.reject(new Error("429")));
+    const pages: unknown[] = [page(Array.from({ length: 100 }, (_, i) => row(String(i))), 2)];
+    const get = vi.fn(async (_path: string, params: Record<string, string>) => {
+      if (params.startDate !== date) return page([], 0);
+      if (!pages.length) throw new Error("429");
+      return pages.shift();
+    });
+    const client = { get } as unknown as Pick<WiseClient, "get">;
     await expect(fetchWiseSessionsForBangkokDates(client, "i", [date], { now })).rejects.toThrow("429");
   });
 });
