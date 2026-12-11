@@ -4,20 +4,20 @@ import { Pool } from "pg";
 import type { Database } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
 import type { WiseClient } from "@/lib/wise/client";
-import { fetchAllTeachers, fetchWiseActivityEvents } from "@/lib/wise/fetchers";
-import type { WiseActivityEvent, WiseSession } from "@/lib/wise/types";
+import { fetchAllTeachers, fetchWisePayoutInvoices, type WisePayoutInvoice } from "@/lib/wise/fetchers";
+import type { WiseSession } from "@/lib/wise/types";
+import { bangkokDateStartUtc } from "@/lib/room-capacity/dates";
 import { getWiseTeacherDisplayName, getWiseTeacherUserId, getWiseTagName } from "@/lib/wise/types";
 import {
   assertPayrollMonth,
   dateIsInPayrollMonth,
   extractTierTag,
-  normalizePayrollPayoutEvent,
+  normalizePayrollPayoutInvoice,
   normalizePayrollSession,
   normalizeTierLabel,
   payrollMonthRange,
 } from "./domain";
 
-const PAYOUT_EVENT_NAME = "TutorPayoutInvoiceCreatedEvent";
 const EVENT_PAGE_SIZE = 50;
 const SESSION_PAGE_SIZE = 1000;
 const DEFAULT_MAX_EVENT_PAGES = 1000;
@@ -190,45 +190,32 @@ async function fetchPayrollPastSessions(
   return { sessions, pagesFetched };
 }
 
-async function fetchPayrollPayoutEvents(
+async function fetchPayrollPayoutInvoices(
   client: WiseClient,
   instituteId: string,
   month: string,
   maxPages: number,
-): Promise<{ events: WiseActivityEvent[]; pagesFetched: number }> {
+): Promise<{ invoices: WisePayoutInvoice[]; pagesFetched: number }> {
   const range = payrollMonthRange(month);
-  const events: WiseActivityEvent[] = [];
+  // One Bangkok day of slack each side; rows are re-filtered to the month below.
+  const startDate = bangkokDateStartUtc(range.queryStartDate);
+  const endDate = bangkokDateStartUtc(range.queryEndDate);
+  const invoices: WisePayoutInvoice[] = [];
   let pagesFetched = 0;
 
   for (let pageNumber = 1; pageNumber <= maxPages; pageNumber += 1) {
-    const pageEvents = await fetchWiseActivityEvents(client, instituteId, {
+    const page = await fetchWisePayoutInvoices(client, instituteId, {
+      startDate,
+      endDate,
       pageNumber,
       pageSize: EVENT_PAGE_SIZE,
-      eventName: PAYOUT_EVENT_NAME,
     });
     pagesFetched += 1;
-    if (pageEvents.length === 0) break;
-
-    let allDatedEventsBeforeMonth = true;
-    for (const event of pageEvents) {
-      const normalized = normalizePayrollPayoutEvent(event);
-      if (!normalized?.sessionStartTime) {
-        allDatedEventsBeforeMonth = false;
-        continue;
-      }
-      const sessionDate = normalized.sessionStartTime ? schemaDateKey(normalized.sessionStartTime) : "";
-      if (sessionDate >= range.startDate) {
-        allDatedEventsBeforeMonth = false;
-      }
-      if (dateIsInPayrollMonth(normalized.sessionStartTime, range)) {
-        events.push(event);
-      }
-    }
-
-    if (pageEvents.length < EVENT_PAGE_SIZE || allDatedEventsBeforeMonth) break;
+    invoices.push(...page.payouts);
+    if (page.payouts.length === 0 || pageNumber >= page.pageCount) return { invoices, pagesFetched };
   }
-
-  return { events, pagesFetched };
+  // A partial month would under-pay silently; fail the run instead.
+  throw new Error(`Payout invoices for ${month} exceed ${maxPages} pages`);
 }
 
 function schemaDateKey(date: Date): string {
@@ -277,7 +264,7 @@ export async function runPayrollSync(
       fetchAllTeachers(client, instituteId),
       loadActiveIdentityEntries(db),
       fetchPayrollPastSessions(client, instituteId, range.queryStartDate, range.queryEndDate),
-      fetchPayrollPayoutEvents(client, instituteId, month, maxEventPages),
+      fetchPayrollPayoutInvoices(client, instituteId, month, maxEventPages),
     ]);
 
     const identityByTeacherId = new Map(identities.map((entry) => [entry.wiseTeacherId, entry]));
@@ -339,8 +326,10 @@ export async function runPayrollSync(
       });
     }
 
-    const invoiceRows: Array<typeof schema.payrollPayoutInvoices.$inferInsert> = eventFetch.events
-      .map(normalizePayrollPayoutEvent)
+    // Latest-first paging can repeat a row when Wise adds invoices mid-crawl.
+    const invoicesById = new Map(eventFetch.invoices.map((invoice) => [invoice._id, invoice]));
+    const invoiceRows: Array<typeof schema.payrollPayoutInvoices.$inferInsert> = [...invoicesById.values()]
+      .map(normalizePayrollPayoutInvoice)
       .filter((event): event is NonNullable<typeof event> => Boolean(event))
       .filter((event) => dateIsInPayrollMonth(event.sessionStartTime, range))
       .map((event) => ({
@@ -371,7 +360,7 @@ export async function runPayrollSync(
       queryEndDate: range.queryEndDate,
       eventPagesFetched: eventFetch.pagesFetched,
       sessionPagesFetched: sessionFetch.pagesFetched,
-      rawPayoutEventsMatched: eventFetch.events.length,
+      rawPayoutEventsMatched: eventFetch.invoices.length,
       teacherRowsPrepared: teacherRows.length,
       sessionRowsPrepared: sessionRows.length,
       invoiceRowsNormalized: invoiceRows.length,

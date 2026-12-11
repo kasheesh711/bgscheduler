@@ -1,6 +1,7 @@
 import {
   POST_CLASS_REQUIRED_FIELDS,
   type TimingEvidenceSource,
+  type EventCoverageWindow,
   type EventTimingEvidence,
   type FeedbackContentAssessment,
   type FeedbackEventEvidence,
@@ -345,13 +346,17 @@ export function calculateFeedbackDeadline(scheduledEndAt: Date): Date {
  *  4. A deadline predating the coverage floor proves nothing (fail closed to
  *     `unknown`) — the events were never collected, so their absence is not
  *     evidence of tutor inaction.
+ *  5. Likewise a deadline outside every coverage window (D-EVT-06): when the
+ *     Wise feed is down, the store simply stops, and absence proves nothing.
+ *     Callers without window data (`undefined`) keep the floor-only rule.
  */
 export function deriveEventTimingEvidence(input: {
   events: FeedbackEventEvidence[];
   deadlineAt: Date;
   eventCoverageFrom: Date | null;
+  eventCoverageWindows?: readonly EventCoverageWindow[];
 }): EventTimingEvidence {
-  const { events, deadlineAt, eventCoverageFrom } = input;
+  const { events, deadlineAt, eventCoverageFrom, eventCoverageWindows } = input;
   const submitterRoles = [...new Set(events.map(feedbackSubmitterRole))].toSorted();
 
   const qualifying = events
@@ -380,7 +385,11 @@ export function deriveEventTimingEvidence(input: {
 
   // Absence of a tutor event only proves lateness where the event store
   // actually covers the deadline. D-EVT-01.
-  const covered = Boolean(eventCoverageFrom && deadlineAt.getTime() >= eventCoverageFrom.getTime());
+  const deadline = deadlineAt.getTime();
+  const covered = Boolean(eventCoverageFrom && deadline >= eventCoverageFrom.getTime()) && (
+    !eventCoverageWindows ||
+    eventCoverageWindows.some((window) => window.start.getTime() <= deadline && deadline <= window.end.getTime())
+  );
   if (covered) {
     return {
       status: "late",
@@ -398,6 +407,24 @@ export function deriveEventTimingEvidence(input: {
     source: "none",
     coverageFrom: eventCoverageFrom,
   };
+}
+
+/**
+ * Merge per-run event spans into the stretches the store covers without a
+ * hole (D-EVT-06). Two runs join when the later one reaches back to the
+ * earlier one's newest event, which every head-of-feed crawl does.
+ */
+export function mergeEventCoverageWindows(spans: readonly EventCoverageWindow[]): EventCoverageWindow[] {
+  const merged: EventCoverageWindow[] = [];
+  for (const span of [...spans].sort((a, b) => a.start.getTime() - b.start.getTime())) {
+    const last = merged.at(-1);
+    if (last && span.start.getTime() <= last.end.getTime()) {
+      if (span.end > last.end) last.end = span.end;
+    } else {
+      merged.push({ start: span.start, end: span.end });
+    }
+  }
+  return merged;
 }
 
 export function evaluateSessionEligibility(

@@ -132,9 +132,10 @@ export async function reassessPostClassSessions(options: {
     .orderBy(schema.postClassSessions.scheduledEndAt)
     .limit(options.limit ?? Number.MAX_SAFE_INTEGER);
 
-  const [policy, eventCoverageFrom] = await Promise.all([
+  const [policy, eventCoverageFrom, eventCoverageWindows] = await Promise.all([
     repository.loadPolicyContext(),
     repository.loadFeedbackEventCoverageFloor(),
+    repository.loadFeedbackEventCoverageWindows?.(),
   ]);
 
   const result: PostClassReassessResult = {
@@ -154,7 +155,7 @@ export async function reassessPostClassSessions(options: {
         repository.loadSessionEnforcementContext(row.scheduledEndAt),
       ]);
       const deadlineAt = calculateFeedbackDeadline(row.scheduledEndAt);
-      const eventTiming = deriveEventTimingEvidence({ events, deadlineAt, eventCoverageFrom });
+      const eventTiming = deriveEventTimingEvidence({ events, deadlineAt, eventCoverageFrom, eventCoverageWindows });
       // The previous lock is deliberately not loaded. A violation lock was
       // written by the rule this pass exists to correct, and feeding it back in
       // would pin the very verdict being re-decided; a genuine on-time lock is

@@ -1,4 +1,5 @@
-import type { WiseActivityEvent, WiseSession, WiseTag } from "@/lib/wise/types";
+import type { WisePayoutInvoice } from "@/lib/wise/fetchers";
+import type { WiseSession, WiseTag } from "@/lib/wise/types";
 import {
   getWiseSessionClassId,
   getWiseSessionClassName,
@@ -163,38 +164,32 @@ export function isZeroCreditOrAmount(input: {
   return (Number(input.sessionCredits) || 0) <= 0 || (Number(input.amount) || 0) <= 0;
 }
 
-export function normalizePayrollPayoutEvent(raw: WiseActivityEvent): NormalizedPayrollPayoutEvent | null {
-  const event = raw.event ?? {};
-  if (event.eventName !== "TutorPayoutInvoiceCreatedEvent") return null;
-
-  const payload = isRecord(event.payload) ? event.payload : {};
-  const transaction = isRecord(payload.transaction) ? payload.transaction : {};
-  const metadata = isRecord(transaction.metadata) ? transaction.metadata : {};
-  const amount = isRecord(transaction.amount) ? transaction.amount : {};
-
-  const eventId = stringValue(event.eventId);
-  const transactionId = stringValue(transaction.id) ?? stringValue(transaction._id);
-  const eventTimestamp = dateValue(event.eventTimestamp);
-  if (!eventId || !transactionId || !eventTimestamp) return null;
+/** Normalize one `/payoutInvoices` row. Its id stands in for the old event id. */
+export function normalizePayrollPayoutInvoice(invoice: WisePayoutInvoice): NormalizedPayrollPayoutEvent | null {
+  const metadata = isRecord(invoice.metadata) ? invoice.metadata : {};
+  const amount = isRecord(invoice.amount) ? invoice.amount : {};
+  const transactionId = stringValue(invoice._id);
+  const createdAt = dateValue(invoice.createdAt);
+  if (!transactionId || !createdAt) return null;
 
   const currency = stringValue(amount.currency) ?? "THB";
   const amountMinor = numberValue(amount.value);
   return {
-    eventId,
+    eventId: `payout-invoice:${transactionId}`,
     transactionId,
-    eventTimestamp,
-    wiseTeacherUserId: stringValue(transaction.senderId),
-    actorWiseUserId: stringValue(raw.user?._id),
-    wiseClassId: stringValue(metadata.classId) ?? stringValue(payload.class && isRecord(payload.class) ? payload.class.id : null),
-    wiseSessionId: stringValue(metadata.sessionId) ?? stringValue(payload.session && isRecord(payload.session) ? payload.session.id : null),
+    eventTimestamp: createdAt,
+    wiseTeacherUserId: stringValue(invoice.senderId),
+    actorWiseUserId: null,
+    wiseClassId: stringValue(metadata.classId),
+    wiseSessionId: stringValue(metadata.sessionId),
     sessionStartTime: dateValue(metadata.sessionStartTime),
     sessionCredits: numberValue(metadata.sessionCredits) ?? 0,
     amountMinor,
     amount: amountMinorToMajor(amountMinor, currency),
     currency,
-    transactionStatus: stringValue(transaction.status),
-    note: stringValue(transaction.note),
-    raw: raw as Record<string, unknown>,
+    transactionStatus: stringValue(invoice.status),
+    note: stringValue(invoice.note),
+    raw: invoice as Record<string, unknown>,
   };
 }
 

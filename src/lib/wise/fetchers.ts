@@ -845,6 +845,46 @@ export async function fetchWiseActivityEvents(
   return res.data?.events ?? [];
 }
 
+/** One tutor payout invoice: the object the events feed carried as `payload.transaction`. */
+export interface WisePayoutInvoice {
+  _id?: string;
+  senderId?: string;
+  status?: string;
+  note?: string;
+  createdAt?: string;
+  amount?: { value?: number; currency?: string };
+  metadata?: {
+    classId?: string;
+    sessionId?: string;
+    sessionStartTime?: string;
+    sessionCredits?: number;
+  };
+  [key: string]: unknown;
+}
+
+/**
+ * Tutor payout invoices whose session starts in [startDate, endDate), every
+ * status (cancelled too). Wise caps page_size at 50 and the range at 180 days.
+ * Replaces the TutorPayoutInvoiceCreatedEvent crawl: `/events` has answered
+ * 404 "Requested item not found!" since 2026-11-04.
+ */
+export async function fetchWisePayoutInvoices(
+  client: WiseClient,
+  instituteId: string,
+  params: { startDate: Date; endDate: Date; pageNumber?: number; pageSize?: number },
+): Promise<{ payouts: WisePayoutInvoice[]; pageCount: number }> {
+  const res = await client.get<{ data?: { payouts?: WisePayoutInvoice[]; page_count?: number } }>(
+    `/institutes/${instituteId}/payoutInvoices`,
+    {
+      page_number: String(params.pageNumber ?? 1),
+      page_size: String(Math.max(1, Math.min(params.pageSize ?? 50, 50))),
+      startDate: params.startDate.toISOString(),
+      endDate: params.endDate.toISOString(),
+    },
+  );
+  return { payouts: res.data?.payouts ?? [], pageCount: res.data?.page_count ?? 0 };
+}
+
 export async function fetchWiseSessionStats(
   client: WiseClient,
   instituteId: string,

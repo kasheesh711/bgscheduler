@@ -25,7 +25,7 @@ import { getWiseSessionTeacherUserId, getWiseUserId } from "@/lib/wise/types";
 import { autoChargeLowerBoundUtc } from "./auto-approval";
 import { toFeedbackEventEvidence } from "./events";
 import { lockPostClassFinance } from "./finance-lock";
-import { assessFeedbackContent, calculateFeedbackDeadline, compareVersions } from "./policy";
+import { assessFeedbackContent, calculateFeedbackDeadline, compareVersions, mergeEventCoverageWindows } from "./policy";
 import { DEFAULT_FEEDBACK_FIELD_MAPPINGS } from "./wise";
 import { resolvePostClassParticipantName } from "./participant-name";
 
@@ -211,6 +211,7 @@ export function feedbackDeadlineUncoveredWhere(input: {
 import { withPostClassTransaction } from "./transaction";
 import type {
   CanonicalTutorResolution,
+  EventCoverageWindow,
   FeedbackVersion,
   FeedbackEventEvidence,
   FeedbackFieldMapping,
@@ -327,6 +328,12 @@ export interface PostClassFeedbackRepository {
    * late from event absence — the events simply were not collected yet.
    */
   loadFeedbackEventCoverageFloor(): Promise<Date | null>;
+  /**
+   * Stretches the event store covers without a hole (D-EVT-06). A deadline
+   * outside all of them cannot be judged late from event absence. Optional
+   * only so test fakes may omit it; production always supplies it.
+   */
+  loadFeedbackEventCoverageWindows?(): Promise<EventCoverageWindow[]>;
   loadHistoricalFeedbackVersions(sessionId: string): Promise<FeedbackVersion[]>;
   loadPreviousComplianceLock(
     sessionId: string,
@@ -1280,6 +1287,26 @@ class DrizzlePostClassFeedbackRepository implements PostClassFeedbackRepository 
       .where(eq(schema.wiseActivityEvents.eventName, "SessionFeedbackSubmittedEvent"));
     if (!row?.oldest) return null;
     return row.oldest instanceof Date ? row.oldest : new Date(row.oldest);
+  }
+
+  async loadFeedbackEventCoverageWindows(): Promise<EventCoverageWindow[]> {
+    const runs = schema.wiseActivitySyncRuns;
+    // shortcut: reads one row per successful sync (~35k/year); move the merge
+    // into SQL (gaps-and-islands) if this read becomes slow.
+    const rows = await this.db.select({
+      start: runs.oldestEventTimestamp,
+      end: runs.newestEventTimestamp,
+    }).from(runs).where(and(
+      eq(runs.status, "success"),
+      // An eventName-filtered crawl skips feedback events, so it proves nothing.
+      sql`${runs.metadata}->>'eventName' is null`,
+      isNotNull(runs.oldestEventTimestamp),
+      isNotNull(runs.newestEventTimestamp),
+    ));
+    return mergeEventCoverageWindows(rows.map((row) => ({
+      start: new Date(row.start as Date),
+      end: new Date(row.end as Date),
+    })));
   }
 
   async loadHistoricalFeedbackVersions(sessionId: string): Promise<FeedbackVersion[]> {
