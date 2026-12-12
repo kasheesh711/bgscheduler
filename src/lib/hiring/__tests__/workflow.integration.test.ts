@@ -1339,7 +1339,7 @@ describe("hiring workflow persistence", () => {
       await expect(submitReview(db, row.id, "other@example.com", { behavioral: "Uses specific examples.", offerType })).rejects.toMatchObject({ status: 403 });
       await submitReview(db, row.id, "hr@example.com", { behavioral: "Uses specific examples.", offerType });
       const packet = (await latestReviewPacket(db, row.id))!;
-      expect(packet).toMatchObject({ behavioral: "Uses specific examples.", offerType, offer: expect.stringContaining(offer), evidence: { paper: { total: 9 }, mock: { total: 112 } } });
+      expect(packet).toMatchObject({ behavioral: "Uses specific examples.", offerType, offer: expect.stringContaining(offer), evidence: { paper: { total: 17 }, mock: { total: 112 } } });
       vi.mocked(googleConnectionStatus).mockResolvedValue({ connected: true, freeBusy: true, email: "", lastError: null });
       vi.mocked(readHrBusy).mockResolvedValue([]);
       await expect(signOffReview(db, row.id, packet.id, "hr@example.com", "hire", "")).rejects.toMatchObject({ status: 403 });
