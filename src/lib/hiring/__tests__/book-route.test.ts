@@ -23,6 +23,10 @@ vi.mock("@/lib/hiring/service", () => ({
   candidateById: vi.fn(),
   dashboard: vi.fn(),
 }));
+vi.mock("@/lib/hiring/resume-link", () => ({
+  resumeLinkView: vi.fn(async () => ({ kind: "resume", name: "Pat", uploaded: null })),
+  uploadResumeByLink: vi.fn(async () => ({ uploaded: "cv.pdf" })),
+}));
 const booking = {
   id: "b",
   kind: "paper",
@@ -32,6 +36,7 @@ const booking = {
 };
 import { bookCall, bookingView, bookInterview, bookVisit, callView, reviewCandidate, visitView } from "@/lib/hiring/service";
 import { deliverBookingMessages } from "@/lib/hiring/worker";
+import { resumeLinkView, uploadResumeByLink } from "@/lib/hiring/resume-link";
 import { GET, POST } from "@/app/api/hiring/book/[token]/route";
 import { POST as hiringPost } from "@/app/api/hiring/route";
 import { configSchema } from "@/lib/hiring/model";
@@ -116,5 +121,23 @@ describe("/api/hiring/book/[token]", () => {
     const token = bookingToken(id, "visit", later);
     expect((await POST(post("https://other.example.com"), context(token))).status).toBe(403);
     expect(bookVisit).not.toHaveBeenCalled();
+  });
+});
+
+describe("résumé link", () => {
+  it("reaches only the upload, never a booking, and still needs the same origin", async () => {
+    const token = bookingToken(id, "resume", later);
+    expect(await (await GET(new Request(url), context(token))).json()).toMatchObject({ kind: "resume" });
+    expect(resumeLinkView).toHaveBeenCalledWith(token);
+    const form = new FormData();
+    form.append("file", new File(["%PDF-1"], "cv.pdf"));
+    const send = (origin: string) => new Request(url, { method: "POST", headers: { origin }, body: form });
+    expect((await POST(send("https://app.example.com"), context(token))).status).toBe(200);
+    expect(uploadResumeByLink).toHaveBeenCalledWith(token, expect.any(File));
+    expect((await POST(send("https://evil.example"), context(token))).status).toBe(403);
+    expect(uploadResumeByLink).toHaveBeenCalledTimes(1);
+    expect(bookVisit).not.toHaveBeenCalled();
+    expect(bookInterview).not.toHaveBeenCalled();
+    expect(after).not.toHaveBeenCalled();
   });
 });

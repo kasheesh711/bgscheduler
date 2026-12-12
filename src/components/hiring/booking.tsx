@@ -1141,7 +1141,7 @@ export function BookingShell({
   bare = false,
   booked = false,
 }: {
-  kind?: "visit" | "mock" | "paper" | "brief" | "call" | "contract" | "staff" | "onboarding" | "paper-check" | "print";
+  kind?: "visit" | "mock" | "paper" | "brief" | "call" | "contract" | "staff" | "onboarding" | "paper-check" | "print" | "resume";
   children: ReactNode;
   bare?: boolean;
   /** Booked: the title says "Your …", not "Book your …". */
@@ -1162,8 +1162,8 @@ export function BookingShell({
         <div className={c.heroInner}>
           <p className={c.brand}>BeGifted Education</p>
           <h1 className={c.title}>
-            {kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
-            <em>{kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "contract" ? "contract signing" : kind === "staff" ? "interview" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
+            {kind === "resume" ? "Upload your " : kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
+            <em>{kind === "resume" ? "résumé" : kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "contract" ? "contract signing" : kind === "staff" ? "interview" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
           </h1>
         </div>
       </header>}

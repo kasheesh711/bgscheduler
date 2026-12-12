@@ -102,7 +102,7 @@ export type InterviewKind = "paper" | "mock";
 // (Monday to Friday) together. `visit` (both on one day) and `paper-visit` (test only) are links sent before that.
 // Append only: a short link stores the index of its kind (src/lib/hiring/tokens.ts).
 // `retest` (Kevin, 30 Nov 2026) is a two-day link that first asks for one new subject, after a counted fail and a sent Reject.
-export const tokenKindSchema = z.enum(["paper", "mock", "visit", "paper-visit", "two-day", "brief", "call", "contract", "onboarding", "paper-check", "retest", "staff-interview"]);
+export const tokenKindSchema = z.enum(["paper", "mock", "visit", "paper-visit", "two-day", "brief", "call", "contract", "onboarding", "paper-check", "retest", "staff-interview", "resume"]);
 /** A booking of the visit flows. A row of kind `call` belongs to the HR call list only. */
 export const isVisitBooking = <T extends { kind: string }>(row: T): row is T & { kind: InterviewKind } =>
   row.kind === "paper" || row.kind === "mock";
