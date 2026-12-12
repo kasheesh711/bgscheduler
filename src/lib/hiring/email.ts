@@ -258,6 +258,25 @@ export function hiringEmailHtmlFromText(subject: string, text: string, ...action
   );
 }
 
+/** A passed paper tells the candidate at once: the visit emails promise the result before the mock teaching. */
+export function paperPassEmail(input: { name: string; subject: string; mock: string | null; location: string }) {
+  return hiringEmail({
+    subject: "Your BeGifted test result: you passed",
+    preheader: `You passed the BeGifted ${input.subject} test.`,
+    title: "You passed the test",
+    hero: "visit",
+    name: input.name,
+    paragraphs: [
+      `Thank you for taking the BeGifted ${input.subject} test. You passed.`,
+      input.mock
+        ? "Your next step is the final-round mock teaching interview. Your booking is below."
+        : "Your next step is the final-round mock teaching interview. We will contact you to arrange the time.",
+      ...(input.mock ? mockPrep(input.subject).paragraphs.slice(0, 2) : []),
+    ],
+    ...(input.mock ? { details: [{ label: "Mock teaching", value: input.mock }, { label: "Location", value: input.location }] } : {}),
+  });
+}
+
 /** Kevin, 24 Nov 2026: a paper below the pass mark gets this result email at once, with no person's Send. */
 export function paperResultEmail(input: { name: string; subject: string; checkedByHead: boolean; mockCancelled: boolean }) {
   return hiringEmail({

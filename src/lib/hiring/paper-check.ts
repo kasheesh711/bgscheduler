@@ -3,11 +3,11 @@ import { getDb, type Database } from "@/lib/db";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
 import * as s from "@/lib/db/schema";
 import { headRecommendation, queueFinalResult } from "./decisions";
-import { paperResultEmail } from "./email";
+import { paperPassEmail, paperResultEmail } from "./email";
 import { bestPassMark, bestPercent, passRulesFor, REQUIRED_LEVELS, sheetFor, type PaperSheet } from "./marking-sheet";
 import { HiringError, PAPER_CHECK_FROM_PERCENT, ZONE, type Subject } from "./model";
 import { enqueueRecruitmentLine, lineWhen, lineWho } from "./recruitment";
-import { audit, cancelFailedMock, candidateById, countedFail, lockCandidate, settings } from "./service";
+import { audit, cancelFailedMock, candidateById, countedFail, enqueue, lockCandidate, settings } from "./service";
 import { bookingToken, readBookingToken } from "./tokens";
 import { deliverOutbox } from "./worker";
 
@@ -61,17 +61,26 @@ const futureMock = async (tx: Database, candidateId: string, subject: Subject, n
   (await tx.select().from(s.hiringBookings).where(and(eq(s.hiringBookings.candidateId, candidateId), eq(s.hiringBookings.kind, "mock"),
     eq(s.hiringBookings.status, "confirmed")))).find((b) => b.subjects.includes(subject) && b.startTime > now);
 
-/** One notice per result, the first time it counts as a pass. A missing recruitment group is not an error. */
+/**
+ * One notice per result, the first time it counts as a pass: an email to the candidate and a LINE notice to the
+ * recruitment group. A missing recruitment group is not an error. Returns the key of a newly queued email.
+ */
 async function noticePass(tx: Database, candidateId: string, subject: Subject, now: Date) {
   const { config } = await settings(tx);
-  if (!config.recruitmentLineGroupId) return;
   const [result] = await tx.select().from(p).where(and(eq(p.candidateId, candidateId), eq(p.subject, subject)));
-  if (result?.status !== "done" || !result.marks) return;
+  if (result?.status !== "done" || !result.marks) return null;
   const sheet = sheetFor(result.marks, config, subject);
-  if (sheet.result !== "passed" && !(await headOverride(tx, result))) return;
+  if (sheet.result !== "passed" && !(await headOverride(tx, result))) return null;
   const [candidate, mock] = [await candidateById(tx, candidateId), await futureMock(tx, candidateId, subject, now)];
-  await enqueueRecruitmentLine(tx, `paper-passed:${result.id}`, config.recruitmentLineGroupId,
-    `✅ Paper PASSED · ${round(bestPercent(sheet))}%\n${lineWho(candidate.name, subject)}\nMock teaching: ${mock ? lineWhen(mock.startTime) : "not booked yet"}`, null, "paper_passed");
+  if (config.recruitmentLineGroupId)
+    await enqueueRecruitmentLine(tx, `paper-passed:${result.id}`, config.recruitmentLineGroupId,
+      `✅ Paper PASSED · ${round(bestPercent(sheet))}%\n${lineWho(candidate.name, subject)}\nMock teaching: ${mock ? lineWhen(mock.startTime) : "not booked yet"}`, null, "paper_passed");
+  const key = `paper-passed:${result.id}:email`;
+  const queued = !!candidate.email && await enqueue(tx, {
+    key, candidateId, kind: "email",
+    payload: { to: candidate.email, ...paperPassEmail({ name: candidate.name, subject, mock: mock ? `${when(mock.startTime)} (Bangkok)` : null, location: config.location }) },
+  });
+  return queued ? key : null;
 }
 
 /**
@@ -144,7 +153,7 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       return "rejected" as const;
     };
     const outcome = await decide();
-    if (outcome === "passed" || outcome === "none") await noticePass(tx, candidateId, subject, now);
+    if (outcome === "passed" || outcome === "none") outboxKey = await noticePass(tx, candidateId, subject, now);
     return outcome;
   });
   return { outcome, outboxKey };
