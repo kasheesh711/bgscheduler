@@ -310,6 +310,10 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     }
   }, [demo, param, hash, reviewLink, loaded, giftOnly, head, headParam]);
   const selected = routeId ?? (showCandidates ? search.get("candidate") : null);
+  // In-page history changes keep the server title from the first URL.
+  useEffect(() => {
+    document.title = selected ? "Candidate | BeGifted Ops" : "Tutor Hiring | BeGifted Ops";
+  }, [selected]);
   const section = search.get("section");
   const recordTab: RecordTab = section === "resume" || section === "paper" || section === "mock" ||
     section === "activity" || section === "actions" ? section : "profile";
