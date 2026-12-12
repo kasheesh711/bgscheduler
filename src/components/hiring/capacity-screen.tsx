@@ -422,20 +422,19 @@ export function CapacityView({
       </section>
       <section className={css.panel}>
         <p className={css.panelLede}>
-          The list is in order of priority. A subject is high when it has many new students and its tutors are nearly
-          full.{" "}
           {r.demand && (
             <>
               New students are counted from {day(r.demand.from)} to {day(r.demand.to)}.{" "}
             </>
           )}
-          Tutors are full above {TARGET}% of the hours students come, from {day(r.from)} to {day(r.to)}. Click a subject
-          to see why.
+          Tutors are full above {TARGET}% of the hours students come, from {day(r.from)} to {day(r.to)}. Select a subject for details.
         </p>
-        <p className={css.panelLede}>
-          Hours that count: {BUSY_BLOCKS.map((b) => b.label).join(" · ")}. These are the hours most classes are booked;
-          half of all class hours are at weekends, so quiet weekend hours are left out.
-        </p>
+        <details className={css.busyHours}>
+          <summary>How we rank subjects</summary>
+          A subject has higher priority when it has many new students and its tutors are nearly full.
+          We count the busiest hours ({BUSY_BLOCKS.map((b) => b.label).join(" · ")}).
+          Half of all class hours are at weekends. We exclude quiet weekend hours.
+        </details>
         <div className={`${css.needRow} ${css.needHeadRow}`} aria-hidden="true">
           <span />
           <span>Subject</span>

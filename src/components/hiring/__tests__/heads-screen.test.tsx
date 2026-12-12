@@ -131,6 +131,18 @@ describe("HeadsScreen rows: when, who, what and one verb", () => {
     expect(verb(row(live, "Sample Vin"))).toBe("Score");
   });
 
+  it("keeps a booked candidate outside the recent list on the schedule and opens their brief for the head", () => {
+    const d = data({ bookings: [mock("n", "Peat", 2)], assessmentCandidates: [person("n", "Sample Vin")] });
+    vi.stubGlobal("window", { location: { search: "" }, localStorage: { getItem: () => null } });
+    try {
+      const schedule = renderToStaticMarkup(<HeadsScreen data={d} showSchedule onOpenRecord={vi.fn()} />);
+      expect(schedule).toContain("Sample Vin");
+      expect(row(page(d, "Peat"), "Sample Vin")).toContain('href="/hiring/brief/n"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("the mocks ahead have one heading, and each row has its day and time", () => {
     const html = page(data({ bookings: [mock("n", "Peat", 50), mock("o", "Peat", 146)], candidates: [person("n", "Sample Vin"), person("o", "Sample Htoo")] }), "Peat");
     expect(html).toContain("Next mocks");

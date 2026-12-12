@@ -155,9 +155,9 @@ describe("CandidateTable pre-screen columns", () => {
   it("shows a confirmed booking in the Visit column and a dash otherwise", () => {
     expect(html).toContain("Mock · 5 Nov, 14:00");
   });
-  it("has the five filter buttons with counts", () => {
-    for (const label of ["Queued", "Sent", "Replied", "No reply", "Visit booked"]) expect(html).toContain(label);
-    expect(html).toMatch(/Sent <span[^>]*>2<\/span>/);
+  it("lists the five pre-screen filters with counts", () => {
+    const options = html.split('aria-label="Filter by pre-screen status"')[1].split("</select>")[0];
+    for (const label of ["Queued (1)", "Sent (2)", "Replied (1)", "No reply (0)", "Visit booked (1)"]) expect(options).toContain(label);
   });
 });
 
@@ -228,7 +228,7 @@ describe("CandidateInspector pre-screen score parts", () => {
     expect(html).toContain("78/100");
   });
   it("shows the work-rights answer and whether it is accepted", () => {
-    expect(html).toContain("Accepted: I have permanent work rights with no restrictions");
+    expect(html).toMatch(/Work rights.{0,120}Accepted.{0,50}I have permanent work rights with no restrictions/);
   });
 });
 
@@ -242,12 +242,12 @@ describe("visit clash marker", () => {
 });
 
 describe("table for the visit stages and holds", () => {
-  it("has a filter chip for No reply and No booking, with their counts", () => {
+  it("lists No reply and No booking with counts and selects the current stage", () => {
     const html = table();
-    expect(html).toMatch(/aria-pressed="false"[^>]*>No reply <span[^>]*>2<\/span>/);
-    expect(html).toMatch(/aria-pressed="false"[^>]*>No booking <span[^>]*>1<\/span>/);
-    const pressed = table(people, { ...NO_FILTER, stage: "no_reply" });
-    expect(pressed).toMatch(/aria-pressed="true"[^>]*>No reply /);
+    expect(html).toContain('<option value="no_reply">No reply (2)</option>');
+    expect(html).toContain('<option value="no_booking">No booking (1)</option>');
+    const selected = table(people, { ...NO_FILTER, stage: "no_reply" });
+    expect(selected).toContain('<option value="no_reply" selected="">No reply (2)</option>');
     expect(matchesFilter(person("x", { stage: "no_booking" }), { ...NO_FILTER, stage: "no_booking" }, new Set(), new Map())).toBe(true);
     expect(matchesFilter(person("x", { stage: "no_reply" }), { ...NO_FILTER, stage: "no_booking" }, new Set(), new Map())).toBe(false);
   });
@@ -264,7 +264,7 @@ describe("table for the visit stages and holds", () => {
     );
     expect(html).toContain("Queue 3 · daily limit 5");
     expect(html).toContain("Subject not hiring");
-    // The wide Pre-screen column is hidden on a phone, so the note also sits in the Stage cell with the phone pill.
+    // The short list shows the hold in Stage. All fields shows it beside the pre-screen details.
     expect(html.match(/Queue 3 · daily limit 5/g)).toHaveLength(2);
     const stageCell = html.slice(html.indexOf("Person d"));
     expect(stageCell.slice(0, stageCell.indexOf("</td>", stageCell.indexOf("</td>") + 1))).toContain("Queue 3 · daily limit 5");

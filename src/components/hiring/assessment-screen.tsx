@@ -979,6 +979,12 @@ export function AssessmentScreen({
   // A sent decision, or a closed record (stopped, hired, rejected), is not work any more.
   const decided = useMemo(() => new Set([...data.decisions.filter((d) => d.status === "sent").map((d) => d.candidateId), ...data.candidates.filter((c) => c.stage === "stopped" || isDecided(c.stage)).map((c) => c.id)]), [data.decisions, data.candidates]);
   const headName = (key: string | null) => (key ? (heads.get(key) ?? key) : null);
+  const clashIds = new Set(data.visitClashes?.bookingIds);
+  const clashes = data.bookings.filter(b => clashIds.has(b.id) && b.kind === "mock" && b.status === "confirmed")
+    .sort((a, b) => +new Date(a.startTime) - +new Date(b.startTime));
+  const affected = data.visitClashes?.candidateIds ?? [];
+  const clashCount = clashes.length || affected.length;
+  const calendarButton = useRef<HTMLButtonElement>(null);
   const checks = useMemo(() => new Map(data.paperChecks.map((check) => [check.resultId, check])), [data.paperChecks]);
   const results = useMemo(() => paperResults.flatMap(({ paper, row }) => {
     const person = names.get(paper.candidateId);
@@ -1198,12 +1204,41 @@ export function AssessmentScreen({
     <div className={css.layout}>
       <div className={css.main}>
         <section className={css.tableSection} aria-label="Mock and paper">
+          {(clashCount > 0 || data.visitClashes?.stale) && (
+            <section className={a.clashes} aria-label="Visit conflicts">
+              <div className={a.clashHeader}>
+                <div role="status">
+                  {clashCount > 0 && <strong>{clashCount} visit clash{clashCount === 1 ? "" : "es"} · Bookings unchanged</strong>}
+                  {data.visitClashes?.stale && <p>Wise data is old or missing. Check Wise for other clashes.</p>}
+                </div>
+                {mode === "list" && <button type="button" onClick={() => {
+                  setMode("calendar");
+                  calendarButton.current?.focus();
+                }}>Open calendar</button>}
+              </div>
+              {mode === "calendar" && clashCount > 0 && <>
+                <p>A Wise class, leave or a sit-in overlaps the mock. Select the candidate to check the visit. Times are in Bangkok.</p>
+                <ul>
+                  {clashes.map(b => (
+                    <li key={b.id}>
+                      <span>{when(new Date(b.startTime))}–{clock(new Date(b.endTime))}</span>
+                      <button type="button" onClick={() => onOpenRecord(b.candidateId)}>{names.get(b.candidateId)?.name ?? "Open candidate"}</button>
+                      <span>{[b.subjects.join(", "), headName(b.interviewerKey)].filter(Boolean).join(" · ")}</span>
+                    </li>
+                  ))}
+                  {!clashes.length && affected.map(id => (
+                    <li key={id}><button type="button" onClick={() => onOpenRecord(id)}>{names.get(id)?.name ?? "Open candidate"}</button></li>
+                  ))}
+                </ul>
+              </>}
+            </section>
+          )}
           <div className={`${css.tableTools} ${a.assessmentTools}`}>
             {mode === "list" && <div className={a.lookup} role="search" aria-label="Hiring candidates">
               <label htmlFor="assessment-candidate" className="sr-only">Find a candidate</label>
               <div className={a.searchField}>
                 <Search size={17} aria-hidden />
-                <input id="assessment-candidate" className={css.input} type="search" placeholder="Find by name or email" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} />
+                <input id="assessment-candidate" className={css.input} type="search" placeholder="Search paper results" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} />
               </div>
               {search && (
                 <>
@@ -1234,19 +1269,21 @@ export function AssessmentScreen({
                   ["calendar", "Calendar"],
                 ] as const
               ).map(([value, label]) => (
-                <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
+                <button key={value} type="button" ref={value === "calendar" ? calendarButton : undefined} aria-pressed={mode === value} onClick={() => setMode(value)}>
                   {label}
                 </button>
               ))}
             </div>
           </div>
           {mode === "calendar" ? (
-            <HeadSchedules heads={data.configSaved ? data.config.interviewers : []} bookings={data.bookings} onOpenCandidate={onOpenRecord} />
+            <HeadSchedules heads={data.configSaved ? data.config.interviewers : []} bookings={data.bookings} onOpenCandidate={onOpenRecord}
+              firstClash={data.configSaved ? clashes.find(b => data.config.interviewers.some(h => h.canonicalKey === b.interviewerKey)) : undefined} />
           ) : (
             <div className={a.board}>
               <nav className={a.summaryJumps} aria-label="Assessment sections">
-                <a className={a.summaryLink} href="#today-tests-title">Today’s paper tests</a>
+                <a className={a.summaryLink} href="#today-tests-title" aria-label="Today’s paper tests">Today</a>
                 <a className={a.summaryLink} href="#paper-results-title">Paper results</a>
+                <a className={a.summaryLink} href="#todo-title">To do</a>
               </nav>
               <div className={a.summaryGrid}>
                 <section className={a.summaryCard} aria-labelledby="today-tests-title">
@@ -1315,7 +1352,7 @@ export function AssessmentScreen({
               <div className={a.cols}>
                 <section className={a.block} aria-labelledby="todo-title">
                   <div className={a.titleRow}>
-                    <h2 id="todo-title" className={a.blockTitle}>To do</h2>
+                    <h2 id="todo-title" className={a.blockTitle} tabIndex={-1}>To do</h2>
                     <a className={a.jump} href={next ? `#slot-${next.kind}-${next.candidateId}-${next.at.getTime()}` : "#coming-title"}>{next ? `Next: ${when(next.at)} · ${names.get(next.candidateId)?.name ?? ""}` : "Coming up"} ↓</a>
                   </div>
                   {!lanes.some(({ lane }) => lane !== "waiting") && <p className={a.quiet}>Nothing waiting on you.</p>}

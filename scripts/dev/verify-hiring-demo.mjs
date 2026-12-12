@@ -28,6 +28,9 @@ const change = "synthetic-url-change";
 const push = window.history.pushState.bind(window.history);
 window.history.pushState = (...args) => { push(...args); window.dispatchEvent(new Event(change)); };
 const subscribe = (fn) => { window.addEventListener(change, fn); window.addEventListener("popstate", fn); return () => { window.removeEventListener(change, fn); window.removeEventListener("popstate", fn); }; };
+const replaceUrl = window.history.replaceState.bind(window.history);
+window.history.replaceState = (...args) => { replaceUrl(...args); window.dispatchEvent(new Event(change)); };
+export const usePathname = () => useSyncExternalStore(subscribe, () => location.pathname);
 export const useSearchParams = () => new URLSearchParams(useSyncExternalStore(subscribe, () => location.search));
 export const useRouter = () => ({ refresh() {}, push() {}, replace() {} });
 `;
@@ -55,13 +58,15 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 const KNOWN_LEAKS = ["GET /hiring/brief/demo?embed=1", "GET /api/hiring/pdf-runtime/worker-legacy.mjs?v=6.3.289"];
 // Every request that reaches this server, other than the page itself, is a request that demo mode did not answer.
 const leaked = [];
+const recordPath = "/hiring/candidates/00000000-0000-4000-8000-00000000d001";
 const server = createServer((request, response) => {
   const url = new URL(request.url, "http://localhost");
   // The Capacity tab reads its own endpoint, which demo mode lets through on purpose (read-only).
   // The packet in the real design comes from a demo-only endpoint that reads and saves nothing. Here it is absent, so the page uses its plain packet.
-  if (url.pathname !== "/hiring" && url.pathname !== "/favicon.ico" && request.url !== "/api/hiring?capacity=1" && url.pathname !== "/api/hiring/review/demo-packet") leaked.push(`${request.method} ${request.url}`);
-  response.writeHead(url.pathname === "/hiring" ? 200 : 404, { "Content-Type": "text/html" });
-  response.end(url.pathname === "/hiring" ? html : "");
+  const pageRequest = request.method === "GET" && (url.pathname === "/hiring" || url.pathname === recordPath);
+  if (!pageRequest && url.pathname !== "/favicon.ico" && request.url !== "/api/hiring?capacity=1" && url.pathname !== "/api/hiring/review/demo-packet") leaked.push(`${request.method} ${request.url}`);
+  response.writeHead(pageRequest ? 200 : 404, { "Content-Type": "text/html" });
+  response.end(pageRequest ? html : "");
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/hiring?demo=1`;
@@ -172,6 +177,17 @@ try {
     await board.getByRole("heading", { name: "Pipeline" }).waitFor();
     assert.ok(await board.getByRole("button", { pressed: true }).count() >= 1, "no stage is lit on the Overview board");
     await shot("pipeline");
+  });
+  await check("a direct demo record keeps the résumé download local when the preview fails", async () => {
+    await page.goto(new URL(`${recordPath}?from=overview&section=resume&demo=1`, base).href);
+    await bar.waitFor();
+    // This offline server has no PDF worker. The file must still be available beside the extracted text.
+    await page.getByRole("heading", { name: "Extracted profile and résumé" }).waitFor();
+    const popup = page.waitForEvent("popup");
+    await page.getByRole("link", { name: "Download PDF" }).click();
+    const file = await popup;
+    await file.waitForURL(/^blob:/);
+    await file.close();
   });
   assert.deepEqual(errors, [], "page errors");
   // Known failure (29 Nov 2026, flagged to Kevin): demo mode loads the head's page and the PDF worker from the server.

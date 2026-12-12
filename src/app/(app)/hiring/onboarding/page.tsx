@@ -25,10 +25,10 @@ async function Body() {
 }
 
 export default function Page() {
-  return <main className="mx-auto grid max-w-5xl gap-5 p-5 sm:p-8">
+  return <section className="mx-auto grid min-h-0 w-full max-w-5xl content-start gap-5 overflow-auto p-3 sm:p-8">
     <div><Link className="text-sm underline underline-offset-4" href="/hiring">Back to Hiring</Link>
       <h1 className="mt-2 text-2xl font-semibold">Tutor onboarding</h1>
     </div>
     <Suspense fallback={<p role="status">Loading onboarding…</p>}><Body /></Suspense>
-  </main>;
+  </section>;
 }

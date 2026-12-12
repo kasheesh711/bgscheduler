@@ -42,6 +42,7 @@
   align-items: center;
   justify-content: space-between;
 }
+.top[data-record] { flex-wrap: wrap; }
 .flag strong,
 .briefNote strong {
   margin-right: 8px;

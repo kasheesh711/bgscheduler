@@ -5,6 +5,7 @@ import { workerWarning } from "@/lib/hiring/status";
 import type { HiringData } from "./dashboard";
 import type { Insights } from "./pipeline-charts";
 import css from "./dashboard.module.css";
+import styles from "./setup-panel.module.css";
 
 const dateTime = (value: unknown) =>
   value
@@ -75,9 +76,9 @@ export function OperationsRail({
     (a, b) => new Date(String(b.startTime)).getTime() - new Date(String(a.startTime)).getTime(),
   );
   return (
-    <aside className={css.rail} aria-label="Operations">
+    <aside className={styles.operations} aria-label="Operations">
       <section className={css.railSection}>
-        <h2 className={css.railTitle}>System</h2>
+        <h2 className={css.railTitle} id="setup-system" tabIndex={-1}>System</h2>
         <ul className={css.statusList}>
           <Status label="Automation" value={data.config.enabled ? "On" : "Paused"} good={data.config.enabled} />
           <Status label="Messages" value={data.config.deliveryEnabled ? "On" : "Paused"} good={data.config.deliveryEnabled} />
@@ -157,7 +158,7 @@ export function OperationsRail({
       </section>
 
       <section className={css.railSection}>
-        <h2 className={css.railTitle}>Appointments</h2>
+        <h2 className={css.railTitle} id="setup-appointments" tabIndex={-1}>Appointments</h2>
         {appointments.length > 0 && (
           <p className={css.railLede}>
             {appointments.filter((b) => b.status === "confirmed").length} of {appointments.length} confirmed (
@@ -167,7 +168,7 @@ export function OperationsRail({
         {appointments.length === 0 ? (
           <p className={css.railLede}>No appointments yet.</p>
         ) : (
-          <ul className={css.railList}>
+          <ul className={`${css.railList} ${styles.log}`} aria-label="Appointments" tabIndex={0}>
             {appointments.map((b) => (
               <li key={b.id}>
                 <button type="button" className={css.railLink} onClick={() => onSelect(b.candidateId)}>
@@ -192,7 +193,7 @@ export function OperationsRail({
         </p>
         {messageKey && !target && <p className={css.railLede}>Offer email not found in the log.</p>}
         {messages.length > 0 && (
-          <ul className={css.railList}>
+          <ul className={`${css.railList} ${styles.log}`} aria-label="Messages and delivery problems" tabIndex={0}>
             {messages.map((j) => (
               <li key={j.key} className={j.key === messageKey ? css.selectedMessage : undefined}>
                 <span className={css.railName}>{nameOf(j.candidateId)}</span>
@@ -207,7 +208,7 @@ export function OperationsRail({
         {data.outbox.length > 0 && (
           <details className={css.railDetails}>
             <summary>Latest {Math.min(100, data.outbox.length)} of {data.outbox.length} messages</summary>
-            <ul className={css.railList}>
+            <ul className={`${css.railList} ${styles.log}`} aria-label="Latest messages" tabIndex={0}>
               {data.outbox.slice(0, 100).map((j) => (
                 <li key={j.id}>
                   <span className={css.railName}>{nameOf(j.candidateId)}</span>
@@ -221,8 +222,8 @@ export function OperationsRail({
       </section>
 
       <section className={css.railSection}>
-        <h2 className={css.railTitle}>Recent activity</h2>
-        <ul className={css.railList}>
+        <h2 className={css.railTitle} id="setup-activity" tabIndex={-1}>Recent activity</h2>
+        <ul className={`${css.railList} ${styles.log}`} aria-label="Recent activity" tabIndex={0}>
           {data.audit.slice(0, 12).map((row) => (
             <li key={row.id}>
               <span className={css.railName}>{row.action.replaceAll("-", " ").replaceAll("_", " ")}</span>

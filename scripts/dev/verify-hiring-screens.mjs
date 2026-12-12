@@ -109,7 +109,7 @@ const payload = {
   audit: [], tutors: [], google: { connected: true, email: "fixture@example.test", lastError: null },
 };
 payload.inviteOutbox = payload.outbox;
-const markQuestions = (level: string, marks: number[]) => marks.map((value, i) => ({ id: level[0] + (i + 1), level, marks: value, max: 10, reason: "Correct method", attempted: true, readable: true }));
+const markQuestions = (level: string, marks: number[]) => marks.map((value, i) => ({ id: level.slice(0, 2) + (i + 1), level, marks: value, max: 10, reason: "Correct method", attempted: true, readable: true }));
 const visitFor = (candidateId: string, visitId: string, startIso: string, head: string, subject: string) => [
   { id: visitId + "e", candidateId, kind: "paper", status: "confirmed", startTime: startIso, endTime: startIso, visitId, interviewerKey: null, subjects: [subject] },
   { id: visitId + "m", candidateId, kind: "mock", status: "confirmed", startTime: new Date(new Date(startIso).getTime() + 7200000).toISOString(), endTime: new Date(new Date(startIso).getTime() + 10800000).toISOString(), visitId, interviewerKey: head, subjects: [subject] },
@@ -397,9 +397,10 @@ if (/roles=1/.test(location.search)) {
     (payload.briefPaths as Record<string, string>)[id] = path + "?" + new URLSearchParams({ name, subject: booking.subjects[0] ?? "Mathematics", mock: when, ...(started ? { started: "1" } : {}), ...(me === "Gift" && booking.id.startsWith("gift-") ? { owner: "1" } : {}) });
   }
 }
-payload.config.paperPassRules = [{ subject: "Mathematics", level: "Key Stage 3", percent: 50 }, { subject: "Mathematics", level: "AS / A-Level", percent: 50 }, { subject: "Mathematics", level: "IB SL / HL", percent: 60 }];
-payload.papers = [{ id: "p1", candidateId: "r1", bookingId: "v1e", subject: "Mathematics", source: "ai", status: "done", fileId: "f1", updatedAt: "2026-11-02T00:00:00.000Z", markSchemeUsed: false, history: null, error: null, changedBy: null, marks: { missingPages: null, comment: "Strong algebra. Weak on IB vectors.", questions: [...markQuestions("Key Stage 3", [9, 9]), ...markQuestions("AS / A-Level", [6, 5]), ...markQuestions("IB SL / HL", [3, 4])] } }];
+payload.config.paperPassRules = [{ subject: "Mathematics", level: "Key Stage 3", percent: 50 }, { subject: "Mathematics", level: "IGCSE / GCSE", percent: 50 }, { subject: "Mathematics", level: "AS / A-Level", percent: 50 }, { subject: "Mathematics", level: "IB SL / HL", percent: 60 }];
+payload.papers = [{ id: "p1", candidateId: "r1", bookingId: "v1e", subject: "Mathematics", source: "ai", status: "done", fileId: "f1", updatedAt: "2026-11-02T00:00:00.000Z", markSchemeUsed: false, history: null, error: null, changedBy: null, marks: { missingPages: null, comment: "Strong algebra. Weak on IB vectors.", questions: [...markQuestions("Key Stage 3", [9, 9]), ...markQuestions("IGCSE / GCSE", [8, 8]), ...markQuestions("AS / A-Level", [6, 5]), ...markQuestions("IB SL / HL", [3, 4])] } }];
 payload.mocks = [{ id: "m1", candidateId: "r1", bookingId: "v1m", subject: "Mathematics", source: "ai", status: "done", fileId: "f2", updatedAt: "2026-11-02T00:00:00.000Z", history: null, error: null, changedBy: null, rubric: { comments: "Clear explanations.", items: { accuracy: 10, concepts: 10, clarity: 7, presentation: 7, interaction: 10, pace: 7, organization: 10, materials: 7, formative: 7, feedback: 9 } } }];
+if (location.search.includes("replaceRubric=1")) (payload.mocks as Record<string, unknown>[]).push({ id: "m2", candidateId: "r2", bookingId: "v2m", subject: "Physics", source: "ai", status: "failed", fileId: "old-rubric", updatedAt: "2026-11-02T00:00:00.000Z", history: null, error: "Unreadable scan.", changedBy: null, rubric: null });
 if (location.search.includes("roles=1")) {
   const scored = payload.mocks[0] as Record<string, unknown>;
   payload.mocks.push(
@@ -516,7 +517,8 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (sampleSwitch("pdfFail") && url.pathname.startsWith("/api/hiring/") && (url.pathname.endsWith("/resume") || url.pathname.endsWith("/paper"))) return realFetch(url.pathname + "?fail=1", init);
   if (url.pathname === "/api/hiring/contracts" && !url.searchParams.has("type")) {
     const templates = offerFixture.get("templates");
-    if (templates === "retry") await new Promise((resolve) => setTimeout(resolve, 700));
+    // Hold the fixture response until the browser has checked the loading state.
+    if (templates === "retry") await new Promise<void>((resolve) => window.addEventListener("release-templates", () => resolve(), { once: true }));
     if (templates === "fail" || (templates === "retry" && templateAttempts++ === 0)) return new Response(null, { status: 503 });
     return new Response(JSON.stringify({ templates: templates === "empty" ? [] : Object.keys(OFFER_LETTERS).map((type) => ({
       type, format: templates === "word" ? "docx" : "pdf", size: 1000, uploadedAt: offerDay(-10),
@@ -665,7 +667,7 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (body.action === "file_intent" && body.kind !== "mock_rubric") return new Response(JSON.stringify({ id: "f9", pathname: "hiring-assessment/f9.pdf" }));
     if (body.action === "file_intent" && body.kind === "mock_rubric") return new Response(JSON.stringify({ id: "f8", pathname: "hiring-assessment/f8.pdf" }));
     if (body.action === "file_ready" && body.id === "f8") {
-      (payload.mocks as Record<string, unknown>[]).push({ id: "m2", candidateId: "r2", bookingId: "v2m", subject: "Physics", source: "ai", status: "uploaded", fileId: "f8", updatedAt: "2026-11-02T00:00:00.000Z", history: null, error: null, changedBy: null, rubric: null });
+      Object.assign((payload.mocks as Record<string, unknown>[]).find((row) => row.id === "m2")!, { status: "uploaded", fileId: "f8", error: null });
       return new Response(JSON.stringify({ ok: true, resultId: "m2" }));
     }
     if (body.action === "file_ready") {
@@ -795,6 +797,9 @@ const change = "synthetic-url-change";
 const push = window.history.pushState.bind(window.history);
 window.history.pushState = (...args) => { push(...args); window.dispatchEvent(new Event(change)); };
 const subscribe = (fn) => { window.addEventListener(change, fn); window.addEventListener("popstate", fn); return () => { window.removeEventListener(change, fn); window.removeEventListener("popstate", fn); }; };
+const replaceUrl = window.history.replaceState.bind(window.history);
+window.history.replaceState = (...args) => { replaceUrl(...args); window.dispatchEvent(new Event(change)); };
+export const usePathname = () => useSyncExternalStore(subscribe, () => location.pathname);
 export const useSearchParams = () => new URLSearchParams(useSyncExternalStore(subscribe, () => location.search));
 // The synthetic page has no server to fetch again; refresh keeps the page as it is, after a short wait like a real fetch,
 // so a check can see the pending state.
@@ -1180,14 +1185,6 @@ function installHelpers() {
 // Each reason says what changed. Remove an entry when its check is brought up to date.
 // Each entry pins the error it is known for: any other error from that check fails the run.
 const KNOWN_FAILURES = {
-  "the paper test tab sorts work by urgency and lists who is coming": {
-    error: /Timeout/,
-    reason: "Mathematics needs both KS3 and IGCSE since 30 Nov 2026 (#446); the sample Maths paper has no IGCSE part, so it no longer passes. The sample needs a rewrite.",
-  },
-  "the panel leads with the verdict and draws the marking sheet and the rubric": {
-    error: /Timeout/,
-    reason: "Mathematics needs both KS3 and IGCSE since 30 Nov 2026 (#446); the sample Maths paper has no IGCSE part, so it no longer passes. The sample needs a rewrite.",
-  },
   "the daily call workspace saves notes and the staff preview is read-only": {
     reason: "HR calls retired 24 Nov 2026: the call card's 'Résumé and notes' button is now 'Call notes' with the résumé elsewhere; the flow needs an owner-confirmed rewrite.",
     error: /waiting for locator\('article'\)\.filter\(\{ has: getByRole\('button', \{ name: 'Résumé and notes' \}\) \}\)\.getByText\('Sample Kim'/ },
@@ -1201,11 +1198,8 @@ const KNOWN_FAILURES = {
     reason: "HR screen reduced to the final review list on 24 Nov 2026 (no HR team); its résumé toggle and call queue changed.",
     error: /^locator\.click: Timeout[\s\S]*name: 'Show the résumé of Sample Kim'/ },
   "the hiring steps open the correct workspaces on desktop and phone": {
-    reason: "Steps part updated 30 Nov 2026 (5 short steps, one phone menu named after the open tab) and passes; the offer part still expects the free-text offer screen replaced by standard letters on 24 Nov 2026 (#352) and needs an owner-confirmed rewrite.",
+    reason: "The five hiring steps and phone menu pass; the offer part still expects the free-text offer screen replaced by standard letters on 24 Nov 2026 (#352) and needs an owner-confirmed rewrite.",
     error: /waiting for getByText\(\/Sent Thu 19 Nov, 09:00\/\)/ },
-  "the pre-screen queue keeps 30 words or fewer above the first Review at 390 px": {
-    reason: "At 390 px more than 30 words stand above the first Review on main (the word budget, not a stale step); a UX finding for the climb.",
-    error: /^Expected values to be strictly deep-equal/ },
   "a mock that starts takes an untouched pane, work in the pane keeps it, and the list never says nothing to do under it": {
     reason: "Passes alone on the fixed clock, fails after the earlier checks of the full run even with empty storage: the touched Sample Joy pane gives way to the live mock. Not a wall-clock flake; cause not found.",
     error: /did not match the regular expression \/Sample Joy\// },
@@ -1301,24 +1295,67 @@ try {
   await check("the header search opens any candidate's résumé from another tab", async () => {
     const wk = await webkit.launch();
     try {
-    for (const engine of [context, await wk.newContext({ viewport: { width: 1440, height: 900 } })]) {
-    const tab = await engine.newPage();
-    try {
-      await tab.goto(origin + "/hiring?view=capacity");
-      const finder = tab.getByRole("search", { name: "Find résumé" });
-      await finder.getByRole("searchbox").fill("oraya");
-      await shot(tab, "find-resume-results");
-      await finder.getByRole("button", { name: /Sample Oraya/ }).click();
-      const panel = tab.getByLabel("Candidate Sample Oraya", { exact: true });
-      await panel.waitFor();
-      assert.equal(await panel.locator("details", { hasText: "Original résumé" }).first().evaluate((d) => d.open), true);
-      assert.match(tab.url(), /view=overview/);
-      await shot(tab, "find-resume-open");
-      assert.deepEqual(await tab.evaluate(() => window.posted), []);
-    } finally {
-      await tab.close();
-    }
-    }
+      for (const engine of [context, await wk.newContext({ viewport: { width: 1440, height: 900 } })]) {
+        const tab = await engine.newPage();
+        try {
+          await tab.goto(origin + "/hiring?view=capacity");
+          const originUrl = tab.url();
+          const finder = tab.getByRole("search", { name: "Find a candidate" });
+          const input = finder.getByRole("searchbox");
+          const record = tab.getByRole("region", { name: "Candidate Sample Oraya", exact: true });
+          const back = tab.getByRole("button", { name: "Back to Capacity" });
+          const profile = origin + "/hiring/candidates/a32378e9-4df7-48bb-9f1d-2e637e3ad3a2?from=capacity";
+          await input.fill("oraya");
+          await finder.getByRole("link", { name: /Sample Oraya/ }).waitFor();
+          await shot(tab, "find-resume-results");
+          await input.press("Enter");
+          await record.getByRole("button", { name: "Profile", pressed: true }).waitFor();
+          assert.equal(tab.url(), profile);
+          assert.equal(await tab.locator("[data-workspace]").isVisible(), false);
+          await tab.goBack();
+          await tab.waitForURL(originUrl);
+          for (const [action, label, section] of [["Résumé", "Résumé", "resume"], ["Paper", "Paper test", "paper"], ["Mock", "Mock teaching", "mock"]]) {
+            await input.click();
+            await finder.getByRole("button", { name: action + " for Sample Oraya" }).click();
+            await record.getByRole("button", { name: label, pressed: true }).waitFor();
+            assert.equal(tab.url(), profile + "&section=" + section);
+            if (section === "resume") {
+              await record.getByRole("region", { name: "Résumé", exact: true }).waitFor();
+              await shot(tab, "find-resume-open");
+              await tab.keyboard.press("Escape");
+            } else {
+              await back.click();
+            }
+            await tab.waitForURL(originUrl);
+            await record.waitFor({ state: "detached" });
+            assert.equal(await input.inputValue(), "oraya");
+            assert.ok(await input.evaluate(el => document.activeElement === el));
+          }
+          // A row has both a profile link and three evidence buttons. Moving down must keep the same column.
+          await input.fill("reply");
+          await finder.getByRole("link", { name: /Reply Passed/ }).waitFor();
+          await input.press("ArrowDown");
+          await tab.keyboard.press("ArrowRight");
+          await tab.keyboard.press("ArrowDown");
+          await finder.getByRole("button", { name: "Résumé for Reply Low" }).and(tab.locator(":focus")).waitFor();
+          await tab.keyboard.press("ArrowUp");
+          await tab.keyboard.press("ArrowRight");
+          await tab.keyboard.press("ArrowRight");
+          await tab.keyboard.press("Enter");
+          const scored = tab.getByRole("region", { name: "Candidate Reply Passed", exact: true });
+          await scored.getByText("Clear explanations.", { exact: true }).waitFor();
+          assert.equal(tab.url(), origin + "/hiring/candidates/r1?from=capacity&section=mock");
+          await scored.getByRole("button", { name: "Paper test" }).click();
+          await scored.getByRole("link", { name: "Marked paper" }).waitFor();
+          assert.equal(tab.url(), origin + "/hiring/candidates/r1?from=capacity&section=paper");
+          await tab.goBack();
+          await tab.waitForURL(originUrl);
+          assert.equal(await input.inputValue(), "reply");
+          assert.deepEqual(await tab.evaluate(() => window.posted), []);
+        } finally {
+          await tab.close();
+        }
+      }
     } finally {
       await wk.close();
     }
@@ -1408,13 +1445,20 @@ try {
   });
   await check("a tab change keeps the table search, the open candidate, the Paper test search and the staged rejection", async () => {
     const tab = await context.newPage();
-    const go = (view) => tab.evaluate((view) => window.history.pushState(null, "", `?view=${view}`), view);
+    const go = (view) => tab.evaluate((view) => window.history.pushState(null, "", `/hiring?view=${view}`), view);
     try {
       await tab.goto(origin + "/hiring?view=overview&visits=1");
-      await tab.locator("#hiring-candidate-search").fill("Sample Kim");
-      await tab.locator("#candidate-table").getByRole("button", { name: "Sample Kim", exact: true }).click();
-      await tab.getByLabel("Candidate Sample Kim", { exact: true }).waitFor();
       await tab.getByLabel("Bangkok weeks").selectOption("earlier");
+      await tab.locator("#hiring-candidate-search").fill("Sample Kim");
+      const kim = tab.locator("#candidate-table").getByRole("button", { name: "Sample Kim", exact: true });
+      const record = tab.getByRole("region", { name: "Candidate Sample Kim", exact: true });
+      await kim.click();
+      await record.waitFor();
+      assert.equal(tab.url(), origin + "/hiring/candidates/k?from=overview");
+      await tab.goBack();
+      await kim.and(tab.locator(":focus")).waitFor();
+      await tab.goForward();
+      await record.waitFor();
       await go("assessment");
       // A visit opened from the list: after the round trip, Escape closes it and focus returns to its row.
       const visitRow = tab.locator("li[data-visit-key]").first();
@@ -1436,15 +1480,18 @@ try {
       await tab.getByRole("button", { name: "← Reject" }).first().click();
       await tab.getByRole("button", { name: "Confirm 1 rejection" }).waitFor();
       await go("overview");
-      await tab.getByLabel("Candidate Sample Kim", { exact: true }).waitFor();
+      await kim.waitFor();
       assert.equal(await tab.locator("#hiring-candidate-search").inputValue(), "Sample Kim");
       await go("assessment");
       assert.equal(await lookup.inputValue(), "ORAYA@");
       await go("calls");
       await tab.getByRole("button", { name: "Confirm 1 rejection" }).waitFor();
-      // Close after the round trip returns focus to the candidate's row, now a new element.
+      // After the round trip, Back returns focus to the candidate's row, now a new element.
       await go("overview");
-      await tab.getByLabel("Candidate Sample Kim", { exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+      await kim.click();
+      await record.waitFor();
+      await tab.getByRole("button", { name: "Back to Overview" }).click();
+      await kim.and(tab.locator(":focus")).waitFor();
       assert.equal(await tab.evaluate(() => document.activeElement?.closest("tr")?.dataset.candidateId && document.activeElement.textContent), "Sample Kim");
       assert.deepEqual(await tab.evaluate(() => window.posted), []);
     } finally {
@@ -1627,9 +1674,10 @@ try {
     await page.getByRole("button", { name: "Paper test" }).click();
     const list = page.getByRole("region", { name: "Mock and paper" });
     await list.getByRole("heading", { name: "To do" }).waitFor();
-    // Reply Passed has a paper and a mock result, so the row is ready for a decision.
+    // The head decides in Mock teaching. Completed results wait under Waiting on others.
     const passed = list.getByRole("listitem").filter({ hasText: "Reply Passed" });
-    await list.getByRole("heading", { name: /^Ready to decide/ }).waitFor();
+    await list.getByText(/^Waiting on others/).click();
+    await passed.getByText("Head decides in Mock teaching").waitFor();
     await passed.getByText("Pass", { exact: true }).waitFor();
     await passed.getByText("55%").waitFor();
     await passed.getByText(/Paper · Can teach up to AS \/ A-Level · pass mark 50%/).waitFor();
@@ -1650,7 +1698,8 @@ try {
     await sheet.locator("[data-score-hero]").getByText(/Can teach up to AS \/ A-Level · 11\/20 marks · pass mark 50%/).waitFor();
     await sheet.getByRole("row", { name: /Key Stage 3 .*90% \(18\/20\).*Passed/ }).waitFor();
     await sheet.getByRole("row", { name: /IB SL \/ HL .*35% \(7\/20\).*Below pass mark/ }).waitFor();
-    await sheet.getByText("Not answered: IGCSE / GCSE, AP, Other").waitFor();
+    await sheet.getByRole("row", { name: /IGCSE \/ GCSE .*80% \(16\/20\).*Passed/ }).waitFor();
+    await sheet.getByText("Not answered: AP, Other").waitFor();
     await sheet.getByText("Marked without a mark scheme").waitFor();
     const rubric = panel.getByRole("region", { name: "Mock rubric" });
     await rubric.getByRole("row", { name: /Total 84 \/ 100/ }).waitFor();
@@ -1678,8 +1727,11 @@ try {
     assert.equal(await list.getByRole("heading", { name: /^Marks to check/ }).count(), 0);
   });
   await check("uploading a mock rubric reads it, a person fills the blank, and the total adds up", async () => {
+    await page.goto(`${origin}/?view=assessment&replaceRubric=1`);
+    await page.getByRole("listitem").filter({ hasText: "Reply Low" }).getByRole("button", { name: "Check marks" }).click();
     const panel = page.getByRole("complementary", { name: "Assessment of Reply Low" });
-    await panel.locator("input[type=file][aria-label='Upload rubric for the mock in Physics']").setInputFiles({ name: "rubric.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 fixture") });
+    await panel.getByText("Unreadable scan.").waitFor();
+    await panel.locator("input[type=file][aria-label='Replace rubric for the mock in Physics']").setInputFiles({ name: "rubric.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 fixture") });
     const rubric = page.getByRole("region", { name: "Mock rubric" });
     await rubric.getByRole("row", { name: /Total 63 \/ 100/ }).waitFor();
     const posted = await page.evaluate(() => window.posted);
@@ -1696,6 +1748,7 @@ try {
   });
   await check("an early rejection saves a draft and previews the email, and Send refuses while the switches are off", async () => {
     const list = page.getByRole("region", { name: "Mock and paper" });
+    await list.getByText(/^Waiting on others/).click();
     await list.getByRole("button", { name: "Reply Passed" }).first().click();
     const panel = page.getByRole("complementary", { name: "Assessment of Reply Passed" });
     const box = panel.getByRole("region", { name: "Decision" });
@@ -1884,12 +1937,11 @@ try {
     assert.equal(await page.evaluate(() => localStorage.getItem("hiring-role-view")), null);
   });
   await check("the hiring steps open the correct workspaces on desktop and phone", async () => {
-    // Five steps since 24 Nov 2026 (SEEK intake and HR calls retired); short labels in one nav row since 30 Nov 2026,
-    // each with its full name as the button's name.
+    // The sidebar and the compact menu show the same five steps.
     await page.goto(`${origin}/?view=prescreen&pipeline=1`);
     const workflow = page.getByRole("navigation", { name: "Hiring steps" });
     const tools = page.getByRole("navigation", { name: "Hiring tools" });
-    assert.deepEqual(await workflow.getByRole("button").allTextContents(), ["1Pre-screen", "2Paper", "3Mock", "4Review", "5Offer"]);
+    assert.deepEqual(await workflow.getByRole("button").allTextContents(), ["1Pre-screen form", "2Paper test", "3Mock teaching", "4Final review", "5Offer & signing"]);
     assert.ok(await tools.getByRole("link", { name: "Visit schedule" }).isVisible());
     assert.equal(await workflow.getByRole("button", { name: "Pre-screen form" }).getAttribute("aria-pressed"), "true");
     await page.getByRole("region", { name: "Pre-screen responses" }).waitFor();
@@ -1897,12 +1949,16 @@ try {
     for (const width of [1440, 768, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await shot(page, `hiring-workflow-${width}`);
-      if (width === 390) {
+      if (width < 1200) {
         assert.equal(await workflow.isVisible(), false);
-        assert.equal(await menu.textContent(), "1 Pre-screen, hiring menu");
+        assert.equal(await menu.textContent(), "1 Pre-screen form, hiring menu");
         await menu.press("Enter");
       }
       assert.ok(await workflow.evaluate((nav) => nav.scrollWidth <= nav.clientWidth));
+      if (width === 768) {
+        await page.keyboard.press("Escape");
+        assert.ok(await menu.evaluate((el) => document.activeElement === el));
+      }
     }
     const paper = workflow.getByRole("button", { name: "Paper test" });
     await paper.focus();
@@ -3189,6 +3245,7 @@ try {
         await first().waitFor();
         await tab.getByText("Await form", { exact: true }).waitFor();
       };
+      const releaseTemplates = () => tab.evaluate(() => window.dispatchEvent(new Event("release-templates")));
       const assertTaskFont = async (label) => {
         await label.waitFor();
         assert.ok(await label.evaluate((note) => parseFloat(getComputedStyle(note).fontSize) >= (innerWidth < 720 ? 16 : 14)),
@@ -3290,8 +3347,10 @@ try {
 
         await open("templates=retry");
         await assertTaskFont(hana.getByText("Checking template…", { exact: true }));
+        await releaseTemplates();
         await retry.click();
         await assertTaskFont(hana.getByText("Loading templates…", { exact: true }));
+        await releaseTemplates();
         await assertTaskFont(hana.getByRole("status").getByText("Templates loaded."));
         await hana.getByRole("button", { name: "Print contract" }).and(tab.locator(":focus")).waitFor();
 
@@ -3299,8 +3358,10 @@ try {
         await summary.click();
         const loadingPanel = tab.locator("details").filter({ has: summary });
         await assertTaskFont(loadingPanel.getByText("Loading templates…", { exact: true }));
+        await releaseTemplates();
         await panelRetry.press("Enter");
         await assertTaskFont(loadingPanel.getByText("Loading templates…", { exact: true }));
+        await releaseTemplates();
         await tab.getByRole("heading", { name: "Full-time tutor contract" }).waitFor();
         await summary.and(tab.locator(":focus")).waitFor();
 
@@ -3429,9 +3490,9 @@ try {
         assert.equal(uploads, 1, `Expected one signed PDF upload. Upload count: ${uploads}`);
         await capture("upload-done");
         // On a phone the steps sit in the Tools and steps menu, which can stay open after a step: open it only when shut.
-        if (width < 720 && !(await navigation.isVisible())) await menu.click();
+        if (!(await navigation.isVisible())) await menu.click();
         await navigation.getByRole("button", { name: "Paper test" }).click();
-        if (width < 720 && !(await navigation.isVisible())) await menu.click();
+        if (!(await navigation.isVisible())) await menu.click();
         await navigation.getByRole("button", { name: "Offer & signing" }).click();
         await past.getByText("Filed 25 Nov", { exact: true }).waitFor();
 
@@ -3448,7 +3509,7 @@ try {
           const lastUpload = task.locator('input[aria-label^="Upload PDF for"]').last();
           assert.ok(await lastUpload.evaluate((input) => {
             const label = input.closest("label");
-            const panel = label.closest("[data-offer]");
+            const panel = label.closest("[data-workspace]");
             input.focus({ preventScroll: true });
             panel.scrollTop += Math.floor(label.getBoundingClientRect().top - innerHeight + 8);
             const top = label.getBoundingClientRect().top;
@@ -3937,7 +3998,7 @@ try {
         await review(expected[0]).click();
         await reason().fill("Ready for the paper test");
         await stop.press("Enter");
-        assert.equal(await dialog.getByRole("alert").innerText(), "Hiring could not complete this request. Check setup and try again.");
+        assert.equal(await dialog.getByRole("alert").filter({ hasText: "Hiring could not complete" }).innerText(), "Hiring could not complete this request. Check setup and try again.");
 
         await open("&act=refuse");
         await review(expected[0]).click();

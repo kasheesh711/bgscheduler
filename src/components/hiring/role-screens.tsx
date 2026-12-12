@@ -657,7 +657,8 @@ function headVisit(row: Pick<RunSheetRow, "visitId" | "candidateId" | "date" | "
   data: HiringData, now: Date, mock?: HiringData["bookings"][number]) {
   const confirmed = mock?.status === "confirmed" ? mock : undefined;
   const status = mock?.status === "cancelled" ? "Cancelled" : mock?.status === "no_show" ? "No-show" : undefined;
-  const candidate = data.candidates.find((c) => c.id === row.candidateId);
+  const candidate = data.candidates.find((c) => c.id === row.candidateId)
+    ?? data.assessmentCandidates?.find((c) => c.id === row.candidateId);
   const active = !!candidate && candidate.stage !== "stopped" && !isDecided(candidate.stage);
   const path = confirmed ? data.briefPaths[confirmed.id] : undefined;
   const ended = !!mock && (!!status || new Date(mock.endTime) <= now);
@@ -900,13 +901,15 @@ function ItemPane({ item, data, readOnly, reload, onSigned, live = false }: { it
  * The Heads screen. `head` is the head who is signed in (or the one a preview shows): their list only, with no name to
  * choose. Without it (Kevin, or the Mock teaching tab), a menu picks the head and the browser remembers the choice.
  */
-export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, reload, focusOnMount, onFocused }: {
+export function HeadsScreen({ data, readOnly = false, head: fixedHead, showSchedule, onOpenRecord, open, reload, focusOnMount, onFocused }: {
   data: HiringData;
   /** Set after a retried first load: this screen mounts later than the retry settles (its code loads on demand). */
   focusOnMount?: boolean;
   onFocused?: () => void;
   readOnly?: boolean;
   head?: string | null;
+  showSchedule?: boolean;
+  onOpenRecord?: (id: string) => void;
   /** A candidate id from Gift's review email link: that final review is open on arrival. */
   open?: string;
   reload?: () => Promise<void>;
@@ -1003,6 +1006,10 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
 
   const minute = useMinute();
   const { rows, now, today } = useVisits(data, minute);
+  const schedule = showSchedule && !fixedHead && !readOnly;
+  const mocks = schedule && !key ? data.bookings
+    .filter((b) => b.kind === "mock" && b.status === "confirmed" && new Date(b.endTime) > now)
+    .sort((a, b) => +new Date(a.startTime) - +new Date(b.startTime)) : null;
   const visits = key ? [
     ...data.bookings.filter((mock) => mock.kind === "mock" && mock.interviewerKey === key).map((mock) => {
       const start = new Date(mock.startTime);
@@ -1164,22 +1171,64 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
     </ul>
   );
   return (
-    <div className={r.workspace} data-heads-review="" data-empty={key && fixedHead && !all.length ? "" : undefined}>
+    <div className={r.workspace} data-heads-review="" data-choose={!key ? "" : undefined} data-schedule={mocks ? "" : undefined} data-empty={key && fixedHead && !all.length ? "" : undefined}>
       {/* The list is navigation at every width; on a phone the open row's form is a labelled region inside it. */}
       {/* One status that is always there and outside the list (which hides when empty on a laptop). While the saved row is
           open it holds the save, empty during the reset so a repeat is read; otherwise the schedule (reviews, rounds 21–23). */}
       <p className="sr-only" role="status">{savedIn ? announce : (name && `${name} · ${nextMock
           ? `${mockNow ? "mock now" : "next mock"} ${shortDay(nextMock.row.date)}, ${nextMock.row.mockStart}` : "no mock booked"}`)}</p>
       <nav id="hiring-list" tabIndex={-1} className={r.rail} aria-label={name ? `${nickname(name)}'s hiring list` : "Hiring list"}>
+        {mocks && <div>
+          <h2 className={r.heading}>Upcoming mocks <span className={r.count}>{mocks.length}</span></h2>
+          <p className={r.quiet}>Bangkok time</p>
+        </div>}
         {!fixedHead && (
           <label className={r.headMenu}>
             Head
             <select value={key ?? ""} onChange={(event) => choose(event.target.value)}>
-              {!key && <option value="" disabled>Choose a head</option>}
+              {schedule ? <option value="">All heads</option> : !key && <option value="" disabled>Choose a head</option>}
               {heads.map((h) => <option key={h} value={h}>{headName(h, data.tutors)}</option>)}
             </select>
           </label>
         )}
+        {mocks && (mocks.length ? <ul className={r.mockSchedule}>
+          {mocks.map((mock, index) => {
+            const start = new Date(mock.startTime);
+            const day = localDate(start);
+            const firstOfDay = index === 0 || day !== localDate(new Date(mocks[index - 1].startTime));
+            const candidate = data.candidates.find((c) => c.id === mock.candidateId)
+              ?? data.assessmentCandidates?.find((c) => c.id === mock.candidateId);
+            const head = mock.interviewerKey && heads.includes(mock.interviewerKey) ? mock.interviewerKey : null;
+            return (
+              <li key={mock.id}>
+                {firstOfDay && <h3>{dayTitle(day, today)}</h3>}
+                <time dateTime={start.toISOString()}>
+                  <strong>{formatInTimeZone(start, ZONE, "HH:mm")}–{formatInTimeZone(mock.endTime, ZONE, "HH:mm")}</strong>
+                  {start <= now && <span className={r.liveMock}>Now</span>}
+                </time>
+                {candidate && onOpenRecord ? (
+                  <button type="button" className={r.mockCandidate} onClick={() => onOpenRecord(candidate.id)}>
+                    <strong>{candidate.name}</strong>
+                    <small>{mock.subjects.join(", ") || candidate.visitSubject || "Subject not recorded"}</small>
+                  </button>
+                ) : (
+                  <span><strong>{candidate?.name ?? "Candidate unavailable"}</strong>
+                    <small>{mock.subjects.join(", ") || candidate?.visitSubject || "Subject not recorded"}</small>
+                  </span>
+                )}
+                {head ? <button type="button" onClick={() => {
+                  choose(head);
+                  setPicked(mock.id);
+                  requestAnimationFrame(() => document.getElementById(`row-${mock.id}`)?.querySelector<HTMLElement>("a, button")?.focus());
+                }}><span className="sr-only">View </span>{nickname(headName(head, data.tutors))}
+                  <span className="sr-only">’s list for {candidate?.name ?? "the mock"} on {formatInTimeZone(start, ZONE, "d MMM, HH:mm")}</span>
+                  <span aria-hidden>›</span>
+                </button>
+                  : <span className={r.warn}>{mock.interviewerKey ? "Head unavailable" : "No head assigned"}</span>}
+              </li>
+            );
+          })}
+        </ul> : <p className={r.quiet}>No upcoming mocks. Select a head to see their other work.</p>)}
         {wide && selected && (
           // Focus only: a hash change would drop the review link Gift came in on.
           <a className={r.skip} href="#open-item" onClick={(event) => {
@@ -1200,7 +1249,7 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
           </section>
         ))}
         {!heads.length ? <p className={r.quiet}>No heads are set up. Add interviewers in Rules and setup.</p>
-          : !key ? <p className={r.quiet}>Choose a head to see their list.</p>
+          : !key ? !mocks && <p className={r.quiet}>Choose a head to see their list.</p>
           : !all.length && !givesMocks && !wide && <p className={r.quiet}>Nothing needs you now. A LINE message comes when a paper needs you.</p>}
         {papers.length > 0 && (
           <details className={r.group}>
