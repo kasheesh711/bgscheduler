@@ -657,7 +657,8 @@ function headVisit(row: Pick<RunSheetRow, "visitId" | "candidateId" | "date" | "
   data: HiringData, now: Date, mock?: HiringData["bookings"][number]) {
   const confirmed = mock?.status === "confirmed" ? mock : undefined;
   const status = mock?.status === "cancelled" ? "Cancelled" : mock?.status === "no_show" ? "No-show" : undefined;
-  const candidate = data.candidates.find((c) => c.id === row.candidateId);
+  const candidate = data.candidates.find((c) => c.id === row.candidateId)
+    ?? data.assessmentCandidates?.find((c) => c.id === row.candidateId);
   const active = !!candidate && candidate.stage !== "stopped" && !isDecided(candidate.stage);
   const path = confirmed ? data.briefPaths[confirmed.id] : undefined;
   const ended = !!mock && (!!status || new Date(mock.endTime) <= now);
@@ -1195,7 +1196,8 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, showSched
             const start = new Date(mock.startTime);
             const day = localDate(start);
             const firstOfDay = index === 0 || day !== localDate(new Date(mocks[index - 1].startTime));
-            const candidate = data.candidates.find((c) => c.id === mock.candidateId);
+            const candidate = data.candidates.find((c) => c.id === mock.candidateId)
+              ?? data.assessmentCandidates?.find((c) => c.id === mock.candidateId);
             const head = mock.interviewerKey && heads.includes(mock.interviewerKey) ? mock.interviewerKey : null;
             return (
               <li key={mock.id}>

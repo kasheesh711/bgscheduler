@@ -71,7 +71,7 @@
 @container (max-width: 510px) {
   .keys { display: none; }
   .row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 4px; padding: 12px; }
-  [role="rowheader"] { grid-column: 1 / -1; }
+  .row [role="rowheader"] { grid-column: 1 / -1; }
   .identity { padding: 0; }
   .panel .row button { padding: 0; font-size: 14px; background: var(--tint); }
 

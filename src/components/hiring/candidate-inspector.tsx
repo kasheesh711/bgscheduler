@@ -390,6 +390,7 @@ export function ResumeBody({
   type,
   months,
   check,
+  preview = true,
   onPreviewUnavailable,
 }: {
   id: string;
@@ -398,6 +399,7 @@ export function ResumeBody({
   type: string | null;
   months: number;
   check: ResumeCheck;
+  preview?: boolean;
   onPreviewUnavailable?: () => void;
 }) {
   if (state === "deleted")
@@ -412,7 +414,7 @@ export function ResumeBody({
   const src = `/api/hiring/resume/${encodeURIComponent(id)}`;
   return (
     <>
-      {type === RESUME_TYPES.pdf && <PdfPages key={src} src={src} title={`Original résumé of ${name}`} hasDownload onUnavailable={onPreviewUnavailable} />}
+      {preview && type === RESUME_TYPES.pdf && <PdfPages key={src} src={src} title={`Original résumé of ${name}`} hasDownload onUnavailable={onPreviewUnavailable} />}
       <a className={css.sourceLink} href={src} download>
         {type === RESUME_TYPES.pdf ? "Download PDF" : "Download"}
       </a>
@@ -782,10 +784,8 @@ export function CandidateInspector({
               </button>
             )}
           </div>
-          {(!extracted || noPreview || check.status !== "ready") && (
-            <ResumeBody id={candidate.id} name={candidate.name} state={candidate.resumeState} type={candidate.resumeType}
-              months={retentionMonths} check={check} onPreviewUnavailable={showExtracted} />
-          )}
+          <ResumeBody id={candidate.id} name={candidate.name} state={candidate.resumeState} type={candidate.resumeType}
+            months={retentionMonths} check={check} preview={!extracted} onPreviewUnavailable={showExtracted} />
           {showText && (
             <div className={r.transcript}>
               <h3>Extracted profile and résumé</h3>

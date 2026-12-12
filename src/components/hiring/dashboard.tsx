@@ -707,7 +707,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
         </ToolsMenu>
       </header>}
       <div ref={surface} data-workspace className={css.workspace}>
-      {demo && <DemoBar onStep={(name: DemoView) => setView(name, true)} briefOpen={briefOpen} setBriefOpen={setBriefOpen} />}
+      {demo && !selected && <DemoBar onStep={(name: DemoView) => setView(name, true)} briefOpen={briefOpen} setBriefOpen={setBriefOpen} />}
       <header className={css.topbar} data-role={role || giftReview ? "" : undefined}>
         <div>
           <h1 className={css.title}>
@@ -904,6 +904,8 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     </div>}
     {selected && (
       <div className={`${css.surface} ${recordStyle.page}`}>
+        {demo && <DemoBar record onStep={(name) => window.history.replaceState(null, "", `/hiring?view=${name}&demo=1`)}
+          briefOpen={briefOpen} setBriefOpen={setBriefOpen} />}
         <header className={recordStyle.bar}>
           <button type="button" className={recordStyle.back} aria-label={`Back to ${restricted ? "Hiring" : VIEWS[view]}`} onClick={closeRecord}>
             <ArrowLeft aria-hidden size={18} /><span>{restricted ? "Hiring" : VIEWS[view]}</span>
