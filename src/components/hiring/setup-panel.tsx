@@ -27,6 +27,7 @@ import {
 import type { Command, HiringData } from "./dashboard";
 import { PaperLibrary, PassRules } from "./assessment-setup";
 import css from "./dashboard.module.css";
+import styles from "./setup-panel.module.css";
 
 /** What the owner must do for each state of the live read of HR's calendar. */
 export const CALL_CALENDAR_TEXT: Record<HiringData["google"]["callCalendar"], string> = {
@@ -125,31 +126,48 @@ export function SetupPanel({
     });
 
   return (
-    <div className={css.setup}>
+    <div className={styles.setup}>
       <div className={css.setupBar}>
         <select aria-label="Jump to a setting" value="" onChange={event => {
           const target = document.getElementById(event.target.value);
           if (!target) return;
           target.focus({ preventScroll: true });
-          target.scrollIntoView({ block: "center" });
+          const bar = event.currentTarget.parentElement!;
+          const workspace = bar.closest("[data-workspace]");
+          if (workspace) workspace.scrollBy({ top: target.getBoundingClientRect().top - workspace.getBoundingClientRect().top - bar.offsetHeight - 20 });
         }}>
           <option value="" disabled>Jump to…</option>
-          <option value="setup-screening-rules">Screening rules</option>
-          <option value="setup-automation">Automation</option>
-          <option value="setup-connections">Connections</option>
-          <option value="setup-seek-campaigns">SEEK campaigns</option>
-          <option value="setup-pre-screen-email-rules">Pre-screen email rules</option>
-          <option value="setup-onsite-invitation-rules">Onsite invitation rules</option>
-          <option value="setup-pre-screen-score-weights">Pre-screen score weights</option>
-          <option value="setup-hard-stops">Hard stops</option>
-          <option value="setup-subject-priority">Subject priority</option>
-          <option value="setup-head-office-days">Head office days</option>
-          <option value="setup-mock-interviewers">Mock interviewers</option>
-          <option value="setup-university-prestige-rules-and-reference-data">University prestige rules and reference data</option>
-          <option value="setup-high-school-list">High school list</option>
-          <option value="setup-paper-pass-marks">Paper pass marks</option>
-          <option value="setup-paper-library">Paper library</option>
-          <option value="messages">Messages</option>
+          <optgroup label="Screening and automation">
+            <option value="setup-screening-rules">Screening rules</option>
+            <option value="setup-automation">Automation</option>
+            <option value="setup-connections">Connections</option>
+            <option value="setup-seek-campaigns">SEEK campaigns</option>
+          </optgroup>
+          <optgroup label="Invitations and scoring">
+            <option value="setup-pre-screen-email-rules">Pre-screen email rules</option>
+            <option value="setup-onsite-invitation-rules">Onsite invitation rules</option>
+            <option value="setup-pre-screen-score-weights">Pre-screen score weights</option>
+            <option value="setup-hard-stops">Hard stops</option>
+          </optgroup>
+          <optgroup label="Subjects and heads">
+            <option value="setup-subject-priority">Subject priority</option>
+            <option value="setup-head-office-days">Head office days</option>
+            <option value="setup-mock-interviewers">Mock interviewers</option>
+          </optgroup>
+          <optgroup label="Reference lists">
+            <option value="setup-university-prestige-rules-and-reference-data">University prestige rules and reference data</option>
+            <option value="setup-high-school-list">High school list</option>
+          </optgroup>
+          <optgroup label="Assessments">
+            <option value="setup-paper-pass-marks">Paper pass marks</option>
+            <option value="setup-paper-library">Paper library</option>
+          </optgroup>
+          <optgroup label="Operations">
+            <option value="setup-system">System status</option>
+            <option value="setup-appointments">Appointments</option>
+            <option value="messages">Messages</option>
+            <option value="setup-activity">Recent activity</option>
+          </optgroup>
         </select>
         <div>
           <p className={total === 100 ? css.railMeta : css.errorText}>

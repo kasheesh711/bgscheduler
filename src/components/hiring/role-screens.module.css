@@ -220,6 +220,60 @@
   background: var(--paper); padding: 24px; gap: 12px; border: 1px solid var(--line); border-radius: 12px;
 }
 .workspace[data-choose] .pane { display: none; }
+.workspace[data-schedule] { background: var(--paper); }
+.workspace[data-schedule] .rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  align-content: start;
+  align-self: stretch;
+  width: 100%;
+  margin: 0;
+  padding: 12px 24px 32px;
+  border: none;
+}
+.workspace[data-schedule] .quiet { grid-column: 1 / -1; font-size: 14px; margin-top: 4px; }
+.mockSchedule { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 12px; }
+.mockSchedule li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 4fr) minmax(130px, 1fr);
+  align-items: center;
+  gap: 0 12px;
+  padding: 0 18px 6px;
+  overflow-wrap: anywhere;
+}
+.mockSchedule li + li { border-top: 1px solid var(--line); }
+.mockSchedule h3 { grid-column: 1 / -1; background: var(--tint); margin: 0 -18px 4px; padding: 9px 18px; font-size: 14px; font-weight: 610; color: var(--support); }
+.mockSchedule li:first-child h3 { border-radius: 12px 12px 0 0; }
+.mockSchedule li > :not(h3) { margin-top: 6px; }
+.mockSchedule li:has(button:is(:focus-visible, :hover)) { background: var(--tint); border-radius: 12px; }
+.mockSchedule time { font-variant-numeric: tabular-nums; }
+.mockSchedule strong { font-size: 15px; font-weight: 630; }
+.mockSchedule small { display: block; font-size: 14px; color: var(--muted); }
+.liveMock { margin-left: 8px; color: var(--good); font-weight: 600; }
+.mockSchedule li button {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+.mockSchedule button span[aria-hidden] { font-size: 20px; }
+.mockSchedule li button { font-size: 14px; }
+.mockSchedule li button.mockCandidate { display: block; text-align: left; justify-self: stretch; color: var(--ink); }
+.mockCandidate small { font-weight: 450; }
+.mockSchedule li button:hover strong { color: var(--accent-text); text-decoration: underline; }
+@media (max-width: 719px) {
+  .workspace[data-schedule] .rail { grid-template-columns: minmax(0, 1fr); padding: 10px 16px 32px; }
+  .mockSchedule li { grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; padding: 0 14px 10px; }
+  .mockSchedule h3 { margin-inline: -14px; padding-inline: 14px; }
+  .mockSchedule li time { align-self: center; }
+  .mockSchedule li > button:last-child, .mockSchedule li > span:last-child { grid-column: 2; grid-row: 2; }
+  .mockSchedule li time { grid-row: 2; }
+  .mockSchedule li .mockCandidate, .mockSchedule time + span { grid-column: 1 / -1; grid-row: 3; margin-top: 0; }
+}
 .headMenu { display: flex; align-items: center; gap: 10px; color: var(--support); font-size: 14px; }
 .headMenu select { flex: 1; min-width: 0; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font-size: 16px; font-weight: 600; }
 .group { display: flex; flex-direction: column; gap: 6px; }

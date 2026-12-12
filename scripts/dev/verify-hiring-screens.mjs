@@ -517,7 +517,8 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (sampleSwitch("pdfFail") && url.pathname.startsWith("/api/hiring/") && (url.pathname.endsWith("/resume") || url.pathname.endsWith("/paper"))) return realFetch(url.pathname + "?fail=1", init);
   if (url.pathname === "/api/hiring/contracts" && !url.searchParams.has("type")) {
     const templates = offerFixture.get("templates");
-    if (templates === "retry") await new Promise((resolve) => setTimeout(resolve, 700));
+    // Hold the fixture response until the browser has checked the loading state.
+    if (templates === "retry") await new Promise<void>((resolve) => window.addEventListener("release-templates", () => resolve(), { once: true }));
     if (templates === "fail" || (templates === "retry" && templateAttempts++ === 0)) return new Response(null, { status: 503 });
     return new Response(JSON.stringify({ templates: templates === "empty" ? [] : Object.keys(OFFER_LETTERS).map((type) => ({
       type, format: templates === "word" ? "docx" : "pdf", size: 1000, uploadedAt: offerDay(-10),
@@ -796,6 +797,9 @@ const change = "synthetic-url-change";
 const push = window.history.pushState.bind(window.history);
 window.history.pushState = (...args) => { push(...args); window.dispatchEvent(new Event(change)); };
 const subscribe = (fn) => { window.addEventListener(change, fn); window.addEventListener("popstate", fn); return () => { window.removeEventListener(change, fn); window.removeEventListener("popstate", fn); }; };
+const replaceUrl = window.history.replaceState.bind(window.history);
+window.history.replaceState = (...args) => { replaceUrl(...args); window.dispatchEvent(new Event(change)); };
+export const usePathname = () => useSyncExternalStore(subscribe, () => location.pathname);
 export const useSearchParams = () => new URLSearchParams(useSyncExternalStore(subscribe, () => location.search));
 // The synthetic page has no server to fetch again; refresh keeps the page as it is, after a short wait like a real fetch,
 // so a check can see the pending state.
@@ -1196,9 +1200,6 @@ const KNOWN_FAILURES = {
   "the hiring steps open the correct workspaces on desktop and phone": {
     reason: "The five hiring steps and phone menu pass; the offer part still expects the free-text offer screen replaced by standard letters on 24 Nov 2026 (#352) and needs an owner-confirmed rewrite.",
     error: /waiting for getByText\(\/Sent Thu 19 Nov, 09:00\/\)/ },
-  "the pre-screen queue keeps 30 words or fewer above the first Review at 390 px": {
-    reason: "At 390 px more than 30 words stand above the first Review on main (the word budget, not a stale step); a UX finding for the climb.",
-    error: /^Expected values to be strictly deep-equal/ },
   "a mock that starts takes an untouched pane, work in the pane keeps it, and the list never says nothing to do under it": {
     reason: "Passes alone on the fixed clock, fails after the earlier checks of the full run even with empty storage: the touched Sample Joy pane gives way to the live mock. Not a wall-clock flake; cause not found.",
     error: /did not match the regular expression \/Sample Joy\// },
@@ -1294,24 +1295,67 @@ try {
   await check("the header search opens any candidate's résumé from another tab", async () => {
     const wk = await webkit.launch();
     try {
-    for (const engine of [context, await wk.newContext({ viewport: { width: 1440, height: 900 } })]) {
-    const tab = await engine.newPage();
-    try {
-      await tab.goto(origin + "/hiring?view=capacity");
-      const finder = tab.getByRole("search", { name: "Find résumé" });
-      await finder.getByRole("searchbox").fill("oraya");
-      await shot(tab, "find-resume-results");
-      await finder.getByRole("button", { name: /Sample Oraya/ }).click();
-      const panel = tab.getByLabel("Candidate Sample Oraya", { exact: true });
-      await panel.waitFor();
-      assert.equal(await panel.locator("details", { hasText: "Original résumé" }).first().evaluate((d) => d.open), true);
-      assert.match(tab.url(), /view=overview/);
-      await shot(tab, "find-resume-open");
-      assert.deepEqual(await tab.evaluate(() => window.posted), []);
-    } finally {
-      await tab.close();
-    }
-    }
+      for (const engine of [context, await wk.newContext({ viewport: { width: 1440, height: 900 } })]) {
+        const tab = await engine.newPage();
+        try {
+          await tab.goto(origin + "/hiring?view=capacity");
+          const originUrl = tab.url();
+          const finder = tab.getByRole("search", { name: "Find a candidate" });
+          const input = finder.getByRole("searchbox");
+          const record = tab.getByRole("region", { name: "Candidate Sample Oraya", exact: true });
+          const back = tab.getByRole("button", { name: "Back to Capacity" });
+          const profile = origin + "/hiring/candidates/a32378e9-4df7-48bb-9f1d-2e637e3ad3a2?from=capacity";
+          await input.fill("oraya");
+          await finder.getByRole("link", { name: /Sample Oraya/ }).waitFor();
+          await shot(tab, "find-resume-results");
+          await input.press("Enter");
+          await record.getByRole("button", { name: "Profile", pressed: true }).waitFor();
+          assert.equal(tab.url(), profile);
+          assert.equal(await tab.locator("[data-workspace]").isVisible(), false);
+          await tab.goBack();
+          await tab.waitForURL(originUrl);
+          for (const [action, label, section] of [["Résumé", "Résumé", "resume"], ["Paper", "Paper test", "paper"], ["Mock", "Mock teaching", "mock"]]) {
+            await input.click();
+            await finder.getByRole("button", { name: action + " for Sample Oraya" }).click();
+            await record.getByRole("button", { name: label, pressed: true }).waitFor();
+            assert.equal(tab.url(), profile + "&section=" + section);
+            if (section === "resume") {
+              await record.getByRole("region", { name: "Résumé", exact: true }).waitFor();
+              await shot(tab, "find-resume-open");
+              await tab.keyboard.press("Escape");
+            } else {
+              await back.click();
+            }
+            await tab.waitForURL(originUrl);
+            await record.waitFor({ state: "detached" });
+            assert.equal(await input.inputValue(), "oraya");
+            assert.ok(await input.evaluate(el => document.activeElement === el));
+          }
+          // A row has both a profile link and three evidence buttons. Moving down must keep the same column.
+          await input.fill("reply");
+          await finder.getByRole("link", { name: /Reply Passed/ }).waitFor();
+          await input.press("ArrowDown");
+          await tab.keyboard.press("ArrowRight");
+          await tab.keyboard.press("ArrowDown");
+          await finder.getByRole("button", { name: "Résumé for Reply Low" }).and(tab.locator(":focus")).waitFor();
+          await tab.keyboard.press("ArrowUp");
+          await tab.keyboard.press("ArrowRight");
+          await tab.keyboard.press("ArrowRight");
+          await tab.keyboard.press("Enter");
+          const scored = tab.getByRole("region", { name: "Candidate Reply Passed", exact: true });
+          await scored.getByText("Clear explanations.", { exact: true }).waitFor();
+          assert.equal(tab.url(), origin + "/hiring/candidates/r1?from=capacity&section=mock");
+          await scored.getByRole("button", { name: "Paper test" }).click();
+          await scored.getByRole("link", { name: "Marked paper" }).waitFor();
+          assert.equal(tab.url(), origin + "/hiring/candidates/r1?from=capacity&section=paper");
+          await tab.goBack();
+          await tab.waitForURL(originUrl);
+          assert.equal(await input.inputValue(), "reply");
+          assert.deepEqual(await tab.evaluate(() => window.posted), []);
+        } finally {
+          await tab.close();
+        }
+      }
     } finally {
       await wk.close();
     }
@@ -1401,13 +1445,20 @@ try {
   });
   await check("a tab change keeps the table search, the open candidate, the Paper test search and the staged rejection", async () => {
     const tab = await context.newPage();
-    const go = (view) => tab.evaluate((view) => window.history.pushState(null, "", `?view=${view}`), view);
+    const go = (view) => tab.evaluate((view) => window.history.pushState(null, "", `/hiring?view=${view}`), view);
     try {
       await tab.goto(origin + "/hiring?view=overview&visits=1");
-      await tab.locator("#hiring-candidate-search").fill("Sample Kim");
-      await tab.locator("#candidate-table").getByRole("button", { name: "Sample Kim", exact: true }).click();
-      await tab.getByLabel("Candidate Sample Kim", { exact: true }).waitFor();
       await tab.getByLabel("Bangkok weeks").selectOption("earlier");
+      await tab.locator("#hiring-candidate-search").fill("Sample Kim");
+      const kim = tab.locator("#candidate-table").getByRole("button", { name: "Sample Kim", exact: true });
+      const record = tab.getByRole("region", { name: "Candidate Sample Kim", exact: true });
+      await kim.click();
+      await record.waitFor();
+      assert.equal(tab.url(), origin + "/hiring/candidates/k?from=overview");
+      await tab.goBack();
+      await kim.and(tab.locator(":focus")).waitFor();
+      await tab.goForward();
+      await record.waitFor();
       await go("assessment");
       // A visit opened from the list: after the round trip, Escape closes it and focus returns to its row.
       const visitRow = tab.locator("li[data-visit-key]").first();
@@ -1429,15 +1480,18 @@ try {
       await tab.getByRole("button", { name: "← Reject" }).first().click();
       await tab.getByRole("button", { name: "Confirm 1 rejection" }).waitFor();
       await go("overview");
-      await tab.getByLabel("Candidate Sample Kim", { exact: true }).waitFor();
+      await kim.waitFor();
       assert.equal(await tab.locator("#hiring-candidate-search").inputValue(), "Sample Kim");
       await go("assessment");
       assert.equal(await lookup.inputValue(), "ORAYA@");
       await go("calls");
       await tab.getByRole("button", { name: "Confirm 1 rejection" }).waitFor();
-      // Close after the round trip returns focus to the candidate's row, now a new element.
+      // After the round trip, Back returns focus to the candidate's row, now a new element.
       await go("overview");
-      await tab.getByLabel("Candidate Sample Kim", { exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+      await kim.click();
+      await record.waitFor();
+      await tab.getByRole("button", { name: "Back to Overview" }).click();
+      await kim.and(tab.locator(":focus")).waitFor();
       assert.equal(await tab.evaluate(() => document.activeElement?.closest("tr")?.dataset.candidateId && document.activeElement.textContent), "Sample Kim");
       assert.deepEqual(await tab.evaluate(() => window.posted), []);
     } finally {
@@ -3191,6 +3245,7 @@ try {
         await first().waitFor();
         await tab.getByText("Await form", { exact: true }).waitFor();
       };
+      const releaseTemplates = () => tab.evaluate(() => window.dispatchEvent(new Event("release-templates")));
       const assertTaskFont = async (label) => {
         await label.waitFor();
         assert.ok(await label.evaluate((note) => parseFloat(getComputedStyle(note).fontSize) >= (innerWidth < 720 ? 16 : 14)),
@@ -3292,8 +3347,10 @@ try {
 
         await open("templates=retry");
         await assertTaskFont(hana.getByText("Checking template…", { exact: true }));
+        await releaseTemplates();
         await retry.click();
         await assertTaskFont(hana.getByText("Loading templates…", { exact: true }));
+        await releaseTemplates();
         await assertTaskFont(hana.getByRole("status").getByText("Templates loaded."));
         await hana.getByRole("button", { name: "Print contract" }).and(tab.locator(":focus")).waitFor();
 
@@ -3301,8 +3358,10 @@ try {
         await summary.click();
         const loadingPanel = tab.locator("details").filter({ has: summary });
         await assertTaskFont(loadingPanel.getByText("Loading templates…", { exact: true }));
+        await releaseTemplates();
         await panelRetry.press("Enter");
         await assertTaskFont(loadingPanel.getByText("Loading templates…", { exact: true }));
+        await releaseTemplates();
         await tab.getByRole("heading", { name: "Full-time tutor contract" }).waitFor();
         await summary.and(tab.locator(":focus")).waitFor();
 
@@ -3939,7 +3998,7 @@ try {
         await review(expected[0]).click();
         await reason().fill("Ready for the paper test");
         await stop.press("Enter");
-        assert.equal(await dialog.getByRole("alert").innerText(), "Hiring could not complete this request. Check setup and try again.");
+        assert.equal(await dialog.getByRole("alert").filter({ hasText: "Hiring could not complete" }).innerText(), "Hiring could not complete this request. Check setup and try again.");
 
         await open("&act=refuse");
         await review(expected[0]).click();

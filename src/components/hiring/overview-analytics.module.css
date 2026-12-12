@@ -43,8 +43,9 @@
 
 /* Pulse */
 .pulse { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 2px 0; }
-.total { color: var(--muted); }
-.total b { margin-right: 4px; font-weight: 650; font-size: 30px; color: var(--ink); }
+.total { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; color: var(--muted); }
+.total .method { margin-left: auto; }
+.total > b { margin-right: 2px; font-weight: 650; font-size: 22px; color: var(--ink); }
 .board .stat { display: grid; grid-template-columns: auto auto; align-items: baseline; justify-content: start; column-gap: 4px; min-width: 112px; padding: 4px 8px; border-radius: 8px; text-align: left; }
 .board .stat:hover { background: var(--tint); }
 .statLabel { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
@@ -141,7 +142,11 @@
 .board .callout { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
 .callout i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; }
 .callout b { font-variant-numeric: tabular-nums; }
-.basis { margin: -2px 0 6px; color: var(--muted); font-size: 11px; }
+.basis { margin: 0 0 4px; color: var(--support); font-size: 13px; }
+.method { margin: 4px 0; color: var(--muted); }
+.method summary, .plotValues summary { width: fit-content; min-height: 32px; padding: 6px 0; color: var(--accent-text); font-weight: 550; cursor: pointer; }
+.method p { margin: 0 0 8px; max-width: 74ch; line-height: 1.5; }
+.method b { color: var(--ink); }
 .note { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
 .flowHead, .flowRow { display: contents; }
 .flowHead > span { color: var(--muted); font-size: 11px; }
@@ -190,7 +195,6 @@ i.g_idle { background: var(--c-idle); }
 .gemGroup li { display: grid; grid-template-columns: minmax(0, 1fr); font-size: 12px; }
 .gemGroup li .dim { font-size: 11px; overflow-wrap: anywhere; }
 .plotValues { margin-top: 6px; }
-.plotValues summary { cursor: pointer; }
 .plotValues ul { display: grid; gap: 5px; max-height: 18rem; margin: 4px 0 0; padding: 0 3px; overflow: auto; list-style: none; }
 .plotValues li { display: grid; font-size: 12px; overflow-wrap: anywhere; }
 
@@ -207,7 +211,8 @@ i.g_idle { background: var(--c-idle); }
   .emails { order: 3; }
   .flow { order: 4; }
   .gems { order: 5; }
-  .status { margin-left: 0; }
+  .status, .total .method { margin-left: 0; }
+  .method summary, .plotValues summary { min-height: 44px; padding: 12px 0; }
   .gemGrid { grid-template-columns: minmax(0, 1fr); }
   .dayStrip { grid-template-columns: repeat(auto-fit, minmax(40px, 1fr)); }
   .mailList li { grid-template-areas: "dot name name" ". when when" ". why why"; }

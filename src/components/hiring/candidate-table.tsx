@@ -1,15 +1,18 @@
 "use client";
 
 import { memo, useDeferredValue, useEffect, useMemo, useRef } from "react";
-import { FileText, ListFilter } from "lucide-react";
+import { ArrowUpDown, FileText, ListFilter } from "lucide-react";
 import { useKeptState } from "./kept-state";
 import { STUCK_RULES, type FunnelReport } from "@/lib/hiring/funnel";
 import { ACTIVE_STAGES, CRITERIA, RESULTS, STAGE_LABELS } from "@/lib/hiring/insights";
 import { SUBJECTS, type HiringConfig, type Stage } from "@/lib/hiring/model";
+import { preScreenFinalScore } from "@/lib/hiring/prescreen-view";
 import { preScreenNote, visitText, type CandidateExtras } from "@/lib/hiring/status";
 import { NO_FILTER, type CandidateFilter, type HiringCandidate, type PreScreenFilter } from "./dashboard";
+import { NEXT } from "./overview-priorities";
 import { CRITERION_LABELS, PILL_CLASS, RESULT_CLASS, RESULT_LABELS, type Insights } from "./pipeline-charts";
 import css from "./dashboard.module.css";
+import list from "./candidate-table.module.css";
 
 type SortKey = "name" | "stage" | "score" | "updated" | "days";
 const STAGE_ORDER = [...ACTIVE_STAGES, "no_reply", "no_booking", "soft_rejected", "hired", "rejected", "stopped"] as Stage[];
@@ -34,8 +37,7 @@ const SORT_OPTIONS: [SortKey, boolean, string][] = [
 ];
 
 const PRE_SCREEN_FILTERS: PreScreenFilter[] = ["all", "Queued", "Sent", "Replied", "No reply", "Visit booked"];
-// The Sent button covers Sent and Reminded; the pill still tells them apart.
-// The Queued button also covers a reply in the onsite queue, whose pill stays Replied.
+// Sent includes reminders. Queued also includes a reply in the onsite queue.
 const matchesPreScreen = (extra: CandidateExtras | undefined, value: PreScreenFilter) =>
   value === "all" ||
   (value === "Visit booked"
@@ -77,6 +79,7 @@ type RowProps = {
   step: FunnelReport["byCandidate"][string] | undefined;
   hold: { short: string; long: string[] } | undefined;
   timing: string | undefined;
+  subject: CandidateFilter["subject"];
   isReady: boolean;
   clash: boolean;
   isSelected: boolean;
@@ -87,8 +90,13 @@ type RowProps = {
 };
 
 /** One row. Memoised, so opening a candidate or typing a search redraws only the rows that change. */
-const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, timing, isReady, clash, isSelected, threshold, weights, onSelect, onOpenResume }: RowProps) {
+const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, timing, subject, isReady, clash, isSelected, threshold, weights, onSelect, onOpenResume }: RowProps) {
   const rule = step && STUCK_RULES.find((r) => r.key === step.stageKey);
+  const preScore = preScreenFinalScore(c);
+  const task = c.stage === "onsite_booked" ? (extra?.visitAhead ? "Await visit" : extra?.visit ? "Review results" : "Check date")
+    : c.stage === "new" && hold && !isReady ? "Review hold"
+    : c.stage === "pre_screen" && extra?.pre.status === "Replied" ? (extra.onsiteQueued ? "Await invitation" : "Review reply")
+    : c.stage === "hired" ? "Offer and onboarding" : NEXT[rule?.key ?? c.stage];
   const initials = c.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase();
   const holdNote = hold && <span className={css.holdNote} title={hold.long.join(" ")}>{hold.short}</span>;
   const flags = [
@@ -99,20 +107,20 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
   return (
     <tr aria-rowindex={index} data-candidate-id={c.id} data-selected={isSelected ? "" : undefined} onClick={() => onSelect(c.id)}>
       <td className={css.candidateCell}>
-        <div className={css.identity}>
+        <div className={list.identity}>
           <span className={css.initials} data-color={c.id.charCodeAt(c.id.length - 1) % 5} aria-hidden="true">{initials}</span>
           <div>
-            <button type="button" className={css.nameButton} onClick={(e) => {
+            <button type="button" className={list.name} title={c.email || undefined} onClick={(e) => {
               e.stopPropagation();
               onSelect(c.id);
             }}>{c.name}</button>
-            <span className={css.email}>{c.email || "Email needs review"}</span>
+            <span className={list.email}>{c.email || "Email needs review"}</span>
             {timing && <small className={css.timingEvidence}>{timing}</small>}
           </div>
         </div>
       </td>
       <td data-label="Stage">
-        <span className={css.stageName} data-stage={c.stage}>{STAGE_LABELS[c.stage]}</span>
+        <span className={list.stageName} data-stage={c.stage}>{STAGE_LABELS[c.stage]}</span>
         {isReady && <span className={css.readyWord}>Ready</span>}
         {step?.stuck && !step.importDateOnly && (
           <span className={css.clashWord} title={`Over the ${rule?.days}-day rule for ${rule?.label}. ${rule?.why ?? ""}`}>
@@ -124,16 +132,20 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
             Visit clash
           </span>
         )}
-        {extra && <span title="Pre-screen" className={`${css.pill} ${css.stagePill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>}
-        {holdNote}
+        <span className={list.brief}>
+          {extra && extra.pre.status !== "Not sent" && extra.pre.status !== STAGE_LABELS[c.stage] && (
+            <span className={list.preStatus} data-status={extra.pre.status} title="Pre-screen">{extra.pre.status}</span>
+          )}
+          {hold?.short !== STAGE_LABELS[c.stage] && holdNote}
+        </span>
       </td>
       <td data-label="Score">
         {c.profileScore === null ? (
           <span className={css.mutedCell}>Not scored</span>
         ) : (
-          <span className={css.scoreCell}>
+          <span className={list.score}>
             <span className={css.num}>{Math.round(c.profileScore * 10) / 10}</span>
-            <span className={css.scoreTrack} aria-hidden="true">
+            <span className={`${css.scoreTrack} ${list.extraField}`} aria-hidden="true">
               <span
                 className={c.profileScore >= threshold ? css.barPass : css.barBelow}
                 style={{ width: `${c.profileScore}%` }}
@@ -143,28 +155,39 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           </span>
         )}
       </td>
-      <td data-label="Subjects">{c.subjects.join(", ") || <span className={css.mutedCell}>–</span>}</td>
-      <td data-label="Next action" className={css.nextAction}>
-        {rule?.next ?? <span className={css.mutedCell}>–</span>}
-        {rule && <span className={css.pillNote}>Owner · <span>{rule.owner}</span></span>}
+      <td data-label="Subjects">
+        {c.subjects.length > 2 ? (
+          <>
+            <span className={list.brief} title={c.subjects.join(", ")}>{subject ?? c.subjects[0]} <span className={css.mutedCell}>+{c.subjects.length - 1}</span></span>
+            <span className={list.extraField}>{c.subjects.join(", ")}</span>
+          </>
+        ) : c.subjects.join(", ") || "–"}
       </td>
-      <td data-label="Days in stage">
+      <td data-label="Next action" data-empty={!task || undefined} className={list.nextAction}>
+        <span className={list.brief} title={rule?.next}>{task ?? "–"}</span>
+        <span className={list.extraField}>
+          {rule?.next ?? "–"}
+          {rule && <span className={css.pillNote}>Owner · <span>{rule.owner}</span></span>}
+        </span>
+      </td>
+      <td data-label="Days in stage" className={list.duration}>
         {step && !step.importDateOnly
-          ? <span className={css.days} data-late={step.stuck || undefined}>{Math.round(step.daysInStage * 10) / 10} d</span>
+          ? <span className={list.days} data-late={step.stuck || undefined}>{Math.round(step.daysInStage * 10) / 10} d</span>
           : <span className={css.mutedCell}>Unknown</span>}
       </td>
-      <td className={css.resumeCell}>
+      <td className={list.resumeCell}>
         <button
           type="button"
           className={css.inlineLink}
+          title={`Résumé for ${c.name}`}
           aria-label={`Résumé for ${c.name}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenResume(c.id);
           }}
-        ><FileText size={15} aria-hidden />Résumé</button>
+        ><FileText size={17} aria-hidden /><span>Résumé</span></button>
       </td>
-      <td className={css.extraField} data-label="Pre-screen">
+      <td className={list.extraField} data-label="Pre-screen">
         {extra && (
           <>
             <span className={`${css.pill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>
@@ -173,17 +196,18 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
         )}
         {holdNote}
       </td>
-      <td className={css.extraField} data-label="Pre-screen score">
-        {c.preScreenScore === null ? (
+      <td className={list.extraField} data-label="Pre-screen score">
+        {preScore === null ? (
           <span className={css.mutedCell}>–</span>
         ) : (
-          <span className={css.num}>{Math.round(c.preScreenScore * 10) / 10}</span>
+          <span className={css.num}>{Math.round(preScore * 10) / 10}</span>
         )}
+        {c.preScreenOverride && <span className={list.override}>Staff override · original {c.preScreenScore ?? "–"}</span>}
       </td>
-      <td className={css.extraField} data-label="Visit">
+      <td className={list.extraField} data-label="Visit">
         {extra?.visit ? visitText(extra.visit) : "–"}
       </td>
-      <td className={css.extraField} data-label="Evidence">
+      <td className={list.extraField} data-label="Evidence">
         {c.profileAssessment ? (
           <span className={css.dots}>
             {CRITERIA.map((id) => {
@@ -204,7 +228,7 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           <span className={css.mutedCell}>–</span>
         )}
       </td>
-      <td className={css.extraField} data-label="University">
+      <td className={list.extraField} data-label="University">
         {c.universityAssessment ? (
           <>
             {c.universityAssessment.name ?? "Not confirmed"}
@@ -216,8 +240,8 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           <span className={css.mutedCell}>–</span>
         )}
       </td>
-      <td className={css.extraField} data-label="Flags">{flags.join(", ") || "–"}</td>
-      <td className={css.extraField} data-label="Updated">{shortDate(c.updatedAt)}</td>
+      <td className={list.extraField} data-label="Flags">{flags.join(", ") || "–"}</td>
+      <td className={list.extraField} data-label="Updated">{shortDate(c.updatedAt)}</td>
     </tr>
   );
 });
@@ -254,7 +278,7 @@ export function CandidateTable({
   onReturnFromFinding?: () => void;
   selected: string | null;
   onSelect: (id: string) => void;
-  /** Opens the panel with the résumé viewer open. */
+  /** Opens the candidate record at the résumé. */
   onOpenResume?: (id: string) => void;
   /** The funnel the dashboard built once from this data: each row's days in stage and stuck mark, by the board's rules. */
   funnel?: FunnelReport;
@@ -331,7 +355,7 @@ export function CandidateTable({
   }, [shape, setDrawn]);
 
   const stages: [CandidateFilter["stage"], string, number][] = [
-    ["all", "All", insights.total],
+    ["all", "All stages", insights.total],
     ["ready", "Ready", insights.ready],
     // No reply and No booking are stages too, so they filter like the rest.
     ...STAGE_ORDER.filter((s) => s !== "stopped").map((s): [Stage, string, number] => [s, STAGE_LABELS[s], insights.byStage[s]]),
@@ -346,48 +370,63 @@ export function CandidateTable({
   const isFiltered = filter.stage !== "all" || filter.bucket !== null || !!filter.subject || filter.prescreen !== "all" || !!filter.ids || !!query;
 
   return (
-    <section id="candidate-table" className={`${css.tableSection} ${css.directory}`} aria-label="Candidates" data-all-fields={allFields || undefined}>
-      <div className={css.directoryHeader}>
-        <h2>Candidates <span>({rows.length})</span></h2>
-        <label className={css.listSearch}>
+    <section id="candidate-table" className={list.directory} aria-label="Candidates" data-all-fields={allFields || undefined}
+      data-search={!!query || undefined} data-sort={sort.key} data-prescreen={filter.prescreen}>
+      <div className={list.header}>
+        <h2>Candidates</h2>
+        <div id="hiring-candidate-results" tabIndex={-1} className={list.results}>
+          <span role="status">{rows.length} shown · {rows.filter(isActive).length} of {activeTotal} active</span>
+          {filter.bucket !== null && <span>Score {filter.bucket}–{filter.bucket === 90 ? 100 : filter.bucket + 9}</span>}
+          {filter.ids && <span>{filter.label ?? "Stuck"} ({filter.ids.length})</span>}
+          {isFiltered && (
+            <button type="button" className={css.inlineLink} onClick={onReturnFromFinding ?? (() => {
+              setFilter(NO_FILTER);
+              updateTools({ ...tools, query: "" });
+            })}>
+              {onReturnFromFinding ? "Back to previous results" : "Clear filters"}
+            </button>
+          )}
+        </div>
+        <label className={list.moreFields}>
+          <input type="checkbox" checked={allFields} onChange={e => setAllFields(e.target.checked)} />
+          All fields
+        </label>
+      </div>
+      <div className={list.controls}>
+        <label className={list.search}>
           <ListFilter size={16} aria-hidden />
           <input
             type="search"
             id="hiring-candidate-search"
-            placeholder="Name, email, stage"
+            placeholder="Name, email or stage"
             aria-label="Search candidates"
             value={query}
             onChange={(e) => updateTools({ ...tools, query: e.target.value })}
           />
         </label>
-        <label className={css.moreFields}>
-          <input type="checkbox" checked={allFields} onChange={e => setAllFields(e.target.checked)} />
-          All fields
-        </label>
-      </div>
-      <div className={css.directoryFilters}>
-        <label>Stage
-          <select aria-label="Filter by stage" value={filter.stage}
+        <label>
+          <select aria-label="Filter by stage" data-active={filter.stage !== "all" || undefined} value={filter.stage}
             onChange={e => setFilter({ ...filter, stage: e.target.value as CandidateFilter["stage"] })}>
-            {stages.map(([value, label, count]) => <option key={value} value={value}>{label} ({count})</option>)}
+            {stages.map(([value, label, count]) => <option key={value} value={value}>{value === "all" ? label : `${label} (${count})`}</option>)}
           </select>
         </label>
-        <label>Subject
-          <select aria-label="Subject" value={filter.subject ?? ""}
+        <label>
+          <select aria-label="Subject" data-active={!!filter.subject || undefined} value={filter.subject ?? ""}
             onChange={e => setFilter({ ...filter, subject: (e.target.value || null) as CandidateFilter["subject"] })}>
             <option value="">All subjects</option>
             {SUBJECTS.map(subject => <option key={subject}>{subject}</option>)}
           </select>
         </label>
-        <label>Pre-screen
-          <select aria-label="Filter by pre-screen status" value={filter.prescreen}
+        <label>
+          <select aria-label="Filter by pre-screen status" data-active={filter.prescreen !== "all" || undefined} value={filter.prescreen}
             onChange={e => setFilter({ ...filter, prescreen: e.target.value as PreScreenFilter })}>
             {PRE_SCREEN_FILTERS.map((value, i) => (
-              <option key={value} value={value}>{value === "all" ? "All" : value} ({preCounts[i]})</option>
+              <option key={value} value={value}>{value === "all" ? "Pre-screen status" : `${value} (${preCounts[i]})`}</option>
             ))}
           </select>
         </label>
-        <label>Sort
+        <label className={list.sort}>
+          <ArrowUpDown size={15} aria-hidden />
           <select aria-label="Sort" value={SORT_OPTIONS.findIndex(([key, descending]) => key === sort.key && descending === sort.descending)}
             onChange={e => {
               const [key, descending] = SORT_OPTIONS[e.target.selectedIndex];
@@ -397,32 +436,13 @@ export function CandidateTable({
           </select>
         </label>
       </div>
-      <p id="hiring-candidate-results" tabIndex={-1} className={css.activeFilters}>
-        <span role="status">{rows.length} shown · {rows.filter(isActive).length} of {activeTotal} active candidates</span>
-        {funnel?.capped && <span>This list covers the {candidates.length.toLocaleString("en-GB")} most recently updated candidates. Use Find résumé for older records.</span>}
-        {isFiltered && (
-          <>
-            {filter.stage !== "all" && ` · ${filter.stage === "ready" ? "Ready" : STAGE_LABELS[filter.stage]}`}
-            {filter.bucket !== null && ` · Score ${filter.bucket}–${filter.bucket === 90 ? 100 : filter.bucket + 9}`}
-            {filter.subject && ` · ${filter.subject}`}
-            {subjectSupply && <span>{subjectSupply.candidates} in subject supply before table filters. Supply excludes Stopped, Hired and Rejected. The active subtotal also excludes No reply, No booking and Soft rejected.</span>}
-            {filter.ids && ` · ${filter.label ?? "Stuck"} (${filter.ids.length})`}
-            {filter.prescreen !== "all" && ` · ${filter.prescreen === "Visit booked" ? "Visit booked" : `Pre-screen ${filter.prescreen.toLowerCase()}`}`}
-            <button
-              type="button"
-              className={css.inlineLink}
-              onClick={onReturnFromFinding ?? (() => {
-                setFilter(NO_FILTER);
-                updateTools({ ...tools, query: "" });
-              })}
-            >
-              {onReturnFromFinding ? "Back to previous results" : "Clear filters"}
-            </button>
-          </>
-        )}
-      </p>
-      <div ref={scroller} className={css.tableScroll} role="region" aria-label="Candidate list" tabIndex={0}>
-        <table className={css.table} aria-rowcount={rows.length + 1}>
+      {funnel?.capped && <p className={list.note}>Latest {candidates.length.toLocaleString("en-GB")} records. Use Find a candidate for older records.</p>}
+      {subjectSupply && <details className={list.note}>
+        <summary>{subjectSupply.candidates} in subject supply before filters</summary>
+        Supply excludes Stopped, Hired and Rejected. The active count also excludes No reply, No booking and Soft rejected.
+      </details>}
+      <div ref={scroller} className={list.scroll} role="region" aria-label="Candidate list" tabIndex={0}>
+        <table className={list.table} aria-rowcount={rows.length + 1}>
           <thead>
             <tr aria-rowindex={1}>
               {COLUMNS.map(([key, label]) => (
@@ -446,26 +466,26 @@ export function CandidateTable({
               ))}
               <th>Subjects</th>
               <th>Next action</th>
-              <th aria-sort={sort.key === "days" ? (sort.descending ? "descending" : "ascending") : "none"}>
+              <th className={list.duration} aria-sort={sort.key === "days" ? (sort.descending ? "descending" : "ascending") : "none"}>
                 <button type="button" onClick={() => updateSort({ key: "days", descending: sort.key === "days" ? !sort.descending : true })}>
                   Days<span className="sr-only"> in stage</span>
                   <span aria-hidden="true">{sort.key === "days" ? (sort.descending ? " ↓" : " ↑") : ""}</span>
                 </button>
               </th>
-              <th>File</th>
-              <th className={css.extraField}>Pre-screen</th>
-              <th className={css.extraField}>Pre-screen score</th>
-              <th className={css.extraField}>Visit</th>
-              <th className={css.extraField} title="Degree, Subject, Curriculum, Teaching, English">
+              <th className={list.fileHeading}>Résumé</th>
+              <th className={list.extraField}>Pre-screen</th>
+              <th className={list.extraField}>Pre-screen score</th>
+              <th className={list.extraField}>Visit</th>
+              <th className={list.extraField} title="Degree, Subject, Curriculum, Teaching, English">
                 <span className={css.evidenceHead}>
                   {CRITERIA.map((id) => (
                     <abbr key={id} title={CRITERION_LABELS[id]}>{CRITERION_LABELS[id][0]}</abbr>
                   ))}
                 </span>
               </th>
-              <th className={css.extraField}>University</th>
-              <th className={css.extraField}>Flags</th>
-              <th className={css.extraField} aria-sort={sort.key === "updated" ? (sort.descending ? "descending" : "ascending") : "none"}>
+              <th className={list.extraField}>University</th>
+              <th className={list.extraField}>Flags</th>
+              <th className={list.extraField} aria-sort={sort.key === "updated" ? (sort.descending ? "descending" : "ascending") : "none"}>
                 <button
                   type="button"
                   onClick={() => updateSort({ key: "updated", descending: sort.key === "updated" ? !sort.descending : true })}
@@ -479,7 +499,7 @@ export function CandidateTable({
           <tbody>
             {rows.slice(0, drawn).map((c, i) => (
               <CandidateRow key={c.id} index={i + 2} c={c} extra={extras.get(c.id)} step={pipeline[c.id]} hold={holds.get(c.id)}
-                timing={filter.timingEvidence?.[c.id]} isReady={ready.has(c.id)} clash={clashes.has(c.id)}
+                timing={filter.timingEvidence?.[c.id]} subject={filter.subject} isReady={ready.has(c.id)} clash={clashes.has(c.id)}
                 isSelected={selected === c.id} threshold={threshold} weights={weights} onSelect={onSelect} onOpenResume={onOpenResume} />
             ))}
             {hasMore && <tr ref={more} data-more-rows=""><td colSpan={14}>

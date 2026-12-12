@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { ChevronDown } from "lucide-react";
+import { CalendarOff, ChevronDown, ClockAlert } from "lucide-react";
 import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { BUSY_BLOCKS, type CapacityReport, type HiringNeed } from "@/lib/hiring/capacity";
@@ -52,22 +52,23 @@ export function currentStageRows(data: HiringData, report: FunnelReport, now: Da
  *  The full name stays in the button's accessible name and the evidence dialog. */
 function shortName(name: string): { main: string; old?: boolean } {
   if (name.endsWith(" (old flow)")) return { main: name.slice(0, -" (old flow)".length), old: true };
-  if (name === "Onsite booked · date unknown") return { main: "Visit undated" };
+  if (name === "Onsite booked · date unknown") return { main: "Visit date?" };
+  if (name === "Visit ahead") return { main: "Visit booked" };
   if (name === "Onsite invited") return { main: "Visit invited" };
   if (name === "Mock teaching invited") return { main: "Mock invited" };
   if (name.startsWith("New, ")) return { main: name.endsWith("booked") ? "Call booked" : "Call invited", old: true };
   return { main: name };
 }
 /** The next step of each stage in 3 words or fewer; the full rule (STUCK_RULES `next`) stays in the table's Next action. */
-const NEXT: Record<string, string> = {
-  new: "Queue sends", review: "Read record", pre_screen: "Await form", onsite_invited: "Await booking", mock_invited: "Check invite",
+export const NEXT: Record<string, string> = {
+  new: "In queue", review: "Review profile", pre_screen: "Await reply", onsite_invited: "Await booking", mock_invited: "Check invite",
   paper_invited: "Invite or stop", paper_booked: "Invite or stop", paper_passed: "Hire or reject", mock_booked: "Hire or reject",
 };
 const nextStep = (s: { key: string; name: string }) => s.name === "Visit ahead" ? "Await visit" : s.name === "Decision due" ? "Mark, decide"
   : s.key === "onsite_booked" ? "Check date" : NEXT[s.key] ?? NEXT[s.key.split(" ")[0]] ?? "–";
 
 /** Band thickness, in % of the river: the square root of the open count, with a 3% floor so a stage of 1 is still a
- *  line (the chart says "√ + floor"). A stage of 3 stays about a third of a stage of 25, as the square roots are. */
+ *  line. A stage of 3 stays about a third of a stage of 25, as the square roots are. */
 export const bandSize = (n: number, max: number) => Math.max(3, 78 * Math.sqrt(n / max));
 
 /** A stage has its exact scaled thickness at the centre of its column. The curves join neighbouring columns.
@@ -204,14 +205,14 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
   const waiting = lit ? [...lit.ids].sort((a, b) => (report.byCandidate[b].importDateOnly ? -1 : report.byCandidate[b].daysInStage)
     - (report.byCandidate[a].importDateOnly ? -1 : report.byCandidate[a].daysInStage)) : [];
   const days = (id: string) => report.byCandidate[id].importDateOnly ? "–" : `${roundTo(report.byCandidate[id].daysInStage, 1)}d`;
-  const old = ordered.some(s => shortName(s.name).old);
   const warning = workerWarning(data.config.enabled, data.workerAt, now);
-  const clashCount = new Set(data.visitClashes.candidateIds).size;
-  const litBlock = lit && <div className={css.lit} aria-live="polite">
-    <div className={css.litHead}>
-      <h3 className={css.litName}>{lit.name} · Longest waits</h3>
-      {lit.limit !== null && <p className={css.figure}><b className={lit.overdue.length ? css.lateNum : undefined}>{lit.overdue.length}</b><span>{`> ${lit.limit}d`}</span></p>}
-      <p className={css.figure}><b>{lit.median === null ? "–" : `${lit.median}d`}</b><span>median</span></p>
+  const clashCount = data.visitClashes.bookingIds?.length || new Set(data.visitClashes.candidateIds).size;
+  const litBlock = expanded && lit && <div className={css.lit} aria-live="polite">
+    <div id="ov-waits" className={css.litHead}>
+      <h3 className={css.litName}>{lit.name}</h3>
+      <p className={css.figure}>{lit.limit === null ? "No wait limit" :
+        <><b className={lit.overdue.length ? css.lateNum : undefined}>{lit.overdue.length}</b> over {lit.limit} days</>}</p>
+      {lit.median !== null && <p className={css.figure}><b>{lit.median}d</b> median</p>}
       <span className={css.tag}>{nextStep(lit)}</span>
       <button type="button" className={css.allButton} onClick={event => onShow(lit.ids, lit.name, event.currentTarget)}>
         Show all {waiting.length} <span aria-hidden>↓</span></button>
@@ -224,20 +225,31 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
       </button></li>)}
     </ul>
   </div>;
+  function showWaits() {
+    setExpanded(true);
+    requestAnimationFrame(() => document.getElementById("ov-waits")?.scrollIntoView({ block: "nearest" }));
+  }
   return <>
   <section className={`${frame} ${css.priorities}`} aria-label="Hiring priorities">
     <div className={css.hero}>
       <header className={css.heroHead}>
-        <h2 id="ov-now">Candidate pipeline</h2>
-        <p className={css.legend}>
-          <span><i className={css.inProgress} aria-hidden />In progress</span>
-          <span><i className={css.late} aria-hidden />Overdue</span>
-          {undated.length > 0 && <span><i className={css.undated} aria-hidden />Undated</span>}
-          {old && <span><i className={css.oldMark} aria-hidden />Old flow</span>}
-        </p>
+        <h2 id="ov-now">Pipeline</h2>
+        <div className={css.totals}>
+          <button type="button" onClick={e => onShow(open, "Open", e.currentTarget)}>{open.length} open</button>
+          <button type="button" className={css.late} onClick={e => onShow(overdue, "Confirmed overdue", e.currentTarget)}>
+            <ClockAlert size={16} aria-hidden />{overdue.length} overdue
+          </button>
+          <button type="button" className={css.undated} onClick={e => onShow(undated, "Undated", e.currentTarget)}>
+            <CalendarOff size={16} aria-hidden />{undated.length} undated
+          </button>
+        </div>
+        <button type="button" className={css.disclosure} aria-expanded={expanded} aria-controls="ov-details"
+          onClick={() => expanded ? setExpanded(false) : showWaits()}>
+          {lit ? "Longest waits" : "Details"} <ChevronDown size={16} aria-hidden />
+        </button>
       </header>
       <div className={css.alerts}>
-        {warning && <span className={css.alertPill} role="note" aria-label={warning} title={warning}><i aria-hidden />Worker {workerAgo(data.workerAt, now)}</span>}
+        {warning && <span className={css.alertPill} role="note" aria-label={warning} title={warning}><i aria-hidden />Automation · {workerAgo(data.workerAt, now)}</span>}
         {!data.config.enabled && <span className={css.alertPill}><i aria-hidden />Automation paused</span>}
         {!data.config.deliveryEnabled && <span className={css.alertPill}><i aria-hidden />Messages paused</span>}
         {(clashCount > 0 || data.visitClashes.stale) && <button type="button" className={css.alertButton} onClick={onPaperTest}
@@ -249,31 +261,20 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
         {ordered.map((s, i) => {
           const { main, old } = shortName(s.name);
           return <li key={s.name} style={{ "--i": i + 1 } as CSSProperties}>
-            <button type="button" className={css.stage} aria-label={label(s)} aria-pressed={s === lit} aria-controls="ov-details"
-              onClick={() => {
-                setLit(s.name);
-                setExpanded(true);
-                requestAnimationFrame(() => document.getElementById("ov-details")?.scrollIntoView({ block: "nearest" }));
-              }}>
-              <span className={css.stageName}>{old && <i className={css.oldMark} aria-hidden />}{main}</span>
+            <button type="button" className={css.stage} title={label(s)} aria-label={label(s)} aria-pressed={s === lit} aria-controls="ov-details"
+              onClick={() => { setLit(s.name); showWaits(); }}>
+              <span className={css.stageName}>{main}{old && <sup aria-hidden>*</sup>}</span>
               <b className={css.num}>{s.ids.length}</b>
-              <span className={css.sub}>
-                {s.limit === null ? "No limit" : s.undated.length < s.ids.length && <>{s.overdue.length} overdue</>}
-                {s.undated.length > 0 && <small>{s.undated.length} undated</small>}
-              </span>
+              {(s.overdue.length > 0 || s.undated.length > 0) && <span className={css.sub}>
+                {s.overdue.length > 0 && <span className={css.late}><ClockAlert size={14} aria-hidden />{s.overdue.length}</span>}
+                {s.undated.length > 0 && <span className={css.undated}><CalendarOff size={14} aria-hidden />{s.undated.length}</span>}
+              </span>}
             </button>
           </li>;
         })}
         <li className={css.flowItem} aria-hidden><PipelineFlow stages={ordered} max={max} /></li>
       </ol> : <p className={css.unavailable}>No open candidates.</p>}
-      <div className={css.totals}>
-        <button type="button" onClick={e => onShow(open, "Open", e.currentTarget)}>{open.length} open</button>
-        <button type="button" onClick={e => onShow(overdue, "Confirmed overdue", e.currentTarget)}>{overdue.length} overdue</button>
-        <button type="button" onClick={e => onShow(undated, "Undated", e.currentTarget)}>{undated.length} undated</button>
-        <button type="button" aria-expanded={expanded} aria-controls="ov-details" onClick={() => setExpanded(!expanded)}>
-          {lit ? "Longest waits" : "Details"} <ChevronDown size={16} aria-hidden />
-        </button>
-      </div>
+      {ordered.some(s => shortName(s.name).old) && <p className={css.old}>* Earlier process</p>}
       <div id="ov-details" hidden={!expanded}>
         {litBlock}
         <div className={css.facts}>
@@ -281,17 +282,16 @@ export function OverviewPriorities({ data, capacity, report, now, stages, frame,
           <span>Threshold <b>{data.config.profileThreshold}</b>/100</span>
           <span>Automation {data.config.enabled ? "on" : "paused"}</span>
           <span>Messages {data.config.deliveryEnabled ? "on" : "paused"}</span>
-          <span>√ + floor</span>
           <NotesPopover><ul>
-            {warning && <li><b>Worker.</b> {warning}</li>}
+            {warning && <li><b>Automation.</b> {warning}</li>}
             {clashCount > 0 && <li><b>Visit clash.</b> {count(clashCount, "booked visit")} now clash{clashCount === 1 ? "es" : ""} with a Wise class, leave or sit-in. The app did not move {clashCount === 1 ? "it" : "them"}: staff must act, in Paper test.</li>}
             <li><b>SEEK ads</b> are listed with their job numbers at the panel foot.</li>
             <li><b>Overdue</b> means the wait since a dated stage event exceeds that stage’s limit. For a booked visit, the clock starts at the visit. An import date cannot establish the wait.</li>
-            <li><b>New and In review</b> have no overdue limit. <b>Undated</b>: no dated stage event, so the wait cannot be confirmed. <b>Median</b> is the middle wait among dated candidates.</li>
-            <li><b>√ + floor</b> means each band grows with the square root of its count. A minimum thickness keeps small groups visible. Counts are exact.</li>
-            <li><b>Old flow</b> marks records from the old tracker that still need a decision.</li>
+            <li><b>New and In review</b> have no wait limit. <b>Undated</b> means there is no dated event to confirm the wait. <b>Median</b> is the middle wait among candidates with a date.</li>
+            <li><b>Pipeline.</b> Blue shows the other open candidates. Amber shows overdue waits. Grey shows missing dates. Band width uses the square root of the count with a minimum width for small groups. Counts are exact.</li>
+            <li><b>Earlier process</b> marks applications from the old tracker that still need a decision.</li>
             <li><b>How need and supply are measured.</b> Need is the Capacity estimate for the next four weeks of busy teaching hours. Applicants list the subject. Booked candidates have a confirmed paper booking for it and are in Onsite booked. The gap is need minus booked, down to zero. A booking still requires assessment. Subjects can overlap. A stale or unmeasured need is unknown.</li>
-            <li><b>Evidence in profiles.</b> Each share divides “Met” results by all recorded results for that criterion, over the loaded profiles. <b>Subject supply</b> counts candidates who list the subject in every stage except Stopped, Hired and Rejected (it includes No reply, No booking and Soft rejected); Paper passed counts those with a recorded pass in the subject. Selecting a subject shows its records under the current table filters.</li>
+            <li><b>Evidence in profiles.</b> Each share divides “Met” results by all recorded results for that criterion, over the loaded profiles. <b>Subject supply</b> counts candidates who list the subject in every stage except Stopped, Hired and Rejected. It includes No reply, No booking and Soft rejected. Paper passed counts those with a recorded pass in the subject. Selecting a subject shows its records under the current table filters.</li>
             <li><b>What the invitation comparison measures.</b> Each week counts the initial pre-screen invitations marked sent for loaded candidates, in Bangkok weeks. A bulk import records when a row entered the system, so it cannot establish applications, conversions or waiting times for that week.</li>
           </ul></NotesPopover>
         </div>

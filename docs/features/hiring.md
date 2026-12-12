@@ -2,22 +2,26 @@
 
 Status: visit automation is live with sending off (2 Nov 2026). The three-stage revamp is complete in code on stacked pull requests #246 to #254. Local checks passed. Migrations `0120` and `0121` are applied to production. Merge, deployment, live use and acceptance are separate steps, listed in [Go-live for the revamp](#go-live-for-the-revamp).
 
-The Hiring page has seven tabs. Each opens by address (`/hiring?view=seek`).
+## Find a candidate
 
-- **Overview** (`view=overview`): the analytics board (see *Overview analytics*), the candidate table and the score, evidence and subject charts. The send-limit meters and the worker, delivery and activity panel are on Rules and setup.
-- **Capacity** (`view=capacity`): which subject to hire for first and why, from new students in the last 90 days and tutor hours in the next 4 weeks. See [Capacity](#capacity).
-- **SEEK intake** (`view=seek`): see [Seek intake](#seek-intake).
-- **HR calls** (`view=calls`): see [HR calls](#hr-calls).
-- **Pre-screen form** (`view=prescreen`): see [Pre-screen screen](#pre-screen-screen).
-- **Paper test** (`view=assessment`): see [Mock and paper](#mock-and-paper), including the calendar of heads.
-- **Mock teaching** (`view=mock`): find the assigned tutor’s candidates, open their papers and résumés, and enter the rubric and recommendation.
-- **Final review** (`view=review`): HR adds the call assessment and offer terms. Gift reviews the packet and signs off.
-- **Offer & signing** (`view=offer`): check whether an approved offer email went out and whether the candidate booked a signing.
-- **Hiring tools**: Overview, Capacity, Visit schedule, Rules and setup, and the HR, Admin and Heads staff views.
+Open [Hiring](/hiring). Select **Find a candidate** or press **⌘ K** or **Ctrl K**. Search by name or email. Search includes older applications outside the current list.
 
-The Hiring workspace follows a candidate from a SEEK application through paper grading, mock teaching, final review and contract booking. See [Paper, tutor recommendation and final review](#paper-tutor-recommendation-and-final-review). The one-visit rules below describe the earlier combined visit.
+- Select a name or press Enter to open the full profile at `/hiring/candidates/{candidateId}`. A candidate link requires hiring access.
+- Select **Résumé**, **Paper** or **Mock** beside the name to open that part of the record. Use the up and down arrows to change the candidate. Use the left and right arrows to change the section.
+- **Résumé** shows the original PDF when available. Word files have a download link. Extracted text keeps the existing redactions. See [Résumé files](#résumé-files).
+- **Paper test** shows marked papers, scans and results by level. A head can change the outcome. Check the decision as well as the marks.
+- **Mock teaching** shows the assessment and rubric. **Activity** shows bookings, decisions, messages and offers available to the viewer. The dashboard limits some history.
+- Use **Actions** to record a decision. Use the back arrow to return to the list. Switching sections updates the link without adding a browser history entry for each section. A link opened in a new tab has no saved list filters.
 
-Open a candidate to read the full extracted profile and résumé text. The text is loaded separately from the candidate list and keeps the extraction's personal-detail redactions. Text unavailable in the source is shown as unavailable. The same panel opens the original résumé file (see [Résumé files](#résumé-files)).
+## Hiring workspace
+
+- **Overview** shows the current pipeline. Select a stage to see the longest waits. Select an overdue count to filter the list.
+- **Candidates** opens the directory. Use **All fields** for the full table. **Visit schedule** groups bookings by Bangkok date. **Capacity** compares new demand with tutor hours. See [Capacity](#capacity).
+- **Hiring steps** covers [Pre-screen](#pre-screen-screen), [Paper test](#mock-and-paper), Mock teaching, Final review and Offer & signing. In Mock teaching, full-access staff can open a candidate by name or select a head to open that head’s list.
+- **Reports** opens the current funnel, paper analytics and ATS outcomes. The return link restores the previous view.
+- **More tools** contains Rules and setup and staff views. The earlier [SEEK intake](#seek-intake) and [HR calls](#hr-calls) links still work.
+
+See [Paper, tutor recommendation and final review](#paper-tutor-recommendation-and-final-review). The one-visit rules below describe the earlier combined visit.
 
 The live worker asks for one continuous source passage in each evidence field. If validation fails, it retries twice with the error and the previous answer. Each failed attempt is stored in `hiring_audit` as `assessment-validation-failed`, with the source hash, attempt, error and returned assessment. After three failed attempts, the candidate stays on Review; unsupported evidence never receives a score. The score-only review command retains its own retry controls below.
 
@@ -715,7 +719,7 @@ Where the work stands: local checks passed on the five pull requests. Merge, mig
    - Stop any paused `--watch` worker first. It holds the worker lock, and the pass cannot start while it runs.
    - Run `HIRING_WRITES_ENABLED=true HIRING_BACKFILL_UNTIL=<ISO time> npm run hiring:backfill -- --seek --limit 5`.
    - Check the counts: `read` is 5, `filesStored` is near 5, and `readFailed` is 0.
-   - Check those 5 rows in the Hiring panel. The table row has a **Résumé** button. The panel section **Original résumé** must not say "(no file yet)". A PDF must show in the frame, and a Word file must show **Download**.
+   - Open **Résumé** for each of those 5 candidates. The heading **Original résumé** must not say "(no file yet)". A PDF must show in the frame, and a Word file must show **Download**.
    - Read the real labels on the SEEK page. The pass looks for a button or tab named "Resumé" (one accent, SEEK's spelling) and a button named "Download document". If `read` is 5 but `filesStored` is 0, SEEK may use different labels. Stop and tell Claude.
 8. **Run the full SEEK pass.** Who: Claude runs it after Kevin approves. Use a stop time about 5 hours ahead. Expect 3 to 4 hours. The pass is finished only when the process exits with code 0 **and** the summary says `stoppedEarly: false`. If it stopped early, or the SEEK list changed while it ran, run the same command again. It skips candidates that are already read. Read the summary: `newWorkRightsAnswers` lists how many new answers appeared. Each new answer shows in Rules as not accepted.
 9. **Run the tracker report.** Who: Claude runs `npm run hiring:backfill -- --tracker-report`. The report writes nothing. The `Hiring Automation` tab holds at most 2,000 candidates. If the current number of candidates (654 on 1 November 2026) plus the `sourcing` and `scheduling` counts is over 2,000, stop and tell Kevin. Run `HIRING_WRITES_ENABLED=true npm run hiring:backfill -- --tracker-import` only if Kevin approves the counts. The import refuses to run without that setting.

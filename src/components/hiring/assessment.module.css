@@ -1,13 +1,8 @@
 /* Paper test screen: work queue, week strip and agenda, score badges. Tokens come from .surface in dashboard.module.css. */
 .board { flex: 1; min-height: 0; overflow-y: auto; margin-top: 12px; padding: 4px 24px 32px; container: board / inline-size; }
 .cols { display: grid; align-items: start; gap: 28px; }
-/* Wide: the work list and the arrivals side by side, so neither waits below the other. */
-@container board (min-width: 1100px) {
-  .cols { grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr); }
-  .coming { position: sticky; top: 0; }
-}
 .block { min-width: 0; container-type: inline-size; }
-.blockTitle { margin: 0 0 6px; font-size: 19px; font-weight: 660; line-height: 1.15; letter-spacing: -0.01em; cursor: default; }
+.blockTitle { margin: 0 0 6px; font-size: 19px; font-weight: 680; line-height: 1.15; letter-spacing: -.025em; cursor: default; scroll-margin-top: 12px; }
 summary.blockTitle { cursor: pointer; }
 .lane { margin-top: 14px; }
 .laneTitle { display: flex; list-style: none; align-items: center; gap: 8px; margin: 0; padding: 6px 0; border-bottom: 1px solid var(--stone); color: var(--ink); font-size: 13px; font-weight: 600; }
@@ -26,9 +21,10 @@ details[open] > summary.laneTitle::before { content: "▾"; }
 .assessmentTools { align-items: flex-start; gap: 6px 18px; }
 .lookup { display: grid; flex: 1 1 185px; gap: 6px; max-width: 440px; min-width: 0; }
 .assessmentTools .viewTabs { flex: 0 0 auto; margin-left: auto; }
+.assessmentTools .viewTabs button[aria-pressed="true"] { color: var(--accent-text); border-color: currentColor; font-weight: 650; }
 .searchField { position: relative; width: min(100%, 440px); }
 .searchField svg { position: absolute; inset: 14px auto auto 13px; color: var(--muted); pointer-events: none; }
-.searchField input { width: 100%; min-height: 44px; padding: 6px 12px 6px 39px; font-size: 16px; }
+.searchField input { width: 100%; min-height: 44px; padding: 6px 12px 6px 39px; font-size: 16px; border-color: var(--stone); border-radius: 9px; }
 .matches { width: min(100%, 580px); max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .matches li + li { border-top: 1px solid var(--line); }
 .lookup .match { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 12px; text-align: left; overflow-wrap: anywhere; }
@@ -40,13 +36,9 @@ details[open] > summary.laneTitle::before { content: "▾"; }
 
 .summaryJumps { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: -8px 0 6px; }
 .summaryGrid { display: grid; align-items: start; gap: 16px; }
-@container board (min-width: 840px) {
-  .summaryJumps { display: none; }
-  .summaryGrid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
-}
 .summaryCard { min-width: 0; container-type: inline-size; border: 1px solid var(--line); border-radius: 12px; }
 .summaryHeader { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 12px; min-height: 58px; padding: 6px 14px; border-bottom: 1px solid var(--line); background: var(--tint); border-radius: 11px 11px 0 0; }
-.summaryHeader .blockTitle { margin: 0; scroll-margin-top: 12px; }
+.summaryHeader .blockTitle { margin: 0; }
 .board .summaryLink { display: inline-flex; align-items: center; min-height: 44px; margin: 0; color: var(--accent-text); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .resultFilters { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
 .summaryEmpty { padding: 12px 14px; color: var(--muted); }
@@ -64,6 +56,23 @@ details[open] > summary.laneTitle::before { content: "▾"; }
 .recentResult { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr); align-items: center; gap: 10px; min-height: 58px; }
 .recentResult .badgeTop { display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .workFilters { display: flex; justify-content: flex-end; margin: 12px 0 6px; }
+/* Each column clears only its own cards. The queue follows today's tests
+   without waiting for a long results list, in the original tab order. */
+@container board (min-width: 840px) {
+  .summaryJumps { display: none; }
+  .summaryGrid, .cols { display: contents; }
+  .summaryCard:first-child, .workFilters, .block:not(.coming) {
+    float: left;
+    clear: left;
+    width: calc(54% - 12px);
+  }
+  .summaryCard:last-child, .coming {
+    float: right;
+    clear: right;
+    width: calc(46% - 12px);
+  }
+  .coming { margin-top: 20px; position: sticky; top: 0; }
+}
 
 @container (max-width: 320px) {
   .todayRow { grid-template-columns: 82px minmax(0, 1fr); }
@@ -204,10 +213,15 @@ details[open] > summary.laneTitle::before { content: "▾"; }
 }
 .titleRow { flex-wrap: wrap; }
 .titleRow .blockTitle { white-space: nowrap; }
+@container (min-width: 540px) and (max-width: 900px) {
+  .row[data-lane="scan"] { grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; }
+  .row[data-lane="scan"] .when { grid-column: 2; grid-row: 1; }
+  .row[data-lane="scan"] .action { grid-column: 3; grid-row: 1; }
+}
 
 /* Panel controls get 44px targets too (Close, Replace scan, Wrong subject?, Change marks). */
 .panel :is(button, summary, label[class]) { display: inline-flex; align-items: center; min-height: 44px; }
-.urgent label { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.urgent label { background: var(--ink); color: var(--paper); border-color: var(--ink); border-radius: 9px; }
 .urgent label:hover { background: var(--support); }
 @container (max-width: 480px) { .slot .time { grid-row: span 2; } }
 .setsTag { display: block; color: var(--muted); font-size: 11px; font-weight: 600; }
@@ -222,3 +236,33 @@ details[open] > summary.laneTitle::before { content: "▾"; }
 .key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-right: 10px; }
 .key i { margin-left: 0 !important; }
 .weekWrap { min-width: 0; }
+
+.clashes {
+  margin: 0 clamp(16px, 2vw, 24px) 8px;
+  padding: 8px 14px;
+  border-left: 3px solid var(--warn);
+  border-radius: 6px;
+  color: var(--support);
+  background: color-mix(in srgb, var(--warn) 7%, var(--paper));
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.clashHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 16px; color: var(--warn); }
+.clashes:has(.clashHeader button) { padding-block: 3px; }
+.clashes button { min-height: 44px; color: var(--accent-text); font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.clashes li { display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; border-top: 1px solid var(--stone); padding-block: 4px; }
+.clashes ul { list-style: none; padding: 0; margin-top: 8px; }
+.clashes li span:first-child { font-weight: 560; font-variant-numeric: tabular-nums; color: var(--ink); }
+.calendar > section { background: var(--paper); }
+.calendar button[aria-pressed], .calendar .weekControls button { min-height: 44px; }
+.calendar .weekControls button { background: var(--paper); }
+.hourScale.hourScale { position: sticky; left: 0; z-index: 4; background: var(--paper); }
+.hourScale span { font-size: 12px; }
+@media (max-width: 719px) {
+  .clashHeader { gap: 0 8px; font-size: 13px; }
+  .clashHeader [role="status"] { flex: 1 1 140px; }
+  .clashes li { grid-template-columns: minmax(0, 1fr); padding-block: 8px; }
+  .calendar.calendar { padding-inline: 8px; }
+  .calendar .weekControls { width: 100%; justify-content: space-between; gap: 4px; }
+  .calendar .weekControls button { padding-inline: 8px; }
+}

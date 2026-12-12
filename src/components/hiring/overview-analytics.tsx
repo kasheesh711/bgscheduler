@@ -79,18 +79,21 @@ export function OverviewAnalytics({
     <OverviewPriorities data={data} report={report} now={now} capacity={capacity} stages={stages} frame={css.board}
       onOpen={onOpen} onShow={onShow} onPaperTest={onPaperTest} after={
       <details className={css.moreDetails} open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
-      <summary>Pipeline details, send queues and candidate groups</summary>
+      <summary>Funnel, emails and profiles</summary>
       {/* Drawn when opened, so the closed section holds no nodes. */}
       {more && <div className={css.detailGrid}>
       <Pulse data={data} report={report} stages={stages} now={now} onShow={onShow} />
       <div className={`${css.col} ${css.colA}`}>
       <section className={`${css.card} ${css.stages}`} aria-labelledby="ov-stage-detail">
         <header className={css.head}>
-          <h2 id="ov-stage-detail">Where they are now</h2>
-          <Legend items={[[css.k_ok, "Other candidates"], [css.k_stuck, "Confirmed overdue"]]} />
+          <h2 id="ov-stage-detail">Stages</h2>
+          <Legend items={[[css.k_ok, "Other"], [css.k_stuck, "Overdue"]]} />
         </header>
-        <p className={css.basis}>Median is the middle wait in days among current candidates with a dated stage event and a wait limit. For Decision due, the clock starts at the visit. A dash means there is no measured median.</p>
         <Stages data={data} rows={stages} onShow={onShow} />
+        <details className={css.method}>
+          <summary>How waits are measured</summary>
+          <p>The median is the middle wait in days for candidates with a dated event and a wait limit. For Decision due, the clock starts at the visit. A dash means no measurement.</p>
+        </details>
       </section>
       <section className={`${css.card} ${css.flow}`} aria-labelledby="ov-flow">
         <header className={css.head}>
@@ -103,17 +106,24 @@ export function OverviewAnalytics({
             ))}
           </select>
         </header>
-        {report.capped && (
-          <p className={css.basis}>Counts can be low: the page reads only the most recently updated candidates.</p>
-        )}
+        {report.capped && <p className={css.warn}>Only the latest updates are included. Counts may be low.</p>}
         <p className={css.basis}>
-          First seen from {formatInTimeZone(cohort.from, ZONE, "d MMM yyyy, HH:mm")} up to {formatInTimeZone(cohort.until, ZONE, "d MMM yyyy, HH:mm")} Bangkok time (end excluded).
-          {period ? ` ${cohort.clippedStart || cohort.clippedEnd ? "Partial" : "Complete"} ${period}.` : " The report covers eleven complete Bangkok weeks and the current week through the snapshot."}
-          {cohort.clippedStart && " Coverage starts at the report boundary."}{cohort.clippedEnd && " Coverage ends at the current snapshot."}
+          First seen · {formatInTimeZone(cohort.from, ZONE, "d MMM yyyy, HH:mm")} – {formatInTimeZone(cohort.until, ZONE, "d MMM yyyy, HH:mm")} Bangkok
+          {period && ` · ${cohort.clippedStart || cohort.clippedEnd ? "Partial" : "Complete"} ${period}`}
         </p>
-        <p className={css.basis}>First seen uses the earliest candidate creation or import, pre-screen reply, sent call invitation or sent pre-screen invitation. Steps describe this group at the {formatInTimeZone(now, ZONE, "d MMM yyyy, HH:mm")} Bangkok snapshot. Dated outcomes include events at that instant. Later timestamps are excluded. A future visit can have a recorded booking, but its scheduled start still lies ahead.</p>
-        <p className={css.basis}><strong>Contacted.</strong> {g.documented.contacted} documented by a dated sent call invitation, sent pre-screen invitation or positive HR call review. {g.atLeast.contacted - g.documented.contacted} inferred from a pre-screen reply, a later step or the current status without one of those contact records.</p>
-        <p className={css.basis}>Shares use the preceding step as the denominator. A share is unavailable if either count includes inferred records. A zero next-step count means there is no recorded move to that step. Waiting and left shares describe the open and closed records at the preceding step. Days use completed, dated moves. P90 is the 90th percentile of those durations.</p>
+        <p className={css.basis}>Contacted · {g.documented.contacted} documented · {g.atLeast.contacted - g.documented.contacted} inferred</p>
+        <details className={css.method}>
+          <summary>Dates and counting rules</summary>
+          <p>The end time is excluded.{!period && " The report covers eleven complete Bangkok weeks and this week to date."}
+            {cohort.clippedStart && " Coverage starts at the report boundary."}{cohort.clippedEnd && " Coverage ends at the current snapshot."}</p>
+          <p><b>First seen</b> uses the earliest creation, import, pre-screen reply or sent call or pre-screen invitation.
+            Outcomes include events up to and including {formatInTimeZone(now, ZONE, "d MMM yyyy, HH:mm")} Bangkok time. A booking can precede the visit.</p>
+          <p><b>Documented contact</b> requires a dated sent call or pre-screen invitation or a positive HR call review.
+            Without that record, a reply, a later step or the current status can imply contact.</p>
+          <p>Each share uses the previous step as its denominator. A share is unavailable if either count includes inferred records.
+            Zero means there is no recorded move. Waiting and left refer to open and closed records at the previous step.</p>
+          <p>Days measure completed moves with dates. P90 is the 90th percentile of those durations.</p>
+        </details>
         <Flow g={g} onShow={onShow} />
       </section>
       <section className={`${css.card} ${css.gems}`} aria-labelledby="ov-gems">
@@ -129,7 +139,7 @@ export function OverviewAnalytics({
           <h2 id="ov-mail">
             Next emails
             {paused ? (
-              <span className={css.headline}>0 sending · {emails.length} if resumed</span>
+              <span className={css.headline}>Paused · {emails.length} if resumed</span>
             ) : (
               <b className={css.count}>{emails.length}</b>
             )}
@@ -189,9 +199,15 @@ function Pulse({ data, report, stages, now, onShow }: { data: HiringData; report
   return (
     <div className={css.pulse}>
       <div className={css.total}>
-        <b>{all.length}</b> candidates <span className={css.dim}>· all campaigns: SEEK {campaignNames(data.config.seekJobs)} · Threshold {data.config.profileThreshold}/100{report.capped ? " · latest updated only, counts can be low" : ""}</span>
+        <b>{all.length}</b> candidates · {dateLabel(report.now)}
+        {report.capped && <span className={css.warn}> · Latest updates only. Counts may be low.</span>}
+        <details className={css.method}>
+          <summary>Campaigns and counts</summary>
+          <p>SEEK · {campaignNames(data.config.seekJobs)} · Threshold {data.config.profileThreshold}/100</p>
+          <p>Open and Offer stage use all loaded candidates. Score uses scored candidates. Score left counts open candidates among those who met the threshold.
+            Confirmed overdue uses candidates with a dated event and an active wait limit. {undated} have no date for that limit.</p>
+        </details>
       </div>
-      <p className={css.basis}>Counts use all loaded candidates at {dateLabel(report.now)}. Open and Offer stage use all candidates as the denominator. Score uses scored candidates. Score left counts open candidates out of those who met the threshold. Confirmed overdue uses candidates with a dated event and an active wait limit. {undated} have no dated event for that limit.</p>
       {items.map((item) => (
         <button key={item.label} type="button" className={css.stat} onClick={() => onShow(item.ids, item.label)}>
           <span className={css.statLabel}>{item.label}</span>
@@ -253,30 +269,30 @@ function Flow({ g, onShow }: { g: GroupFunnel; onShow: Show }) {
       <div className={css.callouts}>
         <button type="button" className={css.callout} onClick={event => onShow(mostLeft.stop.closed, `Left at ${mostLeft.prevLabel}`, event.currentTarget)}>
           <i className={css.k_big} aria-hidden />
-          Most left: <b>{mostLeft.stop.closed.length}</b> {mostLeft.stop.closed.length ? `at ${mostLeft.prevLabel}` : "exits in this cohort"}
+          Most exits · <b>{mostLeft.stop.closed.length}</b> {mostLeft.stop.closed.length ? `at ${mostLeft.prevLabel}` : "exits in this cohort"}
         </button>
         {worstRate.measured && worstRate.stop.closed.length > 0 && worstRate.key !== mostLeft.key && (
           <button type="button" className={css.callout} onClick={event => onShow(worstRate.stop.closed, `Left at ${worstRate.prevLabel}`, event.currentTarget)}>
             <i className={css.k_big} aria-hidden />
-            Worst rate: <b>{worstRate.stop.closed.length} of {worstRate.before} left ({pct(leftRate(worstRate))})</b> at {worstRate.prevLabel}
+            Highest exit rate · <b>{worstRate.stop.closed.length} of {worstRate.before} left ({pct(leftRate(worstRate))})</b> at {worstRate.prevLabel}
           </button>
         )}
         <button type="button" className={css.callout} onClick={event => onShow(queue.stop.open, `Waiting at ${queue.prevLabel}`, event.currentTarget)}>
           <i className={css.k_wait} aria-hidden />
-          Biggest queue: <b>{queue.stop.open.length}</b> {queue.stop.open.length ? `at ${queue.prevLabel}` : "waiting in this cohort"}
+          Largest queue · <b>{queue.stop.open.length}</b> {queue.stop.open.length ? `at ${queue.prevLabel}` : "waiting in this cohort"}
         </button>
         {slow?.t ? (
           <button type="button" className={css.callout} onClick={event => showTiming(slow, event.currentTarget)}>
             <i className={css.k_slow} aria-hidden />
-            Slowest: <b>{slow.t.median} d</b> to {slow.label} <span className={css.dim}>{slow.t.n} timed</span>
+            Slowest · <b>{slow.t.median} d</b> to {slow.label} <span className={css.dim}>{slow.t.n} timed</span>
           </button>
-        ) : <span className={css.dim}>No completed dated moves to compare.</span>}
+        ) : <span className={css.dim}>No timed moves.</span>}
       </div>
       <div className={css.flowGrid} role="table" aria-label="Funnel steps">
         <div className={css.flowHead} role="row">
           <span role="columnheader">Step</span>
           <span role="columnheader" className={css.num}>Count</span>
-          <span role="columnheader">Of the step before</span>
+          <span role="columnheader">Of prior step</span>
           <span role="columnheader">Days</span>
         </div>
         <div className={css.flowRow} role="row">
@@ -290,16 +306,15 @@ function Flow({ g, onShow }: { g: GroupFunnel; onShow: Show }) {
           const left = r.stop.closed.length;
           const part = (n: number) => pct(r.before ? n / r.before : 0);
           const hot = r.key === mostLeft.key || r.key === worstRate.key;
-          const movedLabel = `${r.n} of ${r.before} moved on (${part(r.n)})`;
-          const waitingLabel = `${open} of ${r.before} waiting (${part(open)})`;
-          const leftLabel = `${left} of ${r.before} left (${part(left)})`;
+          const movedLabel = `${r.n}/${r.before} moved on · ${part(r.n)}`;
+          const waitingLabel = `${open}/${r.before} waiting · ${part(open)}`;
+          const leftLabel = `${left}/${r.before} left · ${part(left)}`;
           return (
             <div key={r.key} className={css.flowRow} role="row">
               <span role="cell">{r.label}</span>
               <span role="cell" className={css.num}><b>{r.n}</b></span>
               {r.measured && r.before ? (
                 <span role="cell" className={css.flowShares}>
-                  {r.key === "contacted" && <span>{r.dated} documented</span>}
                   <span className={css.flowBar}>
                     {r.n > 0 && <span className={css.onPart} style={{ width: part(r.n) }} />}
                     {open > 0 && <label htmlFor={`hiring-funnel-${r.key}-waiting`} aria-hidden="true" className={css.waitPart} style={{ width: part(open) }} />}
@@ -411,7 +426,7 @@ function Emails({ rows, scoreOf, pass, now, workerLate, onOpen, onShow }: { rows
           </button>
         ))}
       </div>
-      <Legend items={KINDS.map((k) => [KIND[k].cls, KIND[k].label])} />
+      <Legend items={KINDS.filter(k => rows.some(r => r.kind === k)).map(k => [KIND[k].cls, KIND[k].label])} />
       <ol className={css.mailList}>
         {list.map((r) => (
           <li key={`${r.id}:${r.kind}`}>
@@ -565,9 +580,15 @@ function Gems({ data, observedAt, gems, onShow, onOpen }: { data: HiringData; ob
           </circle>
         ))}
       </svg>
-      <p className={css.note}>Scored profiles on {dateLabel(observedAt)}. School strength uses the higher share of earned credit out of 1 full credit. University credit uses the stored country and ranking assessment (maximum {data.config.profileWeights.prestige} points). The best listed high school earns 1 credit at tier 1 or 0.5 at tier 2 (maximum {data.config.profileWeights.school} points). The strong-school line marks 0.75 of 1. A recorded school with no credit plots at zero. Profiles without school evidence are omitted.</p>
+      <details className={css.method}>
+        <summary>School strength</summary>
+        <p>Scored profiles · {dateLabel(observedAt)}. The chart uses the higher credit share from university or school.
+          University credit uses the stored country and ranking assessment (up to {data.config.profileWeights.prestige} points).
+          The best listed high school earns 1 credit at tier 1 or 0.5 at tier 2 (up to {data.config.profileWeights.school} points).</p>
+        <p>The threshold is 75%. Schools with no credit appear at zero. The chart excludes profiles with no school evidence.</p>
+      </details>
       <details className={css.plotValues} onToggle={event => setShowPoints(event.currentTarget.open)}>
-        <summary>Inspect plotted profiles ({gemDots.length + otherDots.length})</summary>
+        <summary>Plotted profiles ({gemDots.length + otherDots.length})</summary>
         {showPoints && <ul>{[...gemDots, ...otherDots].map(point => {
           const kind = kindOf.get(point.id);
           return <li key={point.id}>
@@ -576,7 +597,7 @@ function Gems({ data, observedAt, gems, onShow, onOpen }: { data: HiringData; ob
           </li>;
         })}</ul>}
       </details>
-      {unknown > 0 && <p className={css.note}>{unknown} gems with no school data are not plotted.</p>}
+      {unknown > 0 && <p className={css.note}>{unknown} omitted · no school data.</p>}
       </div>
       <div className={css.gemLists}>
         {GEM_KINDS.map((kind) => (
@@ -592,7 +613,7 @@ function Gems({ data, observedAt, gems, onShow, onOpen }: { data: HiringData; ob
                 </button>
               )}
             </div>
-            {kind === "idle" && <p className={css.note}>Idle counts require a dated event in the current stage.</p>}
+            {kind === "idle" && <p className={css.note}>Dated stage events only.</p>}
             <ul>
               {active(kind).slice(0, 3).map((gem) => (
                 <li key={gem.id}>

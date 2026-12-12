@@ -61,8 +61,10 @@ const STUBS = {
     const push = history.pushState.bind(history);
     history.pushState = (...args) => { push(...args); dispatchEvent(new Event(change)); };
     const subscribe = (fn) => { addEventListener(change, fn); addEventListener("popstate", fn); return () => { removeEventListener(change, fn); removeEventListener("popstate", fn); }; };
-    export const useSearchParams = () => new URLSearchParams(useSyncExternalStore(subscribe, () => location.search));
-    export const usePathname = () => location.pathname;
+    const replaceUrl = window.history.replaceState.bind(window.history);
+window.history.replaceState = (...args) => { replaceUrl(...args); window.dispatchEvent(new Event(change)); };
+export const usePathname = () => useSyncExternalStore(subscribe, () => location.pathname);
+export const useSearchParams = () => new URLSearchParams(useSyncExternalStore(subscribe, () => location.search));
     export const useRouter = () => ({ refresh() {}, push(href) { location.href = href; }, replace() {} });
     export const redirect = (href) => { throw new Error("redirect " + href); };`,
   "next/link": `import { createElement } from "react";
@@ -550,7 +552,7 @@ async function dumpPanels(page, { origin, surface, out, payload, settle }) {
       people.find((c) => !c.profileAssessment)].filter(Boolean);
     for (const [i, c] of picks.entries()) {
       await page.goto(`${origin}/hiring?view=overview&candidate=${c.id}`);
-      const panel = "aside[aria-label^='Candidate ']:not([aria-label='Candidate record'])";
+      const panel = "[data-candidate-page][aria-label^='Candidate ']:not([aria-label='Candidate record'])";
       await page.waitForSelector(panel, { timeout: 30000 }).catch(() => {});
       await loaded(page, panel);
       await settle(page);

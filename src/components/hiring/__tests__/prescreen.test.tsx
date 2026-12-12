@@ -228,7 +228,7 @@ describe("CandidateInspector pre-screen score parts", () => {
     expect(html).toContain("78/100");
   });
   it("shows the work-rights answer and whether it is accepted", () => {
-    expect(html).toContain("Accepted: I have permanent work rights with no restrictions");
+    expect(html).toMatch(/Work rights.{0,120}Accepted.{0,50}I have permanent work rights with no restrictions/);
   });
 });
 

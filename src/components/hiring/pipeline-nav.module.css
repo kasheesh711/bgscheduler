@@ -20,24 +20,23 @@
   padding: 7px;
   width: 34px;
   height: 34px;
-  background: #3538c8;
+  background: #4046d9;
   color: white;
   border-radius: 8px;
 }
 .tools {
-  --active: var(--highlight);
   font-size: .875rem;
-  font-weight: 480;
+  font-weight: 500;
 }
 .desktop .tools { overflow: auto; padding: 0 10px 12px; }
 .groupLabel {
   display: block;
   padding: 10px 12px 7px;
   text-transform: uppercase;
-  letter-spacing: .075em;
+  letter-spacing: .065em;
   color: var(--muted);
   font-size: .75rem;
-  font-weight: 710;
+  font-weight: 680;
 }
 .toolGroup + .toolGroup { margin-top: clamp(8px, 1.7vh, 20px); }
 .tools :is(a, summary), .steps li button {
@@ -48,16 +47,21 @@
   min-height: 44px;
   padding: 5px 12px;
   text-align: left;
-  border-radius: 7px;
+  border-radius: 9px;
   color: var(--ink);
 }
 .tools svg { width: 19px; height: 19px; color: var(--muted); stroke-width: 1.8; flex: none; }
 .tools :is(a, summary, button):hover { background: var(--highlight); }
-.tools a[aria-current], .steps li button[aria-pressed=true], .moreTools[open] summary,
+.moreTools[open] summary,
 .desktop:has(.moreItems [aria-current]) .moreTools summary {
-  background: var(--active);
+  background: var(--highlight);
   color: var(--accent-text);
-  font-weight: 660;
+  font-weight: 650;
+}
+.tools a[aria-current], .steps li button[aria-pressed=true] {
+  background: #4046d9;
+  color: white;
+  font-weight: 630;
 }
 .tools :is(a[aria-current], summary) svg { color: inherit; }
 .steps { list-style: none; padding: 0; margin: 0; }
@@ -72,7 +76,7 @@
   background: #b5bfd1;
   pointer-events: none;
 }
-.steps button span {
+.steps button span, .stepNumber {
   display: grid;
   place-items: center;
   flex: none;
@@ -86,7 +90,15 @@
   background: var(--paper);
 }
 .steps button[aria-pressed=true] span {
-  background: #3538c8;
+  background: white;
+  border-color: transparent;
+  color: #3538c8;
+  font-weight: 700;
+}
+.stepNumber {
+  width: 22px;
+  height: 22px;
+  background: #4046d9;
   border-color: transparent;
   color: white;
 }
@@ -96,6 +108,7 @@
   border-top: 1px solid var(--line);
 }
 .tools small { display: block; color: var(--muted); font-weight: 440; font-size: .8125rem; }
+.tools a[aria-current] small { color: inherit; }
 .mobile summary, .moreTools summary { list-style: none; cursor: pointer; }
 .mobile summary::-webkit-details-marker, .moreTools summary::-webkit-details-marker { display: none; }
 .moreTools summary svg:last-child { margin-left: auto; width: 16px; }
@@ -149,7 +162,7 @@
 .menu > summary svg { color: var(--accent-text); }
 .menu > summary svg:last-child { margin-left: auto; }
 .menu[open] > summary svg:last-child { transform: rotate(180deg); }
-.settings { padding: 8px 12px; overflow-wrap: anywhere; }
+.settings { padding: 10px 12px; margin-top: 6px; background: var(--tint); border-radius: 8px; overflow-wrap: anywhere; }
 .menu > summary:focus-visible { outline-offset: -3px; }
 .phonePanel {
   top: 100%;
@@ -160,7 +173,18 @@
 }
 .phonePanel .tools { font-size: 1rem; }
 .phonePanel .closeTools { float: right; }
+.phonePanel .groupLabel { font-size: .75rem; }
 .phonePanel .toolGroup:first-child .groupLabel { padding-block: 16px 10px; }
+@media (min-width: 360px) {
+  .phonePanel .tools > .toolGroup:first-child, .phonePanel .related {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 4px;
+  }
+  .phonePanel .closeTools { position: absolute; top: 4px; right: 10px; }
+  .phonePanel .toolGroup:first-child .groupLabel { grid-column: 1 / -1; }
+  .phonePanel :is(.tools > .toolGroup:first-child, .related) a { gap: 8px; padding-inline: 8px; }
+}
 @media (min-width: 1200px) {
   .desktop { display: flex; }
   .mobile { display: none; }

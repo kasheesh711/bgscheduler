@@ -50,6 +50,7 @@
   color-scheme: dark;
 }
 .surface[data-view] { overflow: hidden; }
+.surface[data-view][hidden] { display: none; }
 .workspace { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: auto; }
 @media (min-width: 1200px) { .surface[data-view] { flex-direction: row; } }
 .surface.previewSurface { flex: none; margin: 0; overflow: visible; }
@@ -80,8 +81,7 @@
 .topbar[data-role] { padding: 8px 16px; }
 .surface[data-view="review"] :is(.topbar, .purpose, .alertRow) { width: 100%; max-width: 980px; margin-inline: auto; padding-inline: 16px; }
 .snapshot { font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.snapshot::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--stone-dark); margin-right: 8px; }
-.purpose { margin: 0; padding: 0 24px 6px; color: var(--support); font-size: 14px; }
+.purpose { margin: 0; padding: 0 24px 8px; color: var(--muted); font-size: 14px; }
 .notice { color: var(--good); }
 .notice:empty { display: none; }
 .viewSwitch { display: flex; }
@@ -982,15 +982,7 @@
 }
 /* Find résumé: searches every candidate from every tab. A phone gives it its own full row. */
 .finder { position: relative; flex: 0 1 300px; min-width: 0; }
-.finderIcon { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
-.surface .finderInput { width: 100%; height: 44px; padding: 0 10px 0 35px; border: 1px solid #c6cfde; border-radius: 8px; background: var(--paper); font-size: 14px; }
-.finderPanel { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; min-width: 260px; max-height: min(60vh, 420px); overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
-.finderStatus { margin: 0; padding: 10px 12px; color: var(--muted); font-size: 14px; }
-.finderList { margin: 0; padding: 4px; list-style: none; }
-.surface .finderRow { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 44px; padding: 6px 8px; border-radius: 6px; text-align: left; }
-.surface .finderRow:hover, .surface .finderRow:focus-visible { background: var(--tint); }
-.finderRow > span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-@media (max-width: 719px) { .finder { flex-basis: 100%; order: 1; } .surface .finderInput { font-size: 16px; } }
+@media (max-width: 719px) { .finder { flex-basis: 100%; order: 1; } }
 @media (max-width: 359px) { .topbar .title { font-size: 26px; } .topbar { gap: 8px; } }
 @media (max-width: 760px) { .surface .alertLink { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0; } }
 /* The panels under the Overview pipeline: paper cards in the pipeline's type, numerals and thicker bars. */
@@ -1003,132 +995,20 @@
 .panelTags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .panelTags span { padding: 1px 8px; border-radius: 999px; background: var(--tint); color: var(--support); font-size: .75rem; white-space: nowrap; }
 
-/* The directory also appears below the Overview. Size it to the space beside the open record. */
-.directory {
-  container-type: inline-size;
-  margin: 22px 24px 12px;
-  flex: none;
-  gap: 12px;
-}
-.surface[data-view="candidates"] .directory { margin-top: 12px; }
-.surface[data-view="candidates"] .directoryHeader h2 { display: none; }
-.directoryHeader { display: flex; align-items: center; gap: 16px; }
-.directoryHeader h2 { flex: 1; font-size: 22px; font-weight: 700; letter-spacing: -.035em; }
-.directoryHeader h2 span { color: var(--muted); font-weight: 400; }
-.listSearch { position: relative; flex: 0 1 285px; }
-.listSearch svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
-.moreFields, .directoryFilters label { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; white-space: nowrap; }
-.moreFields { cursor: pointer; min-height: 36px; }
-.moreFields input { width: 16px; height: 16px; accent-color: var(--accent-text); }
-.directoryFilters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 12px; }
-.listSearch input, .directoryFilters select {
-  width: 100%;
-  min-width: 0;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 1px solid #c4cddd;
-  border-radius: 7px;
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
-  font-weight: 400;
-}
-.listSearch input { padding-left: 34px; }
-.listSearch input::placeholder { color: var(--muted); }
-.directoryFilters select:hover { border-color: var(--accent-text); }
-.directory .activeFilters { padding: 0; gap: 4px 10px; align-items: center; font-size: 12px; }
-.directory .activeFilters button { text-decoration: underline; text-underline-offset: 3px; }
-.directory .tableScroll { flex: none; max-height: 68dvh; scroll-padding-top: 42px; border: 1px solid var(--line); border-radius: 10px; }
-.directory .tableScroll:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-.directory .table { border-collapse: separate; border-spacing: 0; }
-.directory .table th, .directory .table th button {
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: .035em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.directory .table th { height: 40px; padding-block: 0; background: var(--tint); }
-.directory .table th button { min-height: 36px; }
-.directory .table th button:hover, .directory .table th[aria-sort]:not([aria-sort=none]) button { color: var(--accent-text); }
-.directory .table :is(th, td):first-child { padding-left: 16px; }
-.directory .table td {
-  padding-block: 10px;
-  max-width: none;
-  white-space: normal;
-  overflow: visible;
-  overflow-wrap: anywhere;
-  color: var(--ink);
-}
-.directory .table tbody tr:last-child td { border-bottom: 0; }
-.directory .table tr[data-selected] { background: var(--highlight); }
-.directory .table td.candidateCell { width: 26%; }
-.identity { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 10px; }
 .initials { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #e8e9ff; color: #3937a2; font-weight: 600; }
 .initials[data-color="1"] { background: #daf5ec; color: #146854; }
 .initials[data-color="2"] { background: #fff1dc; color: #8e490c; }
 .initials[data-color="3"] { background: #e0eeff; color: #265393; }
 .initials[data-color="4"] { background: #ffe6f0; color: #992656; }
-.directory .nameButton, .directory .email { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-.directory .nameButton { font-size: 14px; font-weight: 650; }
-.directory .nameButton:hover, .directory .resumeCell button:hover { text-decoration: underline; text-underline-offset: 3px; }
-.stageName { display: inline-flex; gap: 6px; align-items: baseline; font-weight: 500; }
-.stageName::before { content: ""; width: 9px; height: 9px; flex: none; border-radius: 50%; background: #516bec; }
-.stageName:is([data-stage=hired],[data-stage=paper_passed],[data-stage$=booked])::before { background: #15986d; }
-.stageName:is([data-stage=rejected],[data-stage=stopped],[data-stage=soft_rejected])::before { background: #8290a7; }
-.stageName:is([data-stage=no_reply],[data-stage=no_booking])::before { background: #d58616; }
-.directory .pill { white-space: normal; }
-.directory .scoreCell { display: inline-grid; gap: 4px; }
-.directory .scoreCell .num { text-align: left; }
-.directory .scoreTrack { width: 44px; height: 3px; }
-.directory .scoreTrack i { height: 7px; }
-.directory .scoreTrack .barPass { background: #707ce3; }
-.directory .nextAction { width: 23%; }
-.days { display: inline-block; padding: 3px 6px; background: var(--tint); border-radius: 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.days[data-late] { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, var(--paper)); }
-.directory td[data-label="Days in stage"], .resumeCell button { white-space: nowrap; }
-.resumeCell button { display: inline-flex; gap: 4px; align-items: center; min-height: 36px; }
-.directory:not([data-all-fields]) .extraField, .directory[data-all-fields] td[data-label="Stage"] :is(.stagePill, .holdNote) { display: none; }
-@container (min-width: 800px) and (max-width: 999px) {
-  .directory .table :is(th, td) { padding-inline: 6px; }
-  .directory .table td.candidateCell { width: 24%; }
-  .directory .table td[data-label="Stage"] { min-width: 110px; }
-  .directory .table td[data-label="Subjects"] { min-width: 110px; }
-}
-@container (max-width: 999px) {
-  .directoryFilters label { display: grid; gap: 4px; }
-}
-@container (min-width: 800px) {
-  .directory[data-all-fields] .table { min-width: 1900px; }
-  .directory[data-all-fields] .table td.candidateCell { width: 265px; }
-  .directory[data-all-fields] .table :is(th, td):first-child { position: sticky; left: 0; background: var(--paper); box-shadow: 1px 0 var(--line); z-index: 1; }
-  .directory[data-all-fields] .table th:first-child { z-index: 3; background: var(--tint); }
-  .directory[data-all-fields] .table tr:is(:hover,[data-selected]) td:first-child { background: var(--tint); }
-  .directory[data-all-fields] .nextAction { width: 240px; }
-}
-@media (max-width: 760px) {
-  .directory { margin-inline: 12px; }
-}
-@container (max-width: 799px) {
-  .directoryHeader { flex-wrap: wrap; gap: 8px; }
-  .directoryFilters { grid-template-columns: 1fr 1fr; gap: 8px; }
-  .directoryFilters select, .listSearch input, .directory .moreFields, .directory .nameButton, .directory .resumeCell button { min-height: 44px; }
-  .directoryFilters select, .listSearch input { font-size: 16px; }
-  .directory .tableScroll { scroll-padding-top: 0; }
-  .directory .table, .directory .table tbody { display: block; }
-  .directory .table thead { display: none; }
-  .directory .table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-  .directory .table tr:last-child { border-bottom: 0; }
-  .directory .table tr td, .directory .table tr td:first-child { padding: 0; border-bottom: 0; width: auto; }
-  .directory .table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
-  .directory .table td.candidateCell { width: auto; grid-column: 1 / 3; }
-  .directory .table .resumeCell { grid-area: 1 / 3; }
-  .directory .table td[data-label="Days in stage"] { grid-area: 2 / 3; }
-  .directory .table td[data-label="Subjects"], .directory .table td.nextAction, .directory .table td[colspan] { grid-column: 1 / -1; }
-  .directory .table td.extraField { grid-column: 1 / -1; }
-}
-@container (max-width: 549px) {
-  .directoryHeader { justify-content: space-between; }
-  .listSearch { order: 1; flex: 1 0 100%; }
-  .surface[data-view="candidates"] .listSearch { order: 0; flex: 1; }
+
+.systemStatus, .clashNotice { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; color: var(--warn); font-weight: 560; }
+.systemStatus { padding-block: 5px; }
+.systemStatus span::before { content: ""; display: inline-block; margin-right: 7px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; vertical-align: .12em; }
+.clashNotice { color: var(--danger); font-variant-numeric: tabular-nums; }
+.surface .clashNotice .alertLink { min-height: 44px; margin: 0; }
+@media (min-width: 720px) { .clashNotice { margin-left: auto; } }
+@media (max-width: 719px) {
+  .systemStatus, .clashNotice { font-size: 12px; column-gap: 10px; }
+  .systemStatus { padding-block: 0; }
+  .clashNotice { justify-content: space-between; }
 }
