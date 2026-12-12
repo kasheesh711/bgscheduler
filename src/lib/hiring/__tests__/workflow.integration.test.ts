@@ -1087,7 +1087,17 @@ describe("hiring workflow persistence", () => {
       expect(more).toHaveLength(0);
       expect(notice).toMatchObject({ key: `paper-passed:${passed.result.id}:0000`, groupId: "C" + "1".repeat(32), notice: "paper_passed" });
       expect(notice.message).toMatch(/^✅ Paper PASSED · 80%\n.+ · Mathematics\nMock teaching: Tue 3 Nov, 11:00$/);
+      // The candidate hears too, once, with the mock time.
+      const passEmails = (await jobsOf(passed.row.id)).filter((job) => job.key === `paper-passed:${passed.result.id}:email`);
+      expect(passEmails).toHaveLength(1);
+      expect(String(passEmails[0].payload.text)).toMatch(/You passed\.[\s\S]+Mock teaching: 3 Nov 2026, 11:00 \(Bangkok\)/);
       await free(passed.row.id);
+      // After the mock has started, the candidate was told in person: no email.
+      const late = await graded(8);
+      vi.setSystemTime(new Date("2026-11-03T04:30:00Z"));
+      await afterPaperCounted(db, late.row.id, "Mathematics", "ai");
+      expect((await jobsOf(late.row.id)).filter((job) => job.key.startsWith("paper-passed:"))).toHaveLength(0);
+      await free(late.row.id);
       // A head check requested before 1 Dec still finishes through its link, and the head's pass is announced.
       const old = await graded(7.5);
       gap();
