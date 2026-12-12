@@ -2,11 +2,10 @@
 .screen { display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 980px; margin: 0 auto; padding: 16px 16px 48px; font-size: 15px; }
 .screen[data-heads-review] {
   --role-navy: #14213d;
-  --serif: var(--font-cormorant, "Cormorant Garamond"), Georgia, serif;
   font-size: 16px;
 }
 .section { display: flex; flex-direction: column; gap: 10px; }
-.heading { display: flex; align-items: center; gap: 8px; font-family: var(--serif); font-size: 24px; font-weight: 400; line-height: 1.1; }
+.heading { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 660; line-height: 1.1; }
 .count { display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--tint); color: var(--support); font-family: var(--sans); font-size: 12px; font-weight: 600; text-align: center; }
 .quiet { color: var(--muted); }
 .warn { color: var(--warn); font-size: 13px; font-weight: 500; }
@@ -50,12 +49,12 @@
 .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; grid-column: 3; }
 .callContext .card .cardMain, .callContext .card .actions { grid-column: 1; justify-content: flex-start; }
 .reviewActions, .resume { grid-column: 1 / -1; }
-.reviewCard { background: #fffbf2; color: var(--role-navy); overflow-wrap: anywhere; }
+.reviewCard { background: var(--paper); color: var(--role-navy); overflow-wrap: anywhere; }
 :global(.dark) .reviewCard { background: var(--paper); color: var(--ink); }
 .reviewCard { grid-template-columns: minmax(0, 1fr); }
 .reviewCard > .cardMain:first-child { grid-column: 1; }
 .reviewCard .actions { grid-column: 1; justify-content: flex-start; }
-.reviewCard .name { font-family: var(--serif); font-size: 25px; font-weight: 400; }
+.reviewCard .name { font-size: 19px; font-weight: 650; }
 .cards .name[tabindex] { scroll-margin-top: 16px; }
 .cards .name:focus { outline: 2px solid currentColor; outline-offset: 2px; }
 .reviewActions, .resume { min-width: 0; }
@@ -72,8 +71,8 @@
 .screen[data-heads-review] .big { font-size: 16px; }
 
 .offers {
-  --offer-card: #fffbf2;
-  --offer-ink: #14213d;
+  --offer-card: var(--paper);
+  --offer-ink: var(--ink);
   --offer-coral: #b84434;
   --offer-ring: #194c88;
   gap: 12px;
@@ -83,20 +82,18 @@
   font-size: 16px;
 }
 :global(.dark) .offers {
-  --offer-card: var(--paper);
-  --offer-ink: var(--ink);
   --offer-coral: #ffab9b;
   --offer-ring: #b1cdff;
 }
 .offerTable { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; }
 .offerHead { color: var(--support); font-size: 14px; }
-.offerHead th { padding: 5px 10px; font-weight: 600; }
+.offerHead th { background: var(--tint); padding: 10px; font-weight: 600; }
 .offerRow { background: var(--offer-card); color: var(--offer-ink); }
 .offerRow > :is(th, td) { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
 .offerRow:last-child > :is(th, td) { border-bottom: 1px solid var(--line); }
 .offerRow[data-state="done"] { background: var(--paper); }
 .offerRow[data-state="done"] > :is(th, td) { padding-block: 3px; }
-.offerTutor { overflow-wrap: anywhere; font-family: var(--serif); font-size: 22px; font-weight: 650; line-height: 1.1; }
+.offerTutor { overflow-wrap: anywhere; font-size: 17px; font-weight: 650; line-height: 1.1; }
 .offerNote, .offerTaskNote { display: block; color: var(--support); font-family: var(--sans); font-size: 14px; font-weight: 400; line-height: 1.4; }
 :is(.offerNote, .offerTaskNote):empty { margin: 0; padding: 0; }
 .offerType { margin-inline-start: 8px; }
@@ -200,7 +197,6 @@
 /* Heads (Kevin, 24 Nov 2026): the head's list on the left and the open brief or paper check on the right, full width. */
 .workspace {
   --role-navy: #14213d;
-  --serif: var(--font-cormorant, "Cormorant Garamond"), Georgia, serif;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   flex: 1 0 auto;
@@ -212,16 +208,22 @@
    than the window, so a click that focuses the pane scrolls the whole page (critic review, round 14). */
 .rail { position: relative; display: flex; flex-direction: column; gap: 24px; min-width: 0; padding: 16px 16px 40px; }
 @media (min-width: 1024px) {
-  .workspace { grid-template-columns: clamp(292px, 21vw, 340px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 0 640px; }
+  .workspace { grid-template-columns: clamp(292px, 21vw, 340px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 0 480px; }
   .rail { overflow-y: auto; border-right: 1px solid var(--line); }
   /* Nothing in a head's list: the message takes the whole width, with no empty list column. */
   .workspace[data-empty] { grid-template-columns: minmax(0, 1fr); }
   .workspace[data-empty] .rail { display: none; }
 }
+.workspace[data-choose] { grid-template-columns: minmax(0, 1fr); background: var(--tint); }
+.workspace[data-choose] .rail {
+  align-self: start; width: min(440px, 100% - 32px); margin: 6vh auto;
+  background: var(--paper); padding: 24px; gap: 12px; border: 1px solid var(--line); border-radius: 12px;
+}
+.workspace[data-choose] .pane { display: none; }
 .headMenu { display: flex; align-items: center; gap: 10px; color: var(--support); font-size: 14px; }
 .headMenu select { flex: 1; min-width: 0; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font-size: 16px; font-weight: 600; }
 .group { display: flex; flex-direction: column; gap: 6px; }
-.groupTitle { display: flex; align-items: center; gap: 8px; color: var(--role-navy); font-family: var(--serif); font-size: 22px; font-weight: 500; line-height: 1.15; }
+.groupTitle { display: flex; align-items: center; gap: 8px; color: var(--role-navy); font-size: 17px; font-weight: 640; line-height: 1.15; }
 summary.groupTitle { min-height: 44px; cursor: pointer; }
 .group[data-tone="todo"] .groupTitle { color: var(--warn); }
 .items > li + li { border-top: 1px solid var(--line); }
@@ -252,7 +254,7 @@ summary.groupTitle { min-height: 44px; cursor: pointer; }
 .paneFrame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--paper); }
 .paneFacts { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 20px 24px; overflow-y: auto; }
 .paneFacts iframe { width: 100%; height: 75vh; }
-.paneName { color: var(--role-navy); font-family: var(--serif); font-size: 32px; font-weight: 500; line-height: 1.1; }
+.paneName { color: var(--role-navy); font-size: 24px; font-weight: 660; line-height: 1.1; }
 /* Navy cannot be seen on the dark surface. */
 :global(.dark) :is(.groupTitle, .paneName) { color: var(--ink); }
 :global(.dark) .item.item[aria-current="true"] { background: color-mix(in oklch, var(--ink) 18%, var(--paper)); color: var(--ink); }
@@ -296,6 +298,7 @@ details[open] > summary.groupTitle::after { content: "▾"; }
 .itemGo { padding-inline: 8px; color: var(--support); font-size: 28px; line-height: 1; }
 .item[aria-current="true"] .itemGo { color: rgb(255 255 255 / 0.85); }
 /* The sender's record of Gift's sign-offs. */
-.giftDecided { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.giftDecided li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.giftDecided { display: grid; border: 1px solid var(--line); border-radius: 12px; margin: 0; padding: 0; list-style: none; }
+.giftDecided li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; }
+.giftDecided li + li { border-top: 1px solid var(--line); }
 .giftDecided .name { font-size: 16px; }

@@ -1164,7 +1164,7 @@ export function HeadsScreen({ data, readOnly = false, head: fixedHead, open, rel
     </ul>
   );
   return (
-    <div className={r.workspace} data-heads-review="" data-empty={key && fixedHead && !all.length ? "" : undefined}>
+    <div className={r.workspace} data-heads-review="" data-choose={!key ? "" : undefined} data-empty={key && fixedHead && !all.length ? "" : undefined}>
       {/* The list is navigation at every width; on a phone the open row's form is a labelled region inside it. */}
       {/* One status that is always there and outside the list (which hides when empty on a laptop). While the saved row is
           open it holds the save, empty during the reset so a repeat is read; otherwise the schedule (reviews, rounds 21–23). */}

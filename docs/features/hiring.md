@@ -559,11 +559,22 @@ A stored setting that breaks a rule stops the worker with a message. The page st
 - **Open decision: links inside a PDF.** A crafted link in an applicant's PDF can replace the whole browser tab with another site after one click. Script does not run. The panel shows a warning line for now. The other options are to open a PDF in a new tab, or to render PDFs with pdf.js (a new dependency). Kevin has not decided. He must decide before go-live.
 - The files hold phone numbers, birth dates and photos. Access control, `no-store` and retention are the controls.
 
+## Hiring navigation
+
+The full dashboard has a sidebar. On a narrow screen, select the current page name to open the same menu.
+
+- **Overview** shows the pipeline above the candidate list. Select a stage to see the longest waits. Select the open, overdue or undated count to filter the list.
+- **Candidates** (`/hiring?view=candidates`) opens the same list without the charts. Use **All fields** to show additional columns. The list keeps its search, filters and sort order when you switch views.
+- **Visit schedule** shows arrivals and papers to print. **Capacity** ranks subjects for recruitment.
+- **Hiring steps** lists the five work areas in order from Pre-screen form to Offer & signing.
+- **Reports** links to Current funnel, Paper analytics and ATS outcomes. The return link goes back to the previous hiring view.
+- **More tools** contains Rules and setup, Admin, Heads or My list, the report tab preference and Practice demo. Access to Staff hiring and Onboarding depends on the account.
+
 ## Overview analytics
 
-Kevin asked on 25 November 2026 for an Overview with dense charts and little text. `src/components/hiring/overview-analytics.tsx`:
+The dashboard uses `src/components/hiring/overview-analytics.tsx` and `overview-priorities.tsx`.
 
-- **Where they are now.** One bar per current stage, split into within limit and stuck (stuck limits from `STUCK_RULES` in `funnel.ts`). Onsite booked splits into `Visit ahead` and `Decision due` at the visit time.
+- **Candidate pipeline.** The chart separates overdue and undated cases from other open cases. Each stage displays its count. Band thickness uses a square root scale so small groups stay visible. The limits come from `STUCK_RULES` in `funnel.ts`. Booked visits appear under Visit ahead, Decision due or Visit undated.
 - **Offer outlook by subject.** `src/lib/hiring/forecast.ts`: each open candidate first seen in the funnel window counts as the chance to reach Offer from their step, at the same-people step rates (`atLeast`). Range = 10th–90th percentile of the exact count; chance = at least the Capacity tab's hire-now need. Offers, not signed hires; few offers make it rough.
 - **Next emails.** `src/lib/hiring/next-emails.ts`: queue rows from `holds` (worker order), written outbox rows (sending, retrying, needs a look), and reminders on the `runFollowUps` clock. Time = last worker run + 15 minutes (the worker's sleep).
 - **Funnel.** Per step, 100% = people at the step before: moved on, still waiting, left. Never above 100%.
@@ -575,7 +586,7 @@ Kevin asked on 25 November 2026 for an Overview with dense charts and little tex
 Kevin asked for both on 23 November 2026, to present the process to the heads, Gift and admin.
 
 - **Pipeline board.** Removed on 25 November 2026; the Overview analytics board replaced it (see *Overview analytics*).
-- **Demo mode.** `/hiring?demo=1` (the `Demo` button in the tools row) shows one made-up candidate, `Demo – Nicha Suwan`, and made-up `Sample` candidates. The bar at the top gives eight steps, what to say and what to select. Back, Next and the step buttons move the candidate; Good call, the head's Yes and Gift's Approve move it too. `Exit demo` reloads the real page.
+- **Demo mode.** `/hiring?demo=1` (**Practice demo** in **More tools**) shows one made-up candidate, `Demo – Nicha Suwan`, and made-up `Sample` candidates. The bar at the top gives eight steps, what to say and what to select. Back, Next and the step buttons move the candidate; Good call, the head's Yes and Gift's Approve move it too. `Exit demo` reloads the real page.
 - **Nothing is saved or sent.** `installDemoFetch` (`src/lib/hiring/demo.ts`) answers every `/api/hiring` request in the browser. Two read-only requests go to the server: the Capacity tab and the PDF viewer's script files. The upload button marks the demo paper and opens no file dialog. A file link opens a demo PDF. The head's candidate page opens over the screen with the real score form.
 - **Not in the demo.** The candidate's own pages (call booking, the form, visit booking, signing booking), emails, LINE notices, Rules and setup saves, and head schedules.
 - **Check.** `node scripts/dev/verify-hiring-demo.mjs [folder]` (Node 24) runs all eight steps in Chrome with no server data and fails if a hiring request leaves the browser.
@@ -592,7 +603,7 @@ Kevin's decision, 18 November 2026: the full dashboard stays for the owner. HR, 
 | `/hiring?view=admin` | Admin | One card for each visit, by day: time, candidate, subject, head, Print the paper, Upload the completed paper. Past visits with no uploaded paper show first. |
 | `/hiring?view=heads` | Heads with an account | The head picks their name once. One card for each of their visits: time, candidate, résumé, and a link to the candidate page for the scores and the decision. |
 
-- A role screen hides the tabs and the owner alerts. The Admin and Heads screens keep the visit clash alert. `Full dashboard` leads back.
+- A role screen hides the hiring menu and owner alerts. The Admin and Heads screens keep the visit clash alert. Heads with full access can select **Full dashboard** to return.
 - The browser remembers the last role screen (`localStorage`), so `/hiring` opens on it. `Full dashboard` clears this.
 - The screens add no access rule. A person needs a sign-in with Hiring access, as for the full dashboard.
 - Each button sends the same command as the full dashboard (`call_result`, `stop`, the paper upload).

@@ -20,16 +20,16 @@ import { chromium } from "playwright-core";
 import { METRICS_NOW, buildWorld, capacityPayload, fakeDb, rowsFor } from "./hiring-metrics-fixture.mjs";
 
 const VIEWPORTS = [[1440, 900], [390, 844], [320, 568]];
-// The dashboard's other tabs (short nav labels since 30 Nov 2026; steps match with their number): [view, the neighbour tab the P5 tab change opens, ready]. Ready is the tab's useful content: an
+// The dashboard's other tabs (steps match with their number): [view, the neighbour tab the P5 tab change opens, ready]. Ready is the tab's useful content: an
 // element that matches `selector` and whose text matches `text`, never the frame or a loading block.
 const F_TABS = [
   ["assessment", "3Mock", { selector: "[data-workspace] :is(tbody tr, li, article)", text: "Sample " }],
   ["prescreen", "2Paper", { selector: "[data-workspace] :is(tbody tr, li, article, button)", text: "Sample " }],
   ["calls", "1Pre-screen", { selector: "[data-workspace] :is(h2, h3, p)", text: "^(Today’s calls|Nobody is waiting for a call)" }],
   ["visitday", "Capacity", { selector: "[data-workspace] :is(tbody tr, li)", text: "Sample " }],
-  ["capacity", "Visits", { selector: "[data-workspace] ol li button", text: "Hire|Enough|Nearly" }],
+  ["capacity", "Visit schedule", { selector: "[data-workspace] ol li button", text: "Hire|Enough|Nearly" }],
   ["seek", "1Pre-screen", { selector: "[data-workspace] [data-candidate]", text: "Sample " }],
-  ["setup", "Visits", { selector: "[data-workspace] input[type=number]", text: "" }],
+  ["setup", "Visit schedule", { selector: "[data-workspace] input[type=number]", text: "" }],
 ];
 const NEIGHBOUR = { "A-overview": "Capacity", ...Object.fromEntries(F_TABS.map(([view, next]) => [`F-${view}`, next])) };
 // [record name, URL, page bundle, ready]. A's ready is the first candidate row (it holds an email), not the staffing table above it.
@@ -192,7 +192,7 @@ function dashboardPayload(w, config, offers, paperChecks, s, now) {
   const holds = Object.fromEntries(queue.map((c, i) => [c.id, i < 5 ? { funnel: "pre_screen", state: "next", position: 0, limit: null, subject: c.subjects[0] }
     : { funnel: "pre_screen", state: "held", position: i - 4, limit: i < 15 ? "perDay" : "perWeek", subject: c.subjects[0] }]));
   const decisions = w.decisions.map((d) => ({ id: d.id, candidateId: d.candidateId, decision: d.decision, status: d.status, outboxKey: d.outboxKey, decidedBy: d.decidedBy,
-    emailSubject: d.emailSubject, emailBody: d.emailBody, reason: d.reason }));
+    emailSubject: d.emailSubject, emailBody: d.emailBody, reason: d.reason, createdAt: iso(d.createdAt), sentAt: iso(d.sentAt) }));
   const outbox = w.outbox.slice().sort((a, b) => b.createdAt - a.createdAt).map((o) => ({ id: o.id, key: o.key, candidateId: o.candidateId, kind: o.kind, status: o.status,
     error: o.error, sentAt: iso(o.sentAt), workflowStage: o.payload.workflowStage }));
   const audit = w.audit.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
@@ -712,7 +712,7 @@ export async function runMetrics({ root, out, chrome }) {
         phase("collect");
         const stem = `${surface}-${width}`;
         // Surface E: the report navigation and the Hiring header on each host page, without the page's own section links.
-        const navScope = bundle === "dashboard" ? "[data-workspace] > header, [data-workspace] > div[data-layout]" : "nav[aria-label='Hiring reports'], main section > div > header";
+        const navScope = bundle === "dashboard" ? "[data-view] > header, [data-workspace] > header" : "nav[aria-label='Hiring reports'], main section > div > header";
         if (surface === "A-overview" || bundle !== "dashboard") {
           const { text: navText, drawnFiles: navFiles, ...nav } = await page.evaluate(collect, { scope: navScope, first: true, exclude: "a[href^='#'], nav[aria-label='ATS report sections']" });
           records.push({ surface: `E-report-nav@${surface}`, viewport: `${width}x${height}`, url: route, scope: navScope, ...nav,

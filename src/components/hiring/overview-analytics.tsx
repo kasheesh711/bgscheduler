@@ -168,7 +168,7 @@ function Pulse({ data, report, stages, now, onShow }: { data: HiringData; report
   const passLeft = pass.filter((c) => !CLOSED.has(c.stage));
   const timedStages = stages.filter((stage) => stage.limit !== null);
   const overdue = timedStages.flatMap((stage) => stage.overdue);
-  const undated = timedStages.reduce((total, stage) => total + stage.unknown, 0);
+  const undated = timedStages.reduce((total, stage) => total + stage.undated.length, 0);
   const dated = timedStages.reduce((total, stage) => total + stage.ids.length, 0) - undated;
   const hired = all.filter((c) => c.stage === "hired");
   const problems = data.outbox.filter((j) => j.status === "failed" || j.status === "uncertain").length;

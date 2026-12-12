@@ -57,7 +57,7 @@ export function PassRules({ config, setConfig }: { config: HiringConfig; setConf
   };
   return (
     <section className={`${css.setupSection} ${css.setupFull}`}>
-      <h2 className={css.panelTitle}>Paper pass marks</h2>
+      <h2 className={css.panelTitle} id="setup-paper-pass-marks" tabIndex={-1}>Paper pass marks</h2>
       <p className={css.panelLede}>The percentage a candidate needs to pass each level. A blank level shows the marks and says the pass mark is missing. Save with the button above.</p>
       <div className={css.universityScroll}>
         <table className={css.sheetTable}>
@@ -139,7 +139,7 @@ export function PaperLibrary({ data, command, busy }: { data: HiringData; comman
   );
   return (
     <section className={`${css.setupSection} ${css.setupFull}`}>
-      <h2 className={css.panelTitle}>Paper library</h2>
+      <h2 className={css.panelTitle} id="setup-paper-library" tabIndex={-1}>Paper library</h2>
       <p className={css.panelLede}>
         The AI marks against these files. PDF only: export a Word or Google Docs file first. A subject with no mark scheme is marked from the AI&apos;s own knowledge, and the result shows a warning.
       </p>

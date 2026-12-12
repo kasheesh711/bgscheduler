@@ -7,6 +7,7 @@ import nav from "./pipeline-nav.module.css";
 
 export const HIRING_VIEWS = {
   overview: "Overview",
+  candidates: "Candidates",
   capacity: "Capacity",
   seek: "SEEK intake",
   calls: "HR calls",
@@ -28,7 +29,7 @@ export const HIRING_REPORTS = {
   "paper-results": "Paper analytics",
   "ats-outcomes": "ATS outcomes",
 } as const;
-// Short visible labels, as on the dashboard's report links; the full names stay in aria-label and title.
+// Short labels for narrow screens.
 const REPORT_SHORT = { "current-funnel": "Funnel", "paper-results": "Papers", "ats-outcomes": "ATS" } as const;
 /** The accessible name holds the visible short label (WCAG 2.5.3), e.g. "Papers: Paper analytics". */
 const reportName = (report: keyof typeof REPORT_SHORT) => HIRING_REPORTS[report].toLowerCase().includes(REPORT_SHORT[report].toLowerCase())
@@ -229,13 +230,17 @@ export function HiringReportNav({ active, fragments }: { active: Report; fragmen
         }
       }}>
         <span aria-hidden="true">←</span>
-        <span className={nav.backFull}>{backLabel}</span>
+        <span className={nav.backFull}>Back to {backLabel}</span>
         <span className={nav.backShort}>Hiring</span>
       </Link>
       {(Object.keys(HIRING_REPORTS) as Report[]).map((report) => {
-        if (report === active) return <span key={report} aria-current="page" title={HIRING_REPORTS[report]}><span className={nav.activeMark} aria-hidden="true">✓</span><span aria-hidden="true">{REPORT_SHORT[report]}</span><span className="sr-only">{reportName(report)}</span></span>;
+        const label = <>
+          <span className={nav.backFull}>{HIRING_REPORTS[report]}</span>
+          <span className={nav.backShort}>{REPORT_SHORT[report]}</span>
+        </>;
+        if (report === active) return <span key={report} aria-current="page" title={HIRING_REPORTS[report]}>{label}</span>;
         const href = hiringReportHref(report, from);
-        return <Link key={report} href={href} prefetch={false} scroll={false} aria-label={reportName(report)} title={HIRING_REPORTS[report]} onNavigate={() => rememberPlace(href)}>{REPORT_SHORT[report]}</Link>;
+        return <Link key={report} href={href} prefetch={false} scroll={false} aria-label={reportName(report)} title={HIRING_REPORTS[report]} onNavigate={() => rememberPlace(href)}>{label}</Link>;
       })}
     </nav>
   );

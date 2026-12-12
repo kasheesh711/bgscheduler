@@ -1,10 +1,11 @@
 "use client";
 
 import { memo, useDeferredValue, useEffect, useMemo, useRef } from "react";
+import { FileText, ListFilter } from "lucide-react";
 import { useKeptState } from "./kept-state";
 import { STUCK_RULES, type FunnelReport } from "@/lib/hiring/funnel";
 import { ACTIVE_STAGES, CRITERIA, RESULTS, STAGE_LABELS } from "@/lib/hiring/insights";
-import type { HiringConfig, Stage } from "@/lib/hiring/model";
+import { SUBJECTS, type HiringConfig, type Stage } from "@/lib/hiring/model";
 import { preScreenNote, visitText, type CandidateExtras } from "@/lib/hiring/status";
 import { NO_FILTER, type CandidateFilter, type HiringCandidate, type PreScreenFilter } from "./dashboard";
 import { CRITERION_LABELS, PILL_CLASS, RESULT_CLASS, RESULT_LABELS, type Insights } from "./pipeline-charts";
@@ -22,6 +23,14 @@ const COLUMNS: [SortKey, string][] = [
   ["name", "Candidate"],
   ["stage", "Stage"],
   ["score", "Score"],
+];
+
+const SORT_OPTIONS: [SortKey, boolean, string][] = [
+  ["score", true, "Highest score"], ["score", false, "Lowest score"],
+  ["name", false, "Name A–Z"], ["name", true, "Name Z–A"],
+  ["stage", false, "Stage, first to last"], ["stage", true, "Stage, last to first"],
+  ["days", true, "Longest in stage"], ["days", false, "Shortest in stage"],
+  ["updated", true, "Recently updated"], ["updated", false, "Oldest update"],
 ];
 
 const PRE_SCREEN_FILTERS: PreScreenFilter[] = ["all", "Queued", "Sent", "Replied", "No reply", "Visit booked"];
@@ -80,6 +89,8 @@ type RowProps = {
 /** One row. Memoised, so opening a candidate or typing a search redraws only the rows that change. */
 const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, timing, isReady, clash, isSelected, threshold, weights, onSelect, onOpenResume }: RowProps) {
   const rule = step && STUCK_RULES.find((r) => r.key === step.stageKey);
+  const initials = c.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase();
+  const holdNote = hold && <span className={css.holdNote} title={hold.long.join(" ")}>{hold.short}</span>;
   const flags = [
     c.previouslyContacted && "Contacted",
     !c.email && "No email",
@@ -88,49 +99,35 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
   return (
     <tr aria-rowindex={index} data-candidate-id={c.id} data-selected={isSelected ? "" : undefined} onClick={() => onSelect(c.id)}>
       <td className={css.candidateCell}>
-        <button
-          type="button"
-          className={css.nameButton}
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect(c.id);
-          }}
-        >
-          {c.name}
-        </button>
-        <span className={css.email}>{c.email || "Email needs review"}</span>
-        {timing && <small className={css.timingEvidence}>{timing}</small>}
-        <button
-          type="button"
-          className={css.inlineLink}
-          aria-label={`Résumé for ${c.name}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenResume(c.id);
-          }}
-        >Résumé</button>
+        <div className={css.identity}>
+          <span className={css.initials} data-color={c.id.charCodeAt(c.id.length - 1) % 5} aria-hidden="true">{initials}</span>
+          <div>
+            <button type="button" className={css.nameButton} onClick={(e) => {
+              e.stopPropagation();
+              onSelect(c.id);
+            }}>{c.name}</button>
+            <span className={css.email}>{c.email || "Email needs review"}</span>
+            {timing && <small className={css.timingEvidence}>{timing}</small>}
+          </div>
+        </div>
       </td>
-      <td className={c.stage === "stopped" ? css.mutedCell : undefined}>
-        {STAGE_LABELS[c.stage]}
+      <td data-label="Stage">
+        <span className={css.stageName} data-stage={c.stage}>{STAGE_LABELS[c.stage]}</span>
         {isReady && <span className={css.readyWord}>Ready</span>}
         {step?.stuck && !step.importDateOnly && (
           <span className={css.clashWord} title={`Over the ${rule?.days}-day rule for ${rule?.label}. ${rule?.why ?? ""}`}>
             Stuck
           </span>
         )}
-        {/* The Visit column is hidden on a phone, so the marker sits here with the stage. */}
         {clash && (
           <span className={css.clashWord} title="The booked mock overlaps a Wise class, leave or sit-in. The app did not move the visit.">
             Visit clash
           </span>
         )}
-        {/* The Pre-screen column is hidden on a phone, so its pill sits here. */}
-        {extra && (
-          <span className={`${css.pill} ${css.stagePill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>
-        )}
-        {hold && <span className={`${css.holdNote} ${css.stageHold}`}>{hold!.short}</span>}
+        {extra && <span title="Pre-screen" className={`${css.pill} ${css.stagePill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>}
+        {holdNote}
       </td>
-      <td>
+      <td data-label="Score">
         {c.profileScore === null ? (
           <span className={css.mutedCell}>Not scored</span>
         ) : (
@@ -146,35 +143,47 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           </span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${css.num}`}>
-        {step && !step.importDateOnly ? `${Math.round(step.daysInStage * 10) / 10} d` : <span className={css.mutedCell}>Unknown</span>}
+      <td data-label="Subjects">{c.subjects.join(", ") || <span className={css.mutedCell}>–</span>}</td>
+      <td data-label="Next action" className={css.nextAction}>
+        {rule?.next ?? <span className={css.mutedCell}>–</span>}
+        {rule && <span className={css.pillNote}>Owner · <span>{rule.owner}</span></span>}
       </td>
-      <td className={css.widestOnly} title={rule?.next}>{rule?.next ?? <span className={css.mutedCell}>–</span>}</td>
-      <td className={css.widestOnly} title={rule?.owner}>{rule?.owner ?? <span className={css.mutedCell}>–</span>}</td>
-      <td className={`${css.wideOnly} ${css.preCell}`}>
+      <td data-label="Days in stage">
+        {step && !step.importDateOnly
+          ? <span className={css.days} data-late={step.stuck || undefined}>{Math.round(step.daysInStage * 10) / 10} d</span>
+          : <span className={css.mutedCell}>Unknown</span>}
+      </td>
+      <td className={css.resumeCell}>
+        <button
+          type="button"
+          className={css.inlineLink}
+          aria-label={`Résumé for ${c.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenResume(c.id);
+          }}
+        ><FileText size={15} aria-hidden />Résumé</button>
+      </td>
+      <td className={css.extraField} data-label="Pre-screen">
         {extra && (
           <>
             <span className={`${css.pill} ${PILL_CLASS[extra.pre.status]}`}>{extra.pre.status}</span>
             <span className={css.pillNote}>{preScreenNote(extra.pre)}</span>
           </>
         )}
-        {hold && (
-          <span className={css.holdNote} title={hold!.long.join(" ")}>
-            {hold!.short}
-          </span>
-        )}
+        {holdNote}
       </td>
-      <td className={`${css.wideOnly} ${css.xwide}`}>
+      <td className={css.extraField} data-label="Pre-screen score">
         {c.preScreenScore === null ? (
           <span className={css.mutedCell}>–</span>
         ) : (
           <span className={css.num}>{Math.round(c.preScreenScore * 10) / 10}</span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${extra?.visit ? "" : css.mutedCell}`}>
+      <td className={css.extraField} data-label="Visit">
         {extra?.visit ? visitText(extra.visit) : "–"}
       </td>
-      <td className={css.wideOnly}>
+      <td className={css.extraField} data-label="Evidence">
         {c.profileAssessment ? (
           <span className={css.dots}>
             {CRITERIA.map((id) => {
@@ -195,7 +204,7 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           <span className={css.mutedCell}>–</span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${css.xwide} ${css.truncate}`} title={c.universityAssessment?.name ?? undefined}>
+      <td className={css.extraField} data-label="University">
         {c.universityAssessment ? (
           <>
             {c.universityAssessment.name ?? "Not confirmed"}
@@ -207,12 +216,8 @@ const CandidateRow = memo(function CandidateRow({ index, c, extra, step, hold, t
           <span className={css.mutedCell}>–</span>
         )}
       </td>
-      <td className={`${css.wideOnly} ${css.truncate}`} title={c.subjects.join(", ")}>
-        {c.subjects.slice(0, 2).join(", ") || <span className={css.mutedCell}>–</span>}
-        {c.subjects.length > 2 && <span className={css.points}>+{c.subjects.length - 2}</span>}
-      </td>
-      <td className={`${css.wideOnly} ${css.xwide} ${css.mutedCell} ${css.truncate}`}>{flags.join(", ")}</td>
-      <td className={`${css.wideOnly} ${css.xwide} ${css.mutedCell}`}>{shortDate(c.updatedAt)}</td>
+      <td className={css.extraField} data-label="Flags">{flags.join(", ") || "–"}</td>
+      <td className={css.extraField} data-label="Updated">{shortDate(c.updatedAt)}</td>
     </tr>
   );
 });
@@ -259,6 +264,7 @@ export function CandidateTable({
   const [drawn, setDrawn] = useKeptState("overview.drawnRows", ROWS_PER_DRAW);
   const scroller = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLTableRowElement>(null);
+  const [allFields, setAllFields] = useKeptState("overview.allFields", false);
   const [tableTools, setTableTools] = useKeptState("overview.tableTools", {
     query: "",
     sort: { key: "score" as SortKey, descending: true },
@@ -324,7 +330,7 @@ export function CandidateTable({
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [shape, setDrawn]);
 
-  const tabs: [CandidateFilter["stage"], string, number][] = [
+  const stages: [CandidateFilter["stage"], string, number][] = [
     ["all", "All", insights.total],
     ["ready", "Ready", insights.ready],
     // No reply and No booking are stages too, so they filter like the rest.
@@ -337,51 +343,66 @@ export function CandidateTable({
   const isActive = (c: HiringCandidate) => ACTIVE_STAGES.includes(c.stage);
   const activeTotal = candidates.filter(isActive).length;
   const subjectSupply = filter.subject ? insights.subjects.find(row => row.subject === filter.subject) : undefined;
-  const isFiltered = filter.bucket !== null || !!filter.subject || filter.prescreen !== "all" || !!filter.ids || !!query;
+  const isFiltered = filter.stage !== "all" || filter.bucket !== null || !!filter.subject || filter.prescreen !== "all" || !!filter.ids || !!query;
 
   return (
-    <section id="candidate-table" className={css.tableSection} aria-label="Candidates">
-      <div className={css.tableTools}>
-        <div className={css.tabs} role="group" aria-label="Filter by stage">
-          {tabs.map(([value, label, count]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filter.stage === value}
-              onClick={() => setFilter({ ...filter, stage: value, ids: undefined })}
-            >
-              {label} <span className={css.tabCount}>{count}</span>
-            </button>
-          ))}
-        </div>
-        <input
-          className={css.search}
-          type="search"
-          id="hiring-candidate-search"
-          placeholder="Search name, email or stage"
-          aria-label="Search candidates"
-          value={query}
-          onChange={(e) => updateTools({ ...tools, query: e.target.value })}
-        />
+    <section id="candidate-table" className={`${css.tableSection} ${css.directory}`} aria-label="Candidates" data-all-fields={allFields || undefined}>
+      <div className={css.directoryHeader}>
+        <h2>Candidates <span>({rows.length})</span></h2>
+        <label className={css.listSearch}>
+          <ListFilter size={16} aria-hidden />
+          <input
+            type="search"
+            id="hiring-candidate-search"
+            placeholder="Name, email, stage"
+            aria-label="Search candidates"
+            value={query}
+            onChange={(e) => updateTools({ ...tools, query: e.target.value })}
+          />
+        </label>
+        <label className={css.moreFields}>
+          <input type="checkbox" checked={allFields} onChange={e => setAllFields(e.target.checked)} />
+          All fields
+        </label>
       </div>
-      <div className={css.tableTools}>
-        <div className={css.tabs} role="group" aria-label="Filter by pre-screen status">
-          {PRE_SCREEN_FILTERS.map((value, i) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filter.prescreen === value}
-              onClick={() => setFilter({ ...filter, prescreen: value })}
-            >
-              {value === "all" ? "All pre-screen" : value} <span className={css.tabCount}>{preCounts[i]}</span>
-            </button>
-          ))}
-        </div>
+      <div className={css.directoryFilters}>
+        <label>Stage
+          <select aria-label="Filter by stage" value={filter.stage}
+            onChange={e => setFilter({ ...filter, stage: e.target.value as CandidateFilter["stage"] })}>
+            {stages.map(([value, label, count]) => <option key={value} value={value}>{label} ({count})</option>)}
+          </select>
+        </label>
+        <label>Subject
+          <select aria-label="Subject" value={filter.subject ?? ""}
+            onChange={e => setFilter({ ...filter, subject: (e.target.value || null) as CandidateFilter["subject"] })}>
+            <option value="">All subjects</option>
+            {SUBJECTS.map(subject => <option key={subject}>{subject}</option>)}
+          </select>
+        </label>
+        <label>Pre-screen
+          <select aria-label="Filter by pre-screen status" value={filter.prescreen}
+            onChange={e => setFilter({ ...filter, prescreen: e.target.value as PreScreenFilter })}>
+            {PRE_SCREEN_FILTERS.map((value, i) => (
+              <option key={value} value={value}>{value === "all" ? "All" : value} ({preCounts[i]})</option>
+            ))}
+          </select>
+        </label>
+        <label>Sort
+          <select aria-label="Sort" value={SORT_OPTIONS.findIndex(([key, descending]) => key === sort.key && descending === sort.descending)}
+            onChange={e => {
+              const [key, descending] = SORT_OPTIONS[e.target.selectedIndex];
+              updateSort({ key, descending });
+            }}>
+            {SORT_OPTIONS.map(([, , label], index) => <option key={label} value={index}>{label}</option>)}
+          </select>
+        </label>
       </div>
       <p id="hiring-candidate-results" tabIndex={-1} className={css.activeFilters}>
-        {rows.length} shown · {rows.filter(isActive).length} of {activeTotal} active candidates
+        <span role="status">{rows.length} shown · {rows.filter(isActive).length} of {activeTotal} active candidates</span>
+        {funnel?.capped && <span>This list covers the {candidates.length.toLocaleString("en-GB")} most recently updated candidates. Use Find résumé for older records.</span>}
         {isFiltered && (
           <>
+            {filter.stage !== "all" && ` · ${filter.stage === "ready" ? "Ready" : STAGE_LABELS[filter.stage]}`}
             {filter.bucket !== null && ` · Score ${filter.bucket}–${filter.bucket === 90 ? 100 : filter.bucket + 9}`}
             {filter.subject && ` · ${filter.subject}`}
             {subjectSupply && <span>{subjectSupply.candidates} in subject supply before table filters. Supply excludes Stopped, Hired and Rejected. The active subtotal also excludes No reply, No booking and Soft rejected.</span>}
@@ -391,7 +412,7 @@ export function CandidateTable({
               type="button"
               className={css.inlineLink}
               onClick={onReturnFromFinding ?? (() => {
-                setFilter({ ...NO_FILTER, stage: filter.stage });
+                setFilter(NO_FILTER);
                 updateTools({ ...tools, query: "" });
               })}
             >
@@ -400,7 +421,7 @@ export function CandidateTable({
           </>
         )}
       </p>
-      <div ref={scroller} className={css.tableScroll}>
+      <div ref={scroller} className={css.tableScroll} role="region" aria-label="Candidate list" tabIndex={0}>
         <table className={css.table} aria-rowcount={rows.length + 1}>
           <thead>
             <tr aria-rowindex={1}>
@@ -423,28 +444,28 @@ export function CandidateTable({
                   </button>
                 </th>
               ))}
-              <th className={css.wideOnly} aria-sort={sort.key === "days" ? (sort.descending ? "descending" : "ascending") : "none"}>
+              <th>Subjects</th>
+              <th>Next action</th>
+              <th aria-sort={sort.key === "days" ? (sort.descending ? "descending" : "ascending") : "none"}>
                 <button type="button" onClick={() => updateSort({ key: "days", descending: sort.key === "days" ? !sort.descending : true })}>
-                  Days in stage
+                  Days<span className="sr-only"> in stage</span>
                   <span aria-hidden="true">{sort.key === "days" ? (sort.descending ? " ↓" : " ↑") : ""}</span>
                 </button>
               </th>
-              <th className={css.widestOnly}>Next action</th>
-              <th className={css.widestOnly}>Owner</th>
-              <th className={css.wideOnly}>Pre-screen</th>
-              <th className={`${css.wideOnly} ${css.xwide}`}>Pre-screen score</th>
-              <th className={css.wideOnly}>Visit</th>
-              <th className={css.wideOnly} title="Degree, Subject, Curriculum, Teaching, English">
+              <th>File</th>
+              <th className={css.extraField}>Pre-screen</th>
+              <th className={css.extraField}>Pre-screen score</th>
+              <th className={css.extraField}>Visit</th>
+              <th className={css.extraField} title="Degree, Subject, Curriculum, Teaching, English">
                 <span className={css.evidenceHead}>
                   {CRITERIA.map((id) => (
                     <abbr key={id} title={CRITERION_LABELS[id]}>{CRITERION_LABELS[id][0]}</abbr>
                   ))}
                 </span>
               </th>
-              <th className={`${css.wideOnly} ${css.xwide}`}>University</th>
-              <th className={css.wideOnly}>Subjects</th>
-              <th className={`${css.wideOnly} ${css.xwide}`}>Flags</th>
-              <th className={`${css.wideOnly} ${css.xwide}`} aria-sort={sort.key === "updated" ? (sort.descending ? "descending" : "ascending") : "none"}>
+              <th className={css.extraField}>University</th>
+              <th className={css.extraField}>Flags</th>
+              <th className={css.extraField} aria-sort={sort.key === "updated" ? (sort.descending ? "descending" : "ascending") : "none"}>
                 <button
                   type="button"
                   onClick={() => updateSort({ key: "updated", descending: sort.key === "updated" ? !sort.descending : true })}

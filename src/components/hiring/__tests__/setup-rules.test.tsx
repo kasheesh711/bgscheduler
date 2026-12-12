@@ -95,8 +95,8 @@ describe("Rules and setup", () => {
       preScreenThreshold: 55,
     });
     const html = panel(config);
-    const pre = html.slice(html.indexOf("Pre-screen email rules"), html.indexOf("Onsite invitation rules"));
-    const onsite = html.slice(html.indexOf("Onsite invitation rules"), html.indexOf("Pre-screen score weights"));
+    const pre = html.slice(html.indexOf("Pre-screen email rules</h2>"), html.indexOf("Onsite invitation rules</h2>"));
+    const onsite = html.slice(html.indexOf("Onsite invitation rules</h2>"), html.indexOf("Pre-screen score weights</h2>"));
     expect([
       value(pre, "Maximum sent each day"),
       value(pre, "Maximum sent each week"),
@@ -163,7 +163,7 @@ describe("Rules and setup", () => {
       ],
     });
     const html = panel(config);
-    const list = html.slice(html.indexOf("Subject priority"));
+    const list = html.slice(html.indexOf("Subject priority</h2>"));
     expect(list.indexOf("Physics")).toBeLessThan(list.indexOf("Mathematics"));
     expect(list).toContain('aria-label="Move Physics up"');
     expect(list).toContain('aria-label="Move Mathematics down"');
@@ -178,7 +178,7 @@ describe("Rules and setup", () => {
 
   it("lists a new SEEK work-rights answer unticked, and the accepted one ticked", () => {
     const html = panel(make());
-    const rights = html.slice(html.indexOf("Accepted SEEK work-rights answers"), html.indexOf("Subject priority"));
+    const rights = html.slice(html.indexOf("Accepted SEEK work-rights answers"), html.indexOf("Subject priority</h2>"));
     const accepted = /<input[^>]*>\s*<span>I have permanent work rights with no restrictions/.exec(rights)![0];
     expect(accepted).toContain("checked");
     const resident = /<input[^>]*>\s*<span>I am a long term/.exec(rights)![0];
@@ -188,8 +188,8 @@ describe("Rules and setup", () => {
 
   it("shows the empty pass score as a blocker for automatic invitations, not for the form", () => {
     const empty = panel(make());
-    const onsite = empty.slice(empty.indexOf("Onsite invitation rules"), empty.indexOf("Pre-screen score weights"));
-    const pre = empty.slice(empty.indexOf("Pre-screen email rules"), empty.indexOf("Onsite invitation rules"));
+    const onsite = empty.slice(empty.indexOf("Onsite invitation rules</h2>"), empty.indexOf("Pre-screen score weights</h2>"));
+    const pre = empty.slice(empty.indexOf("Pre-screen email rules</h2>"), empty.indexOf("Onsite invitation rules</h2>"));
     expect(onsite).toContain("No pass score is set. Automatic onsite invitations cannot run until you set one.");
     expect(pre).not.toContain("No pass score");
     expect(pre).toContain("The pre-screen form is not affected.");
@@ -201,14 +201,14 @@ describe("Rules and setup", () => {
     const html = panel(make());
     expect(html).toContain("Completed bachelor");
     expect(html).toContain("A weekend day and a weekday after 15:00");
-    const weights = html.slice(html.indexOf("Pre-screen score weights"), html.indexOf("Hard stops"));
+    const weights = html.slice(html.indexOf("Pre-screen score weights</h2>"), html.indexOf("Hard stops</h2>"));
     expect(value(weights, "University prestige")).toBe("10");
     expect(value(weights, "Written answers")).toBe("15");
   });
 
   it("shows head days with a visible Tutor Attendance warning, and the enrolled head marked", () => {
     const html = panel(make());
-    const section = html.slice(html.indexOf("Head office days"));
+    const section = html.slice(html.indexOf("Head office days</h2>"));
     expect(section).toContain("This also changes Tutor Attendance.");
     expect(section).toContain("Peat");
     expect(section).toContain("Tutor Attendance schedule");
@@ -220,7 +220,7 @@ describe("Rules and setup", () => {
 
   it("warns for a head with no saved hours, and not for one with hours", () => {
     const html = panel(make());
-    const section = html.slice(html.indexOf("Head office days"));
+    const section = html.slice(html.indexOf("Head office days</h2>"));
     expect(section.match(/No saved hours: this head gets no visit times\./g)).toHaveLength(1);
     expect(section.indexOf("No saved hours")).toBeGreaterThan(section.indexOf("Gift"));
     expect(section.slice(0, section.indexOf("Gift"))).not.toContain("No saved hours");
@@ -267,7 +267,7 @@ describe("Rules and setup", () => {
 
   it("names the heads whose days are not saved in the sticky bar, and shows nothing when all are saved", () => {
     const html = panel(make(), {}, make(), { dayDrafts: { Peat: [true, false, true, true, true], Gift: [true, true, true, true, true] } });
-    const bar = html.slice(0, html.indexOf("Screening rules"));
+    const bar = html.slice(0, html.indexOf("Screening rules</h2>"));
     expect(bar).toContain("Head days not saved: Gift, Peat");
     expect(bar).toMatch(/role="alert"|role="status"/);
     expect(panel(make())).not.toContain("Head days not saved");
@@ -277,10 +277,11 @@ describe("Rules and setup", () => {
 
   it("shows the saved and error messages in the sticky bar, at every width", () => {
     const html = panel(make(), {}, make(), { notice: "Saved.", error: "Settings changed. Refresh this page." });
-    const bar = html.slice(0, html.indexOf("Screening rules"));
+    const bar = html.slice(0, html.indexOf("Screening rules</h2>"));
     expect(bar).toMatch(/role="status"[^>]*>Saved\./);
     expect(bar).toMatch(/role="alert"[^>]*>Settings changed\. Refresh this page\./);
-    const quiet = panel(make()).slice(0, html.indexOf("Screening rules"));
+    const saved = panel(make());
+    const quiet = saved.slice(0, saved.indexOf("Screening rules</h2>"));
     expect(quiet).not.toContain("Saved.");
   });
 

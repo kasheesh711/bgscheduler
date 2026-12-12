@@ -73,7 +73,7 @@ function Table({ head: columns, rows, empty }: { head: string[]; rows: ReactNode
           {rows.map((cells, i) => (
             <tr key={i}>
               {cells.map((cell, j) => (
-                <td key={j}>{cell}</td>
+                <td key={j} data-label={columns[j]}><span>{cell}</span></td>
               ))}
             </tr>
           ))}
@@ -111,7 +111,7 @@ export function RunSheetScreen({ data, now, initialTab = "sheet" }: { data: Omit
 
   return (
     <section className={css.panel} aria-labelledby="visit-day-title">
-      <h2 id="visit-day-title" className={css.panelTitle}>
+      <h2 id="visit-day-title" className="sr-only">
         Visit day
       </h2>
       <div className={css.tabs} role="group" aria-label="Visit day views">
