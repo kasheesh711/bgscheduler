@@ -1,3 +1,5 @@
+import { attendance } from "@/lib/hiring/attendance";
+import { deliverRequestAlerts, saveRequest } from "@/lib/hiring/contact";
 import { after, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { subjectSchema } from "@/lib/hiring/model";
@@ -51,6 +53,13 @@ export async function POST(
     const kind = readBookingToken(token).kind;
     const visit = kind === "visit" || kind === "paper-visit" || kind === "two-day" || kind === "retest";
     const body = await request.json();
+    if (body?.type === "request") {
+      await saveRequest(getDb(), token, body);
+      after(() => deliverRequestAlerts(getDb()));
+      return NextResponse.json({ ok: true }, { headers });
+    }
+    if (body?.type === "attendance")
+      return NextResponse.json(await attendance(getDb(), token, true), { headers });
     if (kind === "staff-interview") {
       const saved = await bookStaff(token, body);
       after(() => deliverStaffBooking(getDb(), saved.id).catch((error) =>

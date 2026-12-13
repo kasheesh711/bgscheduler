@@ -20,7 +20,7 @@ const data: StaffDashboard = {
 };
 data.roles[0].candidates.push({
   id: "11111111-1111-4111-8111-111111111111", name: "Ann Example", email: "ann@example.com", phone: null, seekApplicationId: "a1", alsoInvited: null,
-  stage: "new", invitedAt: null, linkExpiresAt: null, interviewStart: null, meetUrl: null, moved: false, calendarError: null, resultNote: null, actions: ["invite", "cancel"], messages: [], retry: false,
+  stage: "new", invitedAt: null, linkExpiresAt: null, interviewStart: null, meetUrl: null, attendanceConfirmed: false, moved: false, calendarError: null, resultNote: null, actions: ["invite", "cancel"], messages: [], retry: false,
 });
 
 describe("StaffHiring", () => {

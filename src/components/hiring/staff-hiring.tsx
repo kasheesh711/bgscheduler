@@ -254,6 +254,7 @@ function Interviews({ roles, now, busy, run, one }: { roles: Role[]; now: Date; 
               <li key={person.id} className="flex items-baseline gap-3 py-1">
                 <time dateTime={person.interviewStart!} className="w-11 shrink-0 font-semibold tabular-nums">{timeLabel(person.interviewStart!)}</time>
                 <span className="min-w-0 flex-1">{person.name} <span className="text-muted-foreground">{of(role)}</span>
+                  {person.attendanceConfirmed && <span className="block text-emerald-700">Attendance confirmed</span>}
                   {person.calendarError && <span className="block text-destructive">No calendar event yet</span>}</span>
                 {person.meetUrl && <a className="shrink-0 underline underline-offset-4" href={person.meetUrl} target="_blank" rel="noopener noreferrer">Meet</a>}
               </li>
@@ -474,7 +475,7 @@ function PersonRow({ person, busy, run }: { person: Person; busy: boolean; run: 
       </td>
       <td className="p-2">{person.email}</td>
       <td className="p-2">
-        {STAGE[person.stage]}{person.moved && " (moved once)"}
+        {STAGE[person.stage]}{person.stage === "booked" && person.attendanceConfirmed && " · Attendance confirmed"}{person.moved && " (moved once)"}
         {person.resultNote && <span className="block text-xs text-muted-foreground">{person.resultNote}</span>}
         {personProblems(person).map((p) => <span key={p} className="block text-xs text-destructive">{p}</span>)}
       </td>

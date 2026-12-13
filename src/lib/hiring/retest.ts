@@ -1,6 +1,6 @@
 import { hiringEmail, TWO_DAY_STEPS, VISIT_BRING, VISIT_LENGTH } from "./email";
 import type { PaperSheet } from "./marking-sheet";
-import type { HiringConfig, Subject } from "./model";
+import { MOCK_TIMES, type HiringConfig, type Subject } from "./model";
 
 // Kevin, 30 Nov 2026: a candidate with a counted paper fail and a sent Reject can get one retest in another subject.
 // Staff click only, once per candidate ever: the outbox key is the record, and its time marks where the new visit starts.
@@ -65,5 +65,5 @@ export const retestEmail = (input: {
     stepsHeading: "Your test and mock teaching",
     steps: TWO_DAY_STEPS,
     list: VISIT_BRING,
-    after: ["This is your one retest. You can move your times 2 times, up to 24 hours before the test starts."],
+    after: [MOCK_TIMES, "This is your one retest. You can move your times 2 times, up to 24 hours before the test starts."],
   });

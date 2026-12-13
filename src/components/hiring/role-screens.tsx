@@ -377,6 +377,7 @@ function OfferList({ data, reload, onFinalReview, onOpenEmailLog }: {
                       aria-label={signing && visitEnded && !offer.uploadedAt ? `${signing}, visit ended` : undefined}>
                       {signing ? (
                         <><time dateTime={offer.booking?.start}>{signing}</time>
+                          {offer.booking?.attendanceConfirmed && <span className={r.offerNote}>Attendance confirmed</span>}
                           {visitEnded && !offer.uploadedAt && <span className={r.offerNote}>Visit ended</span>}</>
                       ) : offer.unknown.booking ? "Signing unknown" : "Unbooked"}
                     </td>

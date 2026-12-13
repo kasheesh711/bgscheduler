@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hiringEmail, hiringEmailHtmlFromText, HIRING_LINE_URL, mockPrep } from "../email";
+import { hiringEmail, hiringEmailHtmlFromText, mockPrep } from "../email";
 import { SUBJECTS } from "../model";
 import { callInviteEmail, preScreenEmail, visitInviteEmail } from "../service";
 
@@ -16,14 +16,14 @@ describe("hiringEmail", () => {
       after: ["Bring one topic."],
     });
     expect(email.text).toBe(
-      `Dear Ann & Bo,\n\nHello.\n\nSubject: Physics\n\nBook your visit:\nhttps://bgscheduler.vercel.app/hiring/book/t\n\nBring one topic.\n\nQuestions? Reply to this email, or message us on LINE. ${HIRING_LINE_URL}\n\nBeGifted Education`,
+      `Dear Ann & Bo,\n\nHello.\n\nSubject: Physics\n\nBook your visit:\nhttps://bgscheduler.vercel.app/hiring/book/t\n\nBring one topic.\n\nQuestions about your application? Contact the hiring team.\n\nBeGifted Education`,
     );
     expect(email.html).toContain("Dear Ann &amp; Bo,");
     expect(email.html).toContain("Book &lt;now&gt;");
     expect(email.html).toContain('href="https://bgscheduler.vercel.app/hiring/book/t"');
     expect(email.html).toContain(">Physics<");
     expect(email.html).toContain("/brand/email/v3/logo-horizontal.png");
-    expect(email.html).toContain(HIRING_LINE_URL);
+    expect(email.html).not.toMatch(/LINE|line\.me/);
   });
 
   it("refuses a link that is not http(s)", () => {

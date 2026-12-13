@@ -108,6 +108,7 @@ const CandidateInspector = dynamic(() => CHUNKS.inspector().then((m) => m.Candid
 });
 
 export type HiringData = Awaited<ReturnType<typeof dashboard>> & {
+  inboxAccess?: boolean;
   reviewAccess?: { hr: boolean; gift: boolean };
   /** The head who is signed in, so /hiring opens on their own Heads screen. Null for other staff. */
   viewerHead?: string | null;
@@ -609,6 +610,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
     </a>}
   </>;
   const relatedPages = <div className={nav.related}>
+    {!demo && data?.inboxAccess && <Link href="/hiring/inbox" prefetch={false}>Candidate inbox</Link>}
     {fullAccess && !demo && <Link href="/hiring/staff" prefetch={false} aria-label="Staff hiring: office roles">
       <UsersRound aria-hidden />Staff hiring
     </Link>}
@@ -718,6 +720,7 @@ export function HiringDashboard({ head = null, fullAccess = false }: { head?: st
             {view === "heads" && personalHead ? "My list" : VIEWS[view]}
           </h1>
           {view === "heads" && data?.viewerHead && <p className={css.subtitle}>{nickname(headName(data.viewerHead, data.tutors))}</p>}
+          {role && !demo && data?.inboxAccess && <Link className="text-sm underline" href="/hiring/inbox">Candidate inbox</Link>}
           {role && view !== "heads" && !demo && data?.reviewAccess?.hr &&
             <Link className="text-sm underline underline-offset-4" href="/hiring/onboarding">Tutor onboarding and Experts access</Link>}
         </div>

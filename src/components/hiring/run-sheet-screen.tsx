@@ -126,6 +126,8 @@ export function RunSheetScreen({ data, now, initialTab = "sheet", onOpenRecord }
                   </td>
                   <td data-label="Candidate">
                     {candidate(r)}
+                    {r.status === "confirmed" && date >= today && <span className={s.muted}>{r.attendanceConfirmed
+                      ? "Attendance confirmed" : date <= shiftDate(today, 1) ? "Attendance unconfirmed" : ""}</span>}
                     {r.status !== "confirmed" && <span className={s.status}>{r.status.replaceAll("_", " ")}</span>}
                     <span className={s.subject}>{r.subject ?? review(NO_SUBJECT)}</span>
                   </td>

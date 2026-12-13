@@ -18,7 +18,7 @@ function person(name: string, stage: Person["stage"], invited: string | null, in
     id: `11111111-1111-4111-8111-${n}`, name, email: `${name.toLowerCase().replace(/[^a-z]+/g, ".")}@example.com`, phone: `08${n.slice(-8)}`,
     seekApplicationId: `app-${seq}`, alsoInvited: null, stage, invitedAt: invited,
     linkExpiresAt: invited ? new Date(Date.parse(invited) + 14 * DAY).toISOString() : null,
-    interviewStart: interview, meetUrl: booked ? "https://meet.google.com/abc-defg-hij" : null, moved: false, calendarError: null, resultNote: null,
+    interviewStart: interview, meetUrl: booked ? "https://meet.google.com/abc-defg-hij" : null, attendanceConfirmed: false, moved: false, calendarError: null, resultNote: null,
     actions: stage === "new" ? ["invite", "cancel"] : stage === "invited" ? ["newLink", "cancel"]
       : booked ? (interview && Date.parse(interview) <= FIXTURE_NOW.getTime() ? ["rebook", "cancel", "result"] : ["rebook", "cancel"])
       : stage === "cancelled" || stage === "no_show" ? ["newLink"] : [],

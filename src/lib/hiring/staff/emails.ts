@@ -45,7 +45,7 @@ export function staffConfirmedEmail(input: { name: string; role: string; start: 
     details: [{ label: "Time", value: `${when(input.start)}–${clock(input.end)} (Bangkok)` }, place(input)],
     ...(input.moveLink && { action: { label: "Move your interview", url: input.moveLink } }),
     after: [
-      input.moveLink ? "You can move this interview once, up to 24 hours before it starts." : "To change this time, reply to this email.",
+      input.moveLink ? "You can move this interview once, up to 24 hours before it starts." : "To change this time, use the contact link below.",
       ...(input.mode === "meet" ? ["Please join from a quiet place, with your camera and microphone on."] : ["Please arrive 10 minutes early."]),
       "The BeGifted team",
     ],
@@ -60,7 +60,7 @@ export function staffCancelledEmail(input: { name: string; role: string; start: 
     title: "Your interview is cancelled",
     hero: "r1",
     name: input.name,
-    paragraphs: [`We cancelled your interview for the ${input.role} role on ${when(input.start)} (Bangkok).`, "If you have questions, reply to this email."],
+    paragraphs: [`We cancelled your interview for the ${input.role} role on ${when(input.start)} (Bangkok).`, "If you have questions, use the contact link below."],
     after: ["The BeGifted team"],
   });
 }

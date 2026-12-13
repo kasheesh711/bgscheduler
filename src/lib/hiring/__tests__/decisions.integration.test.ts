@@ -44,6 +44,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   vi.clearAllMocks();
+  vi.stubEnv("AUTH_SECRET", "test-secret");
   vi.stubEnv("HIRING_WRITES_ENABLED", "true");
   vi.stubEnv("VERCEL_ENV", "production");
   vi.mocked(createOutboundEmailSender).mockReturnValue({ sendEmail });

@@ -1,3 +1,4 @@
+import { candidateMail } from "../contact";
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { z } from "zod";
@@ -44,7 +45,8 @@ export async function sendStaffMessage(
   if (!claimed) return "skipped" as const;
   try {
     await createOutboundEmailSender("primary", { audience: "candidate", strictOutcome: true }).sendEmail({
-      to: message.to, cc: [], ...message.email, idempotencyKey: message.key,
+      to: message.to, cc: [], subject: message.email.subject, idempotencyKey: message.key,
+      ...candidateMail(message.candidateId, message.email.text, message.email.html, true),
     });
     await db.update(s.hiringStaffMessages).set({ status: "sent", sentAt: new Date() }).where(eq(s.hiringStaffMessages.id, claimed.id));
     return "sent" as const;
@@ -281,11 +283,11 @@ export async function staffDashboard(db: Database = getDb(), now = new Date()) {
           id: c.id, name: c.name, email: c.email, phone: c.phone, seekApplicationId: c.seekApplicationId, alsoInvited,
           stage: c.stage, invitedAt: c.invitedAt?.toISOString() ?? null, linkExpiresAt: c.linkExpiresAt?.toISOString() ?? null,
           interviewStart: c.interviewStart?.toISOString() ?? null, meetUrl: c.stage === "booked" ? c.meetUrl : null,
-          moved: c.moved, calendarError: c.calendarError, resultNote: c.resultNote,
+          attendanceConfirmed: !!c.attendanceConfirmedAt, moved: c.moved, calendarError: c.calendarError, resultNote: c.resultNote,
           actions: staffActions(c, now).filter((a) => a !== "invite" || !alsoInvited),
           messages: own.map((m) => ({ kind: m.kind, status: m.status, error: m.error, sentAt: m.sentAt?.toISOString() ?? null })),
           // Retry is for a failed email or a calendar error. An uncertain email is checked in admin@'s Sent folder first.
-          retry: !!c.calendarError || own.some((m) => m.status === "failed"),
+          retry: !!c.calendarError || own.some((m) => m.kind !== "attendance" && m.status === "failed"),
         };
       }),
     })),

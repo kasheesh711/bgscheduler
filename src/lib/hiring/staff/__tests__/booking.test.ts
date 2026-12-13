@@ -13,7 +13,7 @@ describe("staff-interview link", () => {
       .toEqual({ id, kind: "staff-interview", exp: expires.getTime() / 1000 });
     // Links already sent store the kind's index, so a new kind goes last.
     expect(tokenKindSchema.options.indexOf("call")).toBe(6);
-    expect(tokenKindSchema.options.at(-1)).toBe("staff-interview");
+    expect(tokenKindSchema.options.indexOf("staff-interview")).toBe(11);
   });
   it("a link is current only while its expiry is the one stored", () => {
     const stored = new Date("2026-12-15T05:00:00Z");

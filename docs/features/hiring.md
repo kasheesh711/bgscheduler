@@ -2,6 +2,17 @@
 
 Status: visit automation is live with sending off (2 Nov 2026). The three-stage revamp is complete in code on stacked pull requests #246 to #254. Local checks passed. Migrations `0120` and `0121` are applied to production. Merge, deployment, live use and acceptance are separate steps, listed in [Go-live for the revamp](#go-live-for-the-revamp).
 
+## Candidate requests and attendance
+
+Apply migration `0139_hiring_requests.sql` before you release this change. Update the app and the separate Hiring worker together. Check existing cases before the first run. The rules below also apply to older eligible records.
+
+- Candidate emails include a **Contact the hiring team** link. The link lasts 30 days. The candidate sees no personal recipient name. A request leaves the current booking in place.
+- Ask candidates to choose a time that their subject head offers. Teachers have classes all weekend. Mock teaching is available Monday to Friday only. Paper tests can still take place at weekends. If no time works, the candidate can suggest up to three weekday dates and start times in Bangkok time. Exclude holidays.
+- Only the owner can open the [Candidate inbox](/hiring/inbox). Select **Mock times** to see proposed times. The email alert links to the request and omits the message and candidate details. Update the candidate record before you mark a request resolved. You can reopen a request.
+- With automation and delivery on, the Hiring delivery job starts to request confirmation at 09:00 Bangkok time on the day before each visit. The candidate must select the confirmation button. Opening the link has no effect. A missed confirmation does not cancel a booking or record a no-show.
+- With automation on, Hiring moves a recorded visit no-show to **Stopped** immediately. The delivery job also checks for missing paper updates 48 hours after the scheduled end of the latest test. It records a separate reason for a missing update. It keeps the history and sends no rejection.
+- An open request, a current or future booking, or a draft or sent decision blocks retirement. For a missing update, Hiring also checks for paper evidence, a waiver, a pass or mock results. The job checks eligibility again on later runs.
+
 ## Find a candidate
 
 Open [Hiring](/hiring). Select **Find a candidate** or press **⌘ K** or **Ctrl K**. Search by name or email. Search includes older applications outside the current list.
@@ -404,7 +415,7 @@ A person with Hiring access can click **Invite to onsite visit** on a candidate 
 - A click cannot pass a hard stop. A click cannot pass a full limit: it is refused with a message that names the limit. To send more, raise the number.
 - A click cannot invite for a subject that is not hiring, or for a subject that has no head.
 - A click counts toward the limits. It does not change the queue order for other candidates.
-- **Send new link** is a click that works after a cancel, a no-show or No booking. It is the one permitted repeat invitation. It obeys the limits and resets the move-once count.
+- **Send new link** is a click that works after a cancellation or while the candidate is in No booking. It is the one permitted repeat invitation. It obeys the limits and resets the move-once count.
 
 ### Tracker rule
 
@@ -432,10 +443,10 @@ A signed, expiring link at `/hiring/book/{token}` offers the visit.
 - One email holds both times. Two private Google Calendar events are created: the exam for the candidate, and the mock for the candidate and the head. The head's registered LINE group gets a notice. A booked or moved notice ends with a **candidate page** link for the interviewer (see [Interviewer candidate page](#interviewer-candidate-page)).
 - **Move twice.** The candidate can move the visit two times through the link (`CANDIDATE_MOVES`; Kevin, 10 Dec 2026, was one time), up to 24 hours before it starts. A move cancels the old rows and inserts new rows linked by `reschedule_of`; the length of that chain behind the test is the count. Each confirmation email holds the move button while a move is left. Later changes go through staff.
 - **Staff change a time.** The candidate panel on the Hiring page has **Change time** (`ChangeTime`, `src/components/hiring/change-time.tsx`). It lists days, then the open times of a day, for the test and for the mock teaching. `staffVisitTimes` builds the lists with `availableSlots`, the same function as the candidate's link, so every rule holds: test office hours and room, the head's saved office days and hours (a work-from-home day gives no time), Wise classes and leave, lunch, sit-ins, other hiring bookings and the head's weekly limit. `moveVisitByStaff` reads the lists again inside the lock, does the live Wise check on the head's hour, and refuses a mock that does not follow the test. Only a row whose time changes is replaced; the changed visit gets a new `visit_id`, and a kept row moves to it, so a visit's rows keep one status. When the mock goes to another head, the kept test's calendar event is brought up to date in place (title and color name the head), with no cancel and no new invitation. The button shows only while a confirmed test or mock teaching is ahead, and not for a stopped or decided candidate. When the booked head is not in the office at the booked hour and another head is free, staff can give that same hour to the other head. A test-only change reads no Wise data, so a stale Wise copy does not stop it. An unsent first confirmation is cancelled. The candidate's move count and the 24-hour rule do not apply, and a staff change of the test starts the candidate's count again. After the test starts, only the mock teaching can change. The candidate gets one email, the calendar events change, and the head gets a LINE notice when the mock moves. The audit action is `visit-move-staff` with the reason. It refuses while booking is paused in Hiring settings.
-- **Staff actions.** Staff can click **Cancel visit** (before it starts) or **Mark no-show** (after it starts). Each needs a reason and writes an audit row. Each moves the candidate to No booking (a stopped candidate stays stopped), cancels unsent messages and cancels future calendar events. **Stop** refuses while the candidate has a future appointment.
+- **Staff actions.** Staff can click **Cancel visit** (before it starts) or **Mark no-show** (after it starts). Each needs a reason and writes an audit row. Each closes the visit and cancels its unsent messages and future calendar events. The candidate moves to No booking unless already stopped or decided. The retirement rules above then apply. **Stop** refuses while the candidate has a future appointment.
 - **A Wise change after booking does not move a visit.** The calendar and the candidate row show the clash, and staff act.
 - A SEEK stop on a candidate with a future visit keeps the visit and writes a note that tells staff to cancel it. The stop applies after staff cancel.
-- If no times exist, the page shows the LINE contact.
+- If no times exist, the page offers a link to contact the hiring team.
 
 ## Head schedules
 
@@ -709,7 +720,7 @@ Where the work stands: local checks passed on the five pull requests. Merge, mig
    - Merge PR B only after the migration is applied. The new code selects the new columns.
    - **Rollback warning.** After the first settings save on the new code, the old code's strict check rejects the new settings keys. To go back, remove these keys from `hiring_settings.config`: `preScreenLimits`, `onsiteLimits`, `preScreenFollowUp`, `onsiteFollowUp`, `preScreenThreshold`, `preScreenWeights`, `acceptedWorkRights`, `seenWorkRights`, `subjectPriority`, `visitStartMinute`, `visitEndMinute`, `resumeRetentionMonths`. The exact SQL is in the description of PR B (#242). The Codex task `CW-20261101-hiring-university-seed` must rebase after PR B merges, for the same reason.
 3. **Merge PR C (#243) and PR D (#244) in that order.** Who: Claude merges after Kevin approves each. Vercel deploys each merge. Automation and Messages stay off. PR C holds the queue and the visit. PR D holds the screens.
-4. **Save Gift's hours on the Rules page, straight after PR D deploys.** Who: Kevin, or Claude with Kevin watching, in Rules and setup under Head office days. Tick Monday to Friday for Gift and save. A day you add gets 10:00 to 16:00. Do this before any pass and before Automation. Gift is the only head for 11 subjects, and Gift is not enrolled in Tutor Attendance, so these saved hours are the only source of Gift's hours. Until they are saved, an old-flow mock link for a Gift-only subject shows no times and gives the LINE contact. Today one candidate is at `paper_passed`. If Gift is missing under Mock interviewers, add Gift, save the rules, then set the days.
+4. **Save Gift's hours on the Rules page, straight after PR D deploys.** Who: Kevin, or Claude with Kevin watching, in Rules and setup under Head office days. Tick Monday to Friday for Gift and save. A day you add gets 10:00 to 16:00. Do this before any pass and before Automation. Gift is the only head for 11 subjects, and Gift is not enrolled in Tutor Attendance, so these saved hours are the only source of Gift's hours. Until they are saved, an old-flow mock link for a Gift-only subject shows no times and offers the contact form. Today one candidate is at `paper_passed`. If Gift is missing under Mock interviewers, add Gift, save the rules, then set the days.
 5. **Merge PR E (#245).** Who: Claude merges after Kevin approves. Vercel deploys it. PR E holds the résumés, the passes and this page. The résumé upload route lives here, so deploy PR E before the SEEK pass.
 6. **Install Node 24.** Who: Kevin approves the install, then Claude runs `brew install node@24`. Then `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run hiring:worker` must print the usage text. The worker refuses to run below Node 24, so this must be done before switching on, and before step 7 can use `--connect-seek`. Run every command below with this `PATH`.
 7. **Test the SEEK pass on 5 candidates.** Who: Claude runs it on the Mac after Kevin approves.
@@ -801,7 +812,7 @@ These are explicit operating limits, not completed acceptance checks.
 
 - The Mac must stay awake and signed in to SEEK and to Claude. When it stops, intake, scoring and new invitations stop. Booking links, booking messages and the retention job keep working.
 - "Native" counts as C2 on the candidate's own claim. The exam and the mock are the next check.
-- Visits take 3 hours. Wise classes, leave and caps can leave few times, especially for Chemistry, which has one head. The booking page shows the LINE contact when it has no times.
+- Visits take 3 hours. Wise classes, leave and caps can leave few times, especially for Chemistry, which has one head. The booking page offers a link to contact the hiring team when it has no times.
 - A later Wise change does not move a confirmed visit. The clash shows, and staff act.
 - Changing a head's days in Hiring changes Tutor Attendance for an enrolled head.
 - The Data Health manual **Run** button for booking delivery reports `sent: 0` when an error occurs inside the run. The cron retries.
