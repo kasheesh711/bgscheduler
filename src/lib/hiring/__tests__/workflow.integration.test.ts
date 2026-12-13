@@ -25,6 +25,7 @@ import { saveBriefDecision } from "../decisions";
 import { clearResultCheck, submitPaperCheck } from "../marking";
 import { afterPaperCounted, paperCheckPath, paperCheckView } from "../paper-check";
 import {
+  approvedOffers,
   bookInterview,
   bookContract,
   contractView,
@@ -69,6 +70,8 @@ vi.mock("../availability", async (actual) => ({
   availableSlots: vi.fn(),
   verifyLiveSlot: vi.fn(), readLiveBusy: vi.fn(async () => { throw new Error("no Wise in tests"); }),
 }));
+const listFiles = vi.hoisted(() => vi.fn(async () => ({ blobs: [] as { pathname: string; uploadedAt: Date }[] })));
+vi.mock("@vercel/blob", () => ({ list: listFiles }));
 vi.mock("@/lib/search/index", () => ({ ensureIndex: vi.fn() }));
 vi.mock("@/lib/email/outbound", () => ({ createOutboundEmailSender: vi.fn() }));
 vi.mock("../google", () => ({
@@ -1365,6 +1368,10 @@ describe("hiring workflow persistence", () => {
       const onboarding = String(mail.payload.text).match(/\/hiring\/onboarding\/([\w.-]+)/)![1];
       const [decision] = await db.select().from(s.hiringDecisions).where(eq(s.hiringDecisions.candidateId, row.id));
       expect(decision.emailBody).not.toContain(onboarding);
+      // Signing off creates the offer. Only the mail worker can mark the offer email as sent.
+      expect(await approvedOffers(db)).toMatchObject([{
+        candidateId: row.id, decisionId: decision.id, offerType, emailStatus: "pending", booking: null, submittedAt: null,
+      }]);
       await expect(onboardingView(db, onboarding)).rejects.toMatchObject({ status: 404 });
       const choices = (await contractView(contract, db)).slots;
       expect(choices.length).toBeGreaterThan(1);
@@ -1403,6 +1410,12 @@ describe("hiring workflow persistence", () => {
       await expect(onboardingView(db, contract)).rejects.toMatchObject({ status: 404 });
       await expect(submitOnboarding(db, onboarding, intake, new Date(Date.now() + 15 * 86400000))).rejects.toMatchObject({ status: 404 });
       await submitOnboarding(db, onboarding, intake);
+      listFiles.mockResolvedValueOnce({ blobs: [{ pathname: `hiring-signed-contracts/${row.id}.pdf`, uploadedAt: booking.endTime }] });
+      expect(await approvedOffers(db)).toMatchObject([{
+        candidateId: row.id, decisionId: decision.id, offerType, emailStatus: "sent", sentAt: expect.any(String),
+        booking: { start: booking.startTime.toISOString(), end: booking.endTime.toISOString() },
+        uploadedAt: booking.endTime.toISOString(), submittedAt: expect.any(String),
+      }]);
       await linkOnboardingLine(db, onboarding, { sub: lineUserId, name: "Example" });
       expect(await onboardingView(db, onboarding)).toEqual({ submitted: true, linked: true, locked: false });
       const corrected = { ...intake, lineId: "corrected" };
