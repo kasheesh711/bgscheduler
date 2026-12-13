@@ -171,6 +171,11 @@ const me = (() => {
   }
 })();
 if (me) payload.viewerHead = me;
+if (location.search.includes("callsOff=1")) {
+  payload.config.callThreshold = null;
+  payload.callOrder = [];
+  payload.calls = payload.calls.filter(call => Date.parse(call.end) <= Date.now());
+}
 if (location.search.includes("roles=1")) {
   candidates.push(person("near-miss", "Sample Joy", { seekApplicationId: null, stage: "onsite_booked" }));
   (payload.paperChecks as unknown[]).push({ resultId: "pc1", candidateId: "near-miss", subject: "Physics", percent: 67.5, head: "Ek", done: false, path: "/hiring/paper-check/sample-token" });
@@ -217,7 +222,9 @@ if (offerFixture.get("offers") === "1") {
   );
 }
 if (!offerFixture.has("offers") && offerFixture.has("pipeline")) {
-  payload.offers = [sampleOffer("offer", "Sample Offer", { booking: signing(-1) })];
+  payload.offers = [sampleOffer("offer", "Sample Offer", {
+    sentAt: "2026-11-19T02:00:00Z", booking: { start: "2026-11-20T02:30:00Z", end: "2026-11-20T03:00:00Z" },
+  })];
 }
 if (offerFixture.has("offers")) {
   Object.assign(payload, { reviewAccess: { hr: true, gift: false } });
@@ -489,7 +496,7 @@ if (location.search.includes("visits=1")) {
   }
   Object.assign(payload, { bookings, papers, mocks, paperChecks: checks, decisions });
 }
-let reviewPacket: { id: string; behavioral: string; offer: string } | null = null;
+let reviewPacket: { id: string; behavioral: string; offer: string; offerType: keyof typeof OFFER_LETTERS } | null = null;
 // ?gift=1: the final review as Gift sees it, with a packet from HR.
 const GIFT = location.search.includes("gift=1");
 if (GIFT) payload.reviewAccess = { hr: location.search.includes("hr=1"), gift: true };
@@ -574,16 +581,15 @@ window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     // Gift's paper: the pass mark is 80% (32 of 40), or her written override passes it.
     return new Response(JSON.stringify({ outcome: total >= (GIFT_PAPER ? 32 : 28) || (GIFT_PAPER && body.override) ? "passed" : "rejected" }));
   }
-  if (url.pathname === "/api/hiring/review/offer") {
-    return new Response(JSON.stringify({ access: { hr: true, gift: false }, stage: "hired",
-      callNotes: "", packet: null, appointment: "2026-11-20T02:30:00Z" }));
-  }
   if (url.pathname === "/api/hiring/review/r1") {
     if (url.searchParams.get("file") === "html") return new Response((window as unknown as { realPacket: string }).realPacket, { headers: { "Content-Type": "text/html" } });
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       (window as unknown as { posted: unknown[] }).posted.push(body);
-      reviewPacket = { id: "packet", behavioral: body.behavioral, offer: body.offer ?? OFFER_LETTERS[body.offerType]?.text("Reply Passed", "Mathematics") ?? "", offerType: body.offerType };
+      if (body.action === "preview") return new Response((window as unknown as { realPacket: string }).realPacket, { headers: { "Content-Type": "text/html" } });
+      if (body.action === "submit") {
+        reviewPacket = { id: "packet", behavioral: body.behavioral, offer: OFFER_LETTERS[body.offerType].text("Reply Passed", "Mathematics"), offerType: body.offerType };
+      }
       return new Response(JSON.stringify({ ok: true }));
     }
     return new Response(JSON.stringify({ access: GIFT ? payload.reviewAccess : { hr: true, gift: false }, stage: GIFT ? "review" : "mock_booked",
@@ -1185,21 +1191,6 @@ function installHelpers() {
 // Each reason says what changed. Remove an entry when its check is brought up to date.
 // Each entry pins the error it is known for: any other error from that check fails the run.
 const KNOWN_FAILURES = {
-  "the daily call workspace saves notes and the staff preview is read-only": {
-    reason: "HR calls retired 24 Nov 2026: the call card's 'Résumé and notes' button is now 'Call notes' with the résumé elsewhere; the flow needs an owner-confirmed rewrite.",
-    error: /waiting for locator\('article'\)\.filter\(\{ has: getByRole\('button', \{ name: 'Résumé and notes' \}\) \}\)\.getByText\('Sample Kim'/ },
-  "the Hiring pages scroll to the last call card": {
-    reason: "HR calls retired 24 Nov 2026: the call cards no longer carry a 'Résumé and notes' button, so the check finds no card.",
-    error: /^locator\.boundingBox: Timeout[\s\S]*name: 'Résumé and notes'/ },
-  "HR can start the final review from call notes and send it to Gift": {
-    reason: "Offer letter is a choice of standard letters since 24 Nov 2026 (#352), not free text; the review-from-call-notes flow is unclear with no HR team.",
-    error: /Element is not an <input>, <textarea> or \[contenteditable\] element[\s\S]*getByLabel\('Offer letter'\)/ },
-  "the HR screen shows calls and recommendations": {
-    reason: "HR screen reduced to the final review list on 24 Nov 2026 (no HR team); its résumé toggle and call queue changed.",
-    error: /^locator\.click: Timeout[\s\S]*name: 'Show the résumé of Sample Kim'/ },
-  "the hiring steps open the correct workspaces on desktop and phone": {
-    reason: "The five hiring steps and phone menu pass; the offer part still expects the free-text offer screen replaced by standard letters on 24 Nov 2026 (#352) and needs an owner-confirmed rewrite.",
-    error: /waiting for getByText\(\/Sent Thu 19 Nov, 09:00\/\)/ },
   "a mock that starts takes an untouched pane, work in the pane keeps it, and the list never says nothing to do under it": {
     reason: "Passes alone on the fixed clock, fails after the earlier checks of the full run even with empty storage: the touched Sample Joy pane gives way to the live mock. Not a wall-clock flake; cause not found.",
     error: /did not match the regular expression \/Sample Joy\// },
@@ -1790,16 +1781,16 @@ try {
   });
   await check("the daily call workspace saves notes and the staff preview is read-only", async () => {
     await page.goto(`${origin}/?view=hr&roles=1`);
-    const card = page.locator("article").filter({ has: page.getByRole("button", { name: "Résumé and notes" }) });
+    const card = page.locator("article").filter({ has: page.getByRole("button", { name: "Call notes" }) });
     await card.getByText("Sample Kim", { exact: true }).waitFor();
     assert.equal(await card.count(), 1);
-    await card.getByRole("button", { name: "Résumé and notes" }).click();
+    await card.getByRole("button", { name: "Call notes" }).click();
     await card.getByRole("textbox", { name: "Call notes" }).fill("Can teach on Saturdays.");
     await card.getByRole("button", { name: "Save notes" }).click();
     await card.getByText("Notes saved.", { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.posted), [{ action: "call_notes", id: "k", text: "Can teach on Saturdays.", expected: null }]);
-    await card.getByRole("button", { name: "Résumé and notes" }).click();
-    await card.getByRole("button", { name: "Résumé and notes" }).click();
+    await card.getByRole("button", { name: "Call notes" }).click();
+    await card.getByRole("button", { name: "Call notes" }).click();
     assert.equal(await card.getByRole("textbox", { name: "Call notes" }).inputValue(), "Can teach on Saturdays.");
     const tomorrow = new Date(ACCEPT_TIME.getTime() + 86400000 + 7 * 3600000).toISOString().slice(0, 10);
     await page.getByLabel("Date (Bangkok)").fill(tomorrow);
@@ -1823,7 +1814,7 @@ try {
     await page.goto(`${origin}/?view=calls&roles=1`);
     await card.getByText("Sample Kim", { exact: true }).waitFor();
     await page.goto(`${origin}/?preview=1&roles=1`);
-    await card.getByRole("button", { name: "Résumé and notes" }).click();
+    await card.getByRole("button", { name: "Call notes" }).click();
     assert.equal(await card.getByRole("textbox", { name: "Call notes" }).getAttribute("readonly"), "");
     assert.equal(await card.getByRole("button", { name: "Save notes" }).count(), 0);
     assert.ok(await card.getByRole("button", { name: "Good call" }).isDisabled());
@@ -1839,7 +1830,7 @@ try {
         await heading.waitFor();
         if (query === "view=hr") await shot(page, width === 1440 ? "hiring-desktop" : "hiring-phone");
         // Use a wheel event: scrollIntoView can move even an overflow:hidden container.
-        const card = page.locator("article").filter({ has: page.getByRole("button", { name: "Résumé and notes" }) }).last();
+        const card = page.locator("article").filter({ has: page.getByRole("button", { name: "Call notes" }) }).last();
         const before = (await card.boundingBox()).y;
         assert.ok(before > 800, `${query} at ${width}px: last call starts at ${before}px`);
         const box = await heading.boundingBox();
@@ -1847,7 +1838,7 @@ try {
         await page.mouse.wheel(0, before - 400);
         await page.waitForFunction(() => {
           const cards = [...document.querySelectorAll("article")].filter((item) =>
-            [...item.querySelectorAll("button")].some((button) => button.textContent === "Résumé and notes"));
+            [...item.querySelectorAll("button")].some((button) => button.textContent === "Call notes"));
           const last = cards.at(-1).getBoundingClientRect();
           return last.top >= 0 && last.bottom <= innerHeight;
         }, undefined, { timeout: 5000 });
@@ -1862,12 +1853,17 @@ try {
     await behavioral.waitFor();
     assert.equal(await behavioral.inputValue(), "Gave a specific example of adapting a lesson.");
     assert.ok(await page.getByRole("button", { name: "Send to Gift" }).isDisabled());
-    await page.getByLabel("Offer letter").fill("We offer you the Mathematics tutor position.");
+    await page.getByRole("combobox", { name: "Offer letter" }).selectOption("part_time");
+    await page.getByRole("button", { name: "Preview packet" }).click();
+    await page.frameLocator('iframe[title="Packet preview"]').getByText("part-time Mathematics tutor").waitFor();
+    assert.equal(await page.getByRole("link", { name: "Read review packet" }).count(), 0);
+    await shot(page, "hr-packet-preview");
     await page.getByRole("button", { name: "Send to Gift" }).click();
-    await page.getByRole("link", { name: "Read review packet" }).waitFor();
-    assert.deepEqual((await page.evaluate(() => window.posted)).at(-1), {
-      action: "submit", behavioral: "Gave a specific example of adapting a lesson.", offer: "We offer you the Mathematics tutor position.",
-    });
+    await page.getByText("Sent to Gift. Waiting for her decision.").waitFor();
+    assert.equal(await page.getByRole("link", { name: "Read review packet" }).getAttribute("href"), "/api/hiring/review/r1?file=html");
+    const draft = { behavioral: "Gave a specific example of adapting a lesson.", offerType: "part_time" };
+    assert.deepEqual(await page.evaluate(() => window.posted), [{ action: "preview", ...draft }, { action: "submit", ...draft }]);
+    assert.equal(await page.getByRole("button", { name: "Hire", exact: true }).count(), 0);
   });
   await check("the HR screen shows calls and recommendations", async () => {
     await page.goto(`${origin}/?view=hr&roles=1`);
@@ -1877,14 +1873,25 @@ try {
     assert.ok(await page.getByRole("button", { name: "Full dashboard" }).isVisible());
     assert.ok(await page.getByRole("heading", { name: "Tutor recommendations" }).isVisible());
     assert.ok(await page.getByText("Kru Peat · Clear and warm lesson.").isVisible());
-    await page.getByRole("button", { name: "Show the résumé of Sample Kim" }).click();
-    // The PDF pages need the app's PDF runtime route, which this fixture does not serve. The panel and its Download link prove the file is asked for.
-    await page.getByRole("link", { name: "Download" }).waitFor();
+    const call = page.locator("article", { hasText: "Sample Kim" }).filter({ has: page.getByRole("button", { name: "Call notes" }) });
+    await call.getByRole("button", { name: /Review application/ }).click();
+    const review = page.getByRole("dialog", { name: /Application review/ });
+    await review.getByText("Sample Kim", { exact: true }).waitFor();
+    const download = review.getByRole("link", { name: /Download/ });
+    await download.waitFor();
+    assert.equal(await download.getAttribute("href"), "/api/hiring/resume/k");
     await shot(page, "role-hr");
-    await page.getByRole("button", { name: "Hide the résumé of Sample Kim" }).click();
+    await review.getByRole("button", { name: "Close" }).click();
+    await review.waitFor({ state: "hidden" });
     const queue = page.locator("section").filter({ has: page.getByRole("heading", { name: /^To call/ }) });
     assert.equal(await queue.getByRole("button", { name: "Good call" }).count(), 2);
     await shot(page, "role-hr-list");
+    // Completed bookings remain on file when calls are off. Only recommendations need attention.
+    await page.goto(`${origin}/?view=hr&roles=1&callsOff=1`);
+    await page.getByRole("button", { name: "Open final review" }).click();
+    await page.getByRole("combobox", { name: "Offer letter" }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: /Today’s calls|To call|Booked calls by day/ }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.posted), []);
   });
   await check("the Admin screen shows each visit with its paper to print and the upload", async () => {
     await page.goto(`${origin}/?view=admin&roles=1`);
@@ -1979,9 +1986,11 @@ try {
     await shot(page, "hiring-review-phone");
     await menu.click();
     await workflow.getByRole("button", { name: "Offer & signing" }).click();
-    await page.getByText(/Sent Thu 19 Nov, 09:00/).waitFor();
-    await page.getByRole("button", { name: "Check contract signing" }).click();
-    await page.getByText(/Contract signing booked for 20 Nov 2026, 09:30/).waitFor();
+    const offer = page.getByRole("table", { name: "Offer status" }).getByRole("row", { name: /Sample Offer/ });
+    await offer.getByText("Sent", { exact: true }).waitFor();
+    assert.equal(await offer.getByText("20 Nov 09:30", { exact: true }).getAttribute("datetime"), "2026-11-20T02:30:00Z");
+    await offer.getByText("Visit ended").waitFor();
+    assert.ok(await offer.getByLabel("Upload signed PDF for Sample Offer").isEnabled());
     assert.equal(await page.getByRole("button", { name: "Send to Gift" }).count(), 0);
     assert.deepEqual(await page.evaluate(() => window.posted), []);
     await shot(page, "hiring-offer-phone");
@@ -2788,7 +2797,6 @@ try {
       assert.ok(Math.max(...edges) - Math.min(...edges) <= 1, `Uneven left edges: ${edges.join(", ")}`);
     };
     const title = page.getByRole("heading", { level: 1 });
-    const headsEdge = () => assertLeftEdge(title, page.getByRole("heading", { name: /^Next mock/ }));
     // The brief page scrolls as a whole page, not inside the dashboard frame.
     // full: let the document grow for a full-page shot. Otherwise the page scrolls inside .page, as in production.
     // query: the fixture state and its switches, such as "wait&started=1" for a mock that is under way.
