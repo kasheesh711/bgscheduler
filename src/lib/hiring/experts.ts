@@ -76,7 +76,9 @@ async function recordCase(tx: Database, input: CaseInput, checkApproval = true) 
 }
 
 const expertsEvent = z.object({
-  type: z.enum(["memberJoined", "message", "leave"]),
+  // Posts are not checked: everyone in the group when the roster was approved is trusted, and LINE gives no member
+  // IDs to an unverified account, so a post would flag them all. A newcomer always arrives with a join (Kevin, 30 Nov 2026).
+  type: z.enum(["memberJoined", "leave"]),
   source: z.object({ type: z.literal("group"), groupId: z.string(), userId: z.string().optional() }),
   webhookEventId: z.string().min(1).max(100),
   timestamp: z.number().int().positive().max(8_640_000_000_000_000),
@@ -92,13 +94,13 @@ export async function recordExpertsEvent(db: Database, tutorBot: boolean, raw: u
   const occurredAt = new Date(event.timestamp);
   const ids = event.type === "memberJoined"
     ? (event.joined?.members.length ? event.joined.members.map((member) => member.userId) : [undefined])
-    : [event.type === "message" ? event.source.userId : undefined];
+    : [undefined];
   return withDatabaseTransaction(db, async (tx) => {
     const baseline = await lockBaseline(tx, group);
     if (!baseline || occurredAt < baseline.capturedAt) return false;
     let queued = false;
     for (const id of new Set(ids.map((item) => item && lineUserIdPattern.test(item) ? item : null))) {
-      const reason = event.type === "leave" ? "bot-left" : !id ? "identity-missing" : event.type === "message" ? "message" : "join";
+      const reason = event.type === "leave" ? "bot-left" : !id ? "identity-missing" : "join";
       if (await recordCase(tx, { groupId: group.id, eventKey: `${event.webhookEventId}:${id ?? reason}`, lineUserId: id, reason, occurredAt })) queued = true;
     }
     return queued;

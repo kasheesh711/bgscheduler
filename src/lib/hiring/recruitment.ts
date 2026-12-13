@@ -1,17 +1,18 @@
-import { and, asc, eq, gte, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, lte, or, sql } from "drizzle-orm";
 import type { Database } from "@/lib/db";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
-import { hiringBookings as bookings, hiringCandidates as candidates, hiringOutbox as outbox, hiringRecruitmentDeliveries as deliveries, hiringSettings, progressLineGroups } from "@/lib/db/schema";
+import { hiringBookings as bookings, hiringCandidates as candidates, hiringPaperResults as paperResults, hiringRecruitmentDeliveries as deliveries, hiringSettings, progressLineGroups } from "@/lib/db/schema";
 import { progressUsesTutorBot } from "@/lib/line/progress-reminders";
 import { fetchLineGroupSummary, pushLineTextMessage, replyLineMessage, LinePushError } from "@/lib/line/client";
 import { isScheduleBotAdmin } from "@/lib/line/schedule-bot";
 import { mentionedTheaText } from "@/lib/line/thea-query";
-import { visitClashes } from "./head-schedule";
-import { localDate, runtimeWritesAllowed, shiftDate, ZONE } from "./model";
-import { storedResume } from "./resume-files";
-import { audit, callResumeLink, settings } from "./service";
+import { localDate, runtimeWritesAllowed, ZONE } from "./model";
+import { audit, settings } from "./service";
 
 const GROUP_NAME = "BeGifted Recruitment";
+// Kevin, 1 Dec 2026: only these still go out. A row of another kind queued before that is cancelled. paper_check is an
+// old head check's link.
+const SENT_NOTICES = new Set(["booked", "moved", "cancelled", "paper_passed", "paper_check"]);
 // LINE notices go to staff in Bangkok, so times carry no zone label.
 const hm = (date: Date) => date.toLocaleTimeString("en-GB", { timeZone: ZONE, hour: "2-digit", minute: "2-digit" });
 /** "Thu 5 Nov, 09:00" in Bangkok time. */
@@ -99,157 +100,21 @@ export async function enqueueRecruitmentLine(db: Database, key: string, groupId:
   }))).onConflictDoNothing({ target: deliveries.key });
 }
 
-/** Mock and HR call notices. Called inside the booking transaction, so a rolled-back booking cannot send a notice. */
+/**
+ * Kevin, 1 Dec 2026: teachers get only "paper passed" (see paper-check.ts) and mock teaching booked, moved or cancelled.
+ * Called inside the booking transaction, so a rolled-back booking cannot send a notice.
+ */
 export async function queueRecruitmentMock(db: Database, booking: typeof bookings.$inferSelect,
   notice: "booked" | "moved" | "cancelled", movedFrom?: Date) {
-  if (booking.kind !== "mock" && booking.kind !== "call") return;
+  if (booking.kind !== "mock") return;
   const { config } = await settings(db);
   if (!config.recruitmentLineGroupId) return;
-  const [candidate] = await db.select({ name: candidates.name, email: candidates.email, phone: candidates.phone,
-    resumePath: candidates.resumePath, resumeType: candidates.resumeType }).from(candidates).where(eq(candidates.id, booking.candidateId));
-  if (!candidate) throw new Error(`The ${booking.kind} candidate is missing.`);
-  const time = lineSlot(booking.startTime, booking.endTime);
+  const [candidate] = await db.select({ name: candidates.name, email: candidates.email, phone: candidates.phone })
+    .from(candidates).where(eq(candidates.id, booking.candidateId));
+  if (!candidate) throw new Error("The mock candidate is missing.");
   const was = movedFrom ? `\nOld time (cancelled): ${lineWhen(movedFrom)}` : "";
-  const who = lineWho(candidate.name, booking.subjects.join(", "));
-  if (booking.kind === "call") {
-    await enqueueRecruitmentLine(db, `call:${booking.id}:${notice}`, config.recruitmentLineGroupId,
-      `${notice === "cancelled" ? "❌" : "📞"} HR call ${notice}\n${who}\n${time} · Google Meet${was}\n${contactLine(candidate)}\nRésumé: ${
-        storedResume(booking.candidateId, candidate.resumePath, candidate.resumeType) ? callResumeLink(booking) : "no file. See the Hiring page."}`,
-      booking.id, notice);
-    return;
-  }
-  const text = `${notice === "cancelled" ? "❌" : "🧑‍🏫"} Mock teaching ${notice}\n${who}\n${time} · Head: ${booking.interviewerKey ?? "to be confirmed"}${was}\n${contactLine(candidate)}`;
+  const text = `${notice === "cancelled" ? "❌" : "🧑‍🏫"} Mock teaching ${notice}\n${lineWho(candidate.name, booking.subjects.join(", "))}\n${lineSlot(booking.startTime, booking.endTime)} · Head: ${booking.interviewerKey ?? "to be confirmed"}${was}\n${contactLine(candidate)}`;
   await enqueueRecruitmentLine(db, `mock:${booking.id}:${notice}`, config.recruitmentLineGroupId, text, booking.id, notice);
-}
-
-/** A head's decision after a mock. HR prepares the review for a Yes recommendation. One notice for each recorded decision. */
-export async function queueRecruitmentHeadDecision(db: Database, candidate: { id: string; name: string }, input: { decision: "hire" | "reject"; reason: string; head: string; subject: string | null; key: string; offerSent?: boolean }) {
-  const { config } = await settings(db);
-  if (!config.recruitmentLineGroupId) return;
-  await enqueueRecruitmentLine(db, `head-decision:${input.key}`, config.recruitmentLineGroupId,
-    `${input.decision === "hire" ? "✅ HIRE" : "❌ DO NOT HIRE"} · ${input.head}\n${lineWho(candidate.name, input.subject ?? "")}${input.reason ? `\nReason: ${input.reason}` : ""}\nNext: ${input.offerSent ? "the offer letter and contract-signing link are emailed." : input.decision === "hire" ? "Kevin adds the assessment and sends the packet to Gift." : "the rejection email is queued."}`,
-    null, "head_decision");
-}
-
-/** Only a response to a sent application form reaches this hook. One notice per candidate. */
-export async function queueRecruitmentForm(db: Database, candidate: Pick<typeof candidates.$inferSelect, "id" | "name" | "email" | "phone" | "subjects">, submittedAt: Date) {
-  const { config } = await settings(db);
-  if (!config.recruitmentLineGroupId) return;
-  await enqueueRecruitmentLine(db, `form-completed:${candidate.id}`, config.recruitmentLineGroupId,
-    `📝 Form completed · ${lineWhen(submittedAt)}\n${lineWho(candidate.name, candidate.subjects.join(", "))}\n${contactLine(candidate)}`, null, "form_completed");
-}
-
-/** Called with the email's sent receipt in the same database transaction. */
-export async function queueRecruitmentInvitation(db: Database, job: Pick<typeof outbox.$inferSelect, "id" | "key" | "kind" | "payload" | "bookingId">,
-  candidate: typeof candidates.$inferSelect, sentAt: Date) {
-  // Kevin, 25 Nov 2026: no LINE notice for a paper test invite; the mock teaching invite keeps its notice.
-  if (job.kind !== "email" || job.bookingId || job.key.includes(":visit-reminder:") || !["paper_passed","mock_invited"].includes(String(job.payload.workflowStage))) return;
-  const { config } = await settings(db);
-  if (!config.recruitmentLineGroupId) return;
-  await enqueueRecruitmentLine(db, `invite-sent:${job.id}`, config.recruitmentLineGroupId,
-    `✉️ Mock invite sent · ${lineWhen(sentAt)}\n${lineWho(candidate.name, candidate.paperWaiver?.subject ?? candidate.paperPassedSubjects.join(", "))}\n${contactLine(candidate)}`, null, "invite_sent");
-}
-
-export function recruitmentWeek(now: Date) {
-  const date = new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  const start = new Date(`${date}T00:00:00+07:00`);
-  if (start.getUTCDay() !== 0 || date < "2026-11-16" || now.getTime() < start.getTime() + 9 * 3600000) return null;
-  return { date, start, previous: new Date(start.getTime() - 7 * 86400000), end: new Date(start.getTime() + 7 * 86400000) };
-}
-
-export async function queueRecruitmentWeekly(db: Database, now = new Date()) {
-  const week = recruitmentWeek(now);
-  if (!week || !runtimeWritesAllowed()) return false;
-  return withDatabaseTransaction(db, async tx => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hiring-recruitment-weekly'))`);
-    const { config } = await settings(tx);
-    if (!config.enabled || !config.deliveryEnabled || !config.recruitmentLineGroupId) return false;
-    const key = `weekly:${week.date}`;
-    const [exists] = await tx.select({ id: deliveries.id }).from(deliveries).where(eq(deliveries.key, `${key}:0000`));
-    if (exists) return false;
-    const sent = await tx.select({ id: candidates.id, name: candidates.name, subjects: candidates.subjects, sentAt: outbox.sentAt })
-      .from(outbox).innerJoin(candidates, eq(outbox.candidateId, candidates.id))
-      .where(and(eq(outbox.kind, "email"), eq(outbox.status, "sent"), sql`${outbox.key} = ${candidates.id}::text || ':pre-screen'`,
-        gte(outbox.sentAt, week.previous), lt(outbox.sentAt, week.start))).orderBy(asc(outbox.sentAt), asc(candidates.name));
-    const mocks = await tx.select({ name: candidates.name, booking: bookings }).from(bookings)
-      .innerJoin(candidates, eq(bookings.candidateId, candidates.id))
-      .where(and(eq(bookings.kind, "mock"), eq(bookings.status, "confirmed"), gte(bookings.startTime, week.start), lt(bookings.startTime, week.end)))
-      .orderBy(asc(bookings.startTime));
-    const seen = new Set<string>();
-    const sentLines = sent.filter(row => { if (seen.has(row.id)) return false; seen.add(row.id); return true; })
-      .map(row => `• ${lineWho(row.name, row.subjects[0] ?? "")}`);
-    const mockLines = mocks.map(({ name, booking: b }) => `• ${lineWhen(b.startTime)} · ${lineWho(name, b.subjects.join(", "))} · ${b.interviewerKey ?? "head to be confirmed"}`);
-    await enqueueRecruitmentLine(tx, key, config.recruitmentLineGroupId,
-      `📅 Hiring week of ${lineWhen(week.start).split(",")[0]}\n\nMocks this week (${mockLines.length})\n${mockLines.join("\n") || "None"}\n\nPre-screen invites sent last week (${sentLines.length})\n${sentLines.join("\n") || "None"}`, null, "weekly");
-    return true;
-  });
-}
-
-export async function queueRecruitmentDailyCalls(db: Database, now = new Date()) {
-  if (!runtimeWritesAllowed()) return false;
-  const date = localDate(now);
-  const start = new Date(`${date}T00:00:00+07:00`);
-  const end = new Date(`${shiftDate(date, 1)}T00:00:00+07:00`);
-  const minute = (now.getTime() - start.getTime()) / 60000;
-  // Hiring delivery runs at 08:59 Bangkok, with morning recovery ticks at 09:19, 09:35 and 09:48.
-  if (minute < 8 * 60 + 59 || minute >= 9 * 60 + 50) return false;
-  return withDatabaseTransaction(db, async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hiring-recruitment-daily-calls'))`);
-    const { config } = await settings(tx);
-    if (!config.enabled || !config.deliveryEnabled || !config.recruitmentLineGroupId) return false;
-    const key = `daily-calls:${date}`;
-    const [exists] = await tx.select({ id: deliveries.id }).from(deliveries).where(eq(deliveries.key, `${key}:0000`));
-    if (exists) return false;
-    const calls = await tx.select({ name: candidates.name, start: bookings.startTime }).from(bookings)
-      .innerJoin(candidates, eq(bookings.candidateId, candidates.id))
-      .where(and(eq(bookings.kind, "call"), eq(bookings.status, "confirmed"),
-        gte(bookings.startTime, start), lt(bookings.startTime, end), sql`${bookings.endTime} > ${now.toISOString()}::timestamptz`))
-      .orderBy(asc(bookings.startTime), asc(candidates.name));
-    if (!calls.length) return false;
-    const lines = calls.map((call) => `${hm(call.start)} ${call.name}`);
-    const url = new URL("/hiring?view=hr", process.env.APP_BASE_URL || "https://bgscheduler.vercel.app");
-    await enqueueRecruitmentLine(tx, key, config.recruitmentLineGroupId,
-      `📞 HR calls today (${lines.length})\n${lines.join("\n")}\n\nOpen: ${url}`, null, "daily-calls");
-    return true;
-  });
-}
-
-/**
- * Once a day in the morning tick, warns the recruitment group about booked mocks that now overlap the head's Wise
- * class, leave or sit-in (the dashboard's clash rule), or that could not be checked. Nothing is queued on a clean day.
- */
-export async function queueRecruitmentMockClashes(db: Database, now = new Date()) {
-  if (!runtimeWritesAllowed()) return false;
-  const date = localDate(now);
-  const minute = (now.getTime() - new Date(`${date}T00:00:00+07:00`).getTime()) / 60000;
-  if (minute < 8 * 60 + 59 || minute >= 9 * 60 + 50) return false;
-  const { config } = await settings(db);
-  if (!config.enabled || !config.deliveryEnabled || !config.recruitmentLineGroupId) return false;
-  const key = `mock-clashes:${date}`;
-  const [done] = await db.select({ id: deliveries.id }).from(deliveries).where(eq(deliveries.key, `${key}:0000`));
-  if (done) return false;
-  const mocks = await db.select({ name: candidates.name, booking: bookings }).from(bookings)
-    .innerJoin(candidates, eq(bookings.candidateId, candidates.id))
-    .where(and(eq(bookings.kind, "mock"), eq(bookings.status, "confirmed"), sql`${bookings.endTime} > ${now.toISOString()}::timestamptz`))
-    .orderBy(asc(bookings.startTime), asc(candidates.name));
-  // The Wise read runs outside the transaction: it can build the search index, which must not hold the lock.
-  const check = await visitClashes(db, mocks.map((m) => ({ ...m.booking, kind: "mock" as const })), now);
-  const ids = new Set(check.bookingIds);
-  const lines = mocks.filter((m) => ids.has(m.booking.id)).map(({ name, booking: b }) =>
-    `• ${lineSlot(b.startTime, b.endTime)} · ${lineWho(name, b.subjects.join(", "))} · Head: ${b.interviewerKey}`);
-  if (!lines.length && !check.stale) return false;
-  const url = new URL("/hiring?view=heads", process.env.APP_BASE_URL || "https://bgscheduler.vercel.app");
-  const text = [
-    lines.length ? `⚠️ Mock teaching clashes with Wise (${lines.length})\n${lines.join("\n")}\n\nMove the mock or the Wise class.` : "",
-    check.stale ? "⚠️ Some mocks could not be checked against Wise today (old Wise data or a head not found). Check the head calendar." : "",
-  ].filter(Boolean).join("\n\n");
-  return withDatabaseTransaction(db, async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hiring-recruitment-mock-clashes'))`);
-    const [exists] = await tx.select({ id: deliveries.id }).from(deliveries).where(eq(deliveries.key, `${key}:0000`));
-    if (exists) return false;
-    await enqueueRecruitmentLine(tx, key, config.recruitmentLineGroupId!, `${text}\n\nOpen: ${url}`, null, "mock-clashes");
-    return true;
-  });
 }
 
 export async function deliverRecruitment(db: Database, now = new Date()) {
@@ -280,11 +145,17 @@ export async function deliverRecruitment(db: Database, now = new Date()) {
         ? await db.select().from(progressLineGroups).where(and(eq(progressLineGroups.groupId, row.groupId), eq(progressLineGroups.enabled, true)))
         : [];
       const wrongGroup = row.notice === "paper_check" ? !headGroup : row.groupId !== latest.recruitmentLineGroupId;
-      const obsolete = expiredDigest || wrongGroup || (row.bookingId && (!booking ||
+      // A pass notice is stale once the candidate is decided or stopped (a corrected fail rejects) or the result is not counted.
+      const [passed] = row.notice === "paper_passed"
+        ? await db.select({ status: paperResults.status, stage: candidates.stage }).from(paperResults)
+          .innerJoin(candidates, eq(paperResults.candidateId, candidates.id)).where(eq(paperResults.id, row.key.split(":")[1]))
+        : [];
+      const stalePass = row.notice === "paper_passed" && (passed?.status !== "done" || ["rejected", "stopped", "hired"].includes(passed.stage));
+      const obsolete = !SENT_NOTICES.has(row.notice) || stalePass || expiredDigest || wrongGroup || (row.bookingId && (!booking ||
         (row.notice !== "cancelled" && (booking.status !== "confirmed" || booking.endTime <= now))));
       if (obsolete || (row.firstAttemptAt && now.getTime() - row.firstAttemptAt.getTime() >= 23 * 3600000)) {
         await db.update(deliveries).set({ status: obsolete && !(expiredDigest && row.firstAttemptAt) ? "cancelled" : "uncertain", leaseUntil: null,
-          error: expiredDigest ? `The date of the ${row.notice === "print-pack" ? "print message" : row.notice === "mock-clashes" ? "clash warning" : "call digest"} passed.` : obsolete ? "The booking or recruitment group changed." : "Retry window expired. Check delivery before resending." }).where(eq(deliveries.id, row.id));
+          error: expiredDigest ? `The date of the ${row.notice === "print-pack" ? "print message" : row.notice === "mock-clashes" ? "clash warning" : "call digest"} passed.` : !SENT_NOTICES.has(row.notice) ? "This notice is no longer sent (1 Dec 2026)." : stalePass ? "The paper result changed." : obsolete ? "The booking or recruitment group changed." : "Retry window expired. Check delivery before resending." }).where(eq(deliveries.id, row.id));
         continue;
       }
       // The print message tags the saved person. Without one, or when LINE refuses the tag (the person left the

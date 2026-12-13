@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ChevronRight, ListFilter } from "lucide-react";
 import { formatInTimeZone } from "date-fns-tz";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ANSWER_LABELS, isDecided, ZONE } from "@/lib/hiring/model";
@@ -8,7 +9,7 @@ import { preScreenQueue, sentBetween } from "@/lib/hiring/prescreen-view";
 import { workRightsText } from "@/lib/hiring/seek-view";
 import { holdNote, preScreenNote, type CandidateExtras } from "@/lib/hiring/status";
 import { AnswerText } from "./answer-text";
-import { AssessmentBlock, ONSITE_STAGES, ProfileScoreBreakdown, ResumePeek } from "./candidate-inspector";
+import { AssessmentBlock, ONSITE_STAGES, ProfileScoreBreakdown, RecordStatus, ResumePeek, useHiringRecord } from "./candidate-inspector";
 import type { Command, HiringData } from "./dashboard";
 import { useMinute } from "./use-minute";
 import css from "./dashboard.module.css";
@@ -81,6 +82,8 @@ function PreScreenPanel({
   const [announcement, setAnnouncement] = useState("");
   const [refreshFailed, setRefreshFailed] = useState(false);
   const { candidate, email, form } = row;
+  // The score details (evidence and reasons) come from the one-candidate read.
+  const { record, failed: recordFailed, retry: retryRecord } = useHiringRecord(candidate.id, candidate);
   const formFailed = form?.status === "failed";
   const waiting = row.group === "waiting";
   const bookedWithoutReply = row.group === "invited" && row.booked && !candidate.preScreen && !candidate.preScreenRepliedAt;
@@ -251,13 +254,15 @@ function PreScreenPanel({
           </section>
           {candidate.preScreenAssessment && <details className={p.evidence}>
             <summary>Form score details</summary>
-            <AssessmentBlock title="AI assessment" score={candidate.preScreenScore} assessment={candidate.preScreenAssessment}
-              weights={config.preScreenWeights} points={candidate.preScreenParts ?? undefined} />
+            <RecordStatus record={record} failed={recordFailed} retry={retryRecord} />
+            {record?.preScreenAssessment && <AssessmentBlock title="AI assessment" score={record.preScreenScore} assessment={record.preScreenAssessment}
+              weights={config.preScreenWeights} points={record.preScreenParts ?? undefined} />}
           </details>}
           <details className={p.evidence}>
             <summary>SEEK score details</summary>
             {!candidate.profileAssessment && <p className={p.note}>Not scored</p>}
-            <ProfileScoreBreakdown candidate={candidate} weights={config.profileWeights} />
+            <RecordStatus record={record} failed={recordFailed} retry={retryRecord} />
+            {record && <ProfileScoreBreakdown candidate={record} weights={config.profileWeights} />}
             <dl className={css.facts}>
               <div><dt>Profile minimum</dt><dd>{config.profileThreshold}/100</dd></div>
               <div><dt>HR call minimum</dt><dd>{config.callThreshold === null ? "Calls off" : `${config.callThreshold}/100`}</dd></div>
@@ -382,8 +387,17 @@ export function PreScreenScreen({ data, extras, command, busy, reload, onOpenEma
     <section id="prescreen-queue" className={p.screen} ref={section} tabIndex={-1} aria-label="Pre-screen responses">
       <div className={p.filters} role="group" aria-label="Filter pre-screen responses">
         {FILTERS.filter(([key]) => key === filter || (key !== "held" && key !== "stopped") || groups[key].length > 0)
-          .map(([key, name]) => <button key={key} type="button" className={p.control}
-            aria-pressed={key === filter}
+          .map(([key, name]) => <button key={key} type="button" aria-pressed={key === filter}
+            onKeyDown={(event) => {
+              if (event.altKey || event.ctrlKey || event.metaKey || !["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const button = event.currentTarget;
+              const group = button.parentElement!;
+              const next = event.key === "Home" ? group.firstElementChild : event.key === "End" ? group.lastElementChild
+                : event.key === "ArrowRight" ? button.nextElementSibling ?? group.firstElementChild
+                : button.previousElementSibling ?? group.lastElementChild;
+              if (next instanceof HTMLButtonElement) next.focus();
+            }}
             onClick={() => {
               if (key === filter) return;
               currentFilter.current = key;
@@ -392,8 +406,11 @@ export function PreScreenScreen({ data, extras, command, busy, reload, onOpenEma
             }}>{name}{key === "decision" && ` (${queue.decision.length})`}</button>)}
       </div>
       <div className={p.tools}>
-        <input ref={search} type="search" aria-label="Search pre-screen responses" placeholder="Search name or email" value={query}
-          onChange={(event) => setQuery(event.target.value)} />
+        <label className={p.search}>
+          <ListFilter size={16} aria-hidden />
+          <input ref={search} type="search" aria-label="Search pre-screen responses" placeholder="Filter responses" value={query}
+            onChange={(event) => setQuery(event.target.value)} />
+        </label>
         <details className={p.more}>
           <summary className={p.control}>More filters{(sentFrom || sentTo) && " •"}</summary>
           <div className={p.dates}>
@@ -429,6 +446,9 @@ export function PreScreenScreen({ data, extras, command, busy, reload, onOpenEma
             <th scope="row" role="rowheader" className={p.person}>
               <span className={p.name}>{candidate.name}</span>
               <span className={p.note}>{candidate.subjects.join(", ") || "Subject missing"}</span>
+              <span aria-hidden="true" className={css.initials} data-color={candidate.id.charCodeAt(candidate.id.length - 1) % 5}>
+                {candidate.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}
+              </span>
             </th>
             <td role="cell" className={p.score}>
               {score === null ? <span className={p.note}>Not scored</span> : <span>{round(score)}<span className="sr-only"> out of 100</span></span>}
@@ -442,9 +462,9 @@ export function PreScreenScreen({ data, extras, command, busy, reload, onOpenEma
                       : replyDays === 0 ? "Below pass · replied today"
                         : `Below pass · replied ${replyDays} ${replyDays === 1 ? "day" : "days"} ago`}
             </td>
-            <td role="cell" className={p.review}><button className={p.control} data-primary type="button"
+            <td role="cell" className={p.review}><button type="button"
               data-review-id={candidate.id} aria-label={`Review ${candidate.name}`} disabled={!!saved}
-              onClick={() => { setSelected(candidate.id); setStatus(null); setActionError(""); }}>Review</button></td>
+              onClick={() => { setSelected(candidate.id); setStatus(null); setActionError(""); }}>Review<ChevronRight size={15} aria-hidden /></button></td>
           </tr>)}
         </tbody>
       </table> : <div className={p.empty}>

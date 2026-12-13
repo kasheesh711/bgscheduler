@@ -1,6 +1,7 @@
 import { isDecided, SUBJECTS, type HiringConfig, type Stage, type Subject } from "./model";
 import { highSchoolFraction, profileScore, topHiringSubject, workRightsAccepted, workRightsPenalty, type Assessment } from "./scoring";
 import type { CallReview } from "./limits";
+import type { ListAssessment } from "./list-candidate";
 
 export const STAGE_LABELS: Record<Stage, string> = {
   new: "New",
@@ -76,7 +77,7 @@ export const criterionValues = (assessment: { criteria: { id: string; result: Cr
     return row ? POINTS[row.result] : 0;
   });
 /** Mean value per criterion across candidates that have a profile assessment. */
-export function averageValues(candidates: { profileAssessment: Assessment | null }[]) {
+export function averageValues(candidates: { profileAssessment: ListAssessment<Assessment> | null }[]) {
   const rows = candidates.flatMap((c) => (c.profileAssessment ? [criterionValues(c.profileAssessment)] : []));
   return CRITERIA.map((_, i) => (rows.length ? rows.reduce((n, r) => n + r[i], 0) / rows.length : 0));
 }
@@ -88,7 +89,7 @@ type InsightCandidate = {
   email: string | null;
   preScreen: unknown;
   profileScore: number | null;
-  profileAssessment: Assessment | null;
+  profileAssessment: ListAssessment<Assessment> | null;
   universityAssessment: { fraction: number } | null;
   /** False for a person with no profile text, who cannot be scored. Missing means true. */
   hasSourceText?: boolean;

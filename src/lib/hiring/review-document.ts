@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { ITEM_MAX, RUBRIC, rubricItems, rubricTotals, type LevelResult } from "./marking-sheet";
+import { canTeachUpTo, ITEM_MAX, RUBRIC, rubricItems, rubricTotals, type LevelResult } from "./marking-sheet";
 import { STRESS_ELEMENTS } from "./rubric-guide";
 import type { ReviewPacket } from "./final-review";
 import { PROFILE_CRITERIA, VALUE } from "./scoring";
@@ -9,18 +9,20 @@ const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (char
 const date = (value: Date | string) => new Date(value).toLocaleDateString("en-GB", {
   timeZone: "Asia/Bangkok", day: "numeric", month: "long", year: "numeric",
 });
+/** The final reviewer's reader shows only this short date: how old the packet is. */
+const shortDate = (value: Date | string) => new Date(value).toLocaleDateString("en-GB", { timeZone: "Asia/Bangkok", day: "numeric", month: "short" });
 const points = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
 const percent = (value: number) => Math.min(100, Math.max(0, value));
-const chip = (result: LevelResult, passLabel = "Pass") => `<span class="chip ${result === "passed" ? "pass" : result === "not_passed" ? "below" : ""}">${{
-  passed: passLabel, not_passed: "Below pass", pass_mark_missing: "No pass mark", not_done: "Not done",
+const chip = (result: LevelResult) => `<span class="chip ${result === "passed" ? "pass" : result === "not_passed" ? "below" : ""}">${{
+  passed: "Pass", not_passed: "Not passed", pass_mark_missing: "No pass mark", not_done: "Not done",
 }[result]}</span>`;
 const criterionNames = PROFILE_CRITERIA;
 const criterionResults = { met: "Met", partial: "Partly", not_met: "Not met", unknown: "Unknown" };
 const stackColors = ["#2a78d6", "#eb6834", "#199e70", "#c98400", "#d96a97", "#008300"];
 
-function gauge(value: number, unit = " / 100", target: number | null = null, label = String(value)) {
+/** A summary tile shows a whole percent; the sections below keep the exact figures. The paper tile has no band word: its verdict is the pass result. */
+function gauge(value: number, target: number | null = null, band = true) {
   const arc = "M21 56a45 45 0 0 1 90 0";
-  const isPercent = unit === "%";
   const tick = (position: number, target = false) =>
     `<line class="${target ? "target" : "scale-tick"}" x1="${target ? 104 : 107}" y1="56" x2="116" y2="56" transform="rotate(${percent(position) * 1.8 - 180} 66 56)"/>`;
   return `<div class="gauge">
@@ -29,8 +31,8 @@ function gauge(value: number, unit = " / 100", target: number | null = null, lab
 ${value > 0 ? `<path d="${arc}" class="gauge-fill" pathLength="100" stroke-dasharray="${percent(value)} 100"/>` : ""}
 ${[0, 25, 50, 75, 100].map((value) => tick(value)).join("")}${target === null ? "" : tick(target, true)}
 </svg><div class="gauge-ends" aria-hidden="true"><span>0</span><span>100</span></div>
-<p class="gauge-value"><strong>${escape(label)}${isPercent ? "%" : ""}</strong>${isPercent ? "" : escape(unit)}</p>
-</div><p class="band">${value >= 80 ? "Strong" : value >= 60 ? "Fair" : "Low"}</p>`;
+<p class="gauge-value"><strong>${value}%</strong></p>
+</div>${band ? `<p class="band">${value >= 80 ? "Strong" : value >= 60 ? "Fair" : "Low"}</p>` : ""}`;
 }
 
 type Criterion = ReviewPacket["evidence"]["ats"]["criteria"][number];
@@ -134,9 +136,20 @@ export async function reviewDocument(packet: ReviewPacket, resume: string, paper
   const atsValue = Math.round(ats.score * 10) / 10;
   const atsScore = atsValue.toFixed(1);
   const breakdown = atsBreakdown(ats, `${atsScore} / 100`);
-  const paperPercent = sheet?.max ? Math.round(sheet.total / sheet.max * 10_000) / 100 : 0;
+  const paperExact = sheet?.max ? sheet.total / sheet.max * 100 : 0;
   const levels = sheet?.levels.filter(({ max }) => max > 0) ?? [];
   const paperTarget = levels.length === 1 ? levels[0].passPercent : null;
+  // A score just under the pass mark must not round up to it and read as a pass (79.6% with a pass mark of 80%).
+  const paperPercent = paperTarget !== null && paperExact < paperTarget ? Math.min(Math.round(paperExact), Math.ceil(paperTarget) - 1) : Math.round(paperExact);
+  // With more than one level, the tile names the highest level passed. The rows below show every level.
+  // Every level she sat shows under the tiles with its pass mark, so a failed level is not hidden behind "Pass".
+  // A level under its pass mark never shows a rounded percent that reaches it (79.96% with a pass mark of 80%).
+  const sat = levels.filter(({ result }) => result !== "not_done");
+  const levelLines = sat.length > 1 ? `<table class="levels"><caption>Paper levels</caption>${sat.map((level) => {
+    const under = level.passPercent !== null && level.result !== "passed" && level.percent >= level.passPercent;
+    return `<tr><th scope="row">${escape(level.level)}</th><td class="num">${under ? Math.floor(level.scored / level.max * 1000) / 10 : escape(level.percent)}%</td><td class="meta num">${level.passPercent === null ? "" : `Pass mark ${escape(level.passPercent)}%`}</td><td>${chip(level.result)}</td></tr>`;
+  }).join("")}</table>` : "";
+  const teachUpTo = sheet?.result === "passed" && levels.length > 1 ? canTeachUpTo(levels.filter(({ result }) => result === "passed").map(({ level }) => level)) : null;
   return `<!doctype html>
 <html lang="en" data-begifted-look="private-office"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -147,7 +160,21 @@ export async function reviewDocument(packet: ReviewPacket, resume: string, paper
 :root{--page:#f7f3ec;--surface:#fffcf7;--ink:#17243b;--muted:#515e6d;--line:#ded8ce;--accent:#ff7518}
 *{box-sizing:border-box}body{max-width:800px;margin:0 auto;padding:40px 24px 56px;background:var(--page);color:var(--ink);font:15px/1.5 Geist,Arial,sans-serif;overflow-wrap:anywhere}
 header{padding-bottom:22px;border-bottom:1px solid var(--line)}
-[data-inline] body{padding:14px 20px 40px}[data-inline] header{padding-bottom:10px}[data-inline] img{width:104px}[data-inline] .eyebrow{margin-top:8px}[data-inline] h1{font-size:30px;margin:6px 0 2px}[data-inline] .candidate{font-size:18px;margin:2px 0 0}[data-inline] section{padding:16px 0}[data-terms] .offerLink,[data-terms] #offer{display:none}.files .jump{display:none}[data-inline] .files .jump{display:inline-flex}[data-inline] .summary{display:flex;flex-direction:column}[data-inline] .summary>h2{order:-2}[data-inline] .summary>.files{order:-1;margin:0 0 12px}
+[data-inline] body{padding:14px 20px 40px}[data-inline] section{padding:16px 0}
+/* Beside the decision the summary fits a small laptop screen (1024 x 768): the head's words, three scores, every paper level. */
+[data-inline] header{padding-bottom:6px}[data-inline] .summary{padding-top:8px}
+[data-inline] .summary h2{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+[data-inline] .head-says{margin-bottom:8px;padding:8px 14px}[data-inline] .head-says p{font-size:19px}[data-inline] .head-says blockquote{margin-top:2px;font-size:15px}
+[data-inline] .tile{padding:6px 4px}[data-inline] .gauge{max-width:96px}[data-inline] .gauge-ends{display:none}
+[data-inline] .levels{margin-top:6px}[data-inline] .levels th{white-space:nowrap}[data-inline] .levels th,[data-inline] .levels td{padding-block:2px}
+[data-inline] .levels th,[data-inline] .levels td:not(:last-child){padding-right:8px}[data-terms] .offerLink,[data-terms] #offer{display:none}.files .jump{display:none}[data-inline] .files .jump{display:inline-flex}
+/* The final reviewer's reader (data-reviewer): a one-line masthead, so the head's words and the scores show first. Who sent
+   the packet is no use to her. HR's copy and the zip keep the full masthead. */
+[data-reviewer] header{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;padding-bottom:10px}[data-reviewer] header img{width:104px}
+[data-reviewer] header p{margin:0}[data-reviewer] .candidate{font-size:18px}[data-reviewer] .offerLink{flex-basis:100%}
+[data-reviewer] .eyebrow,[data-reviewer] .sent{display:none}
+.sent-short{display:none}[data-reviewer] .sent-short{display:block}
+[data-reviewer] h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 img{width:145px;height:auto}h1{font-size:clamp(32px,7vw,53px);font-weight:400;line-height:1.08;letter-spacing:-.035em;margin:16px 0 8px}em{font-style:normal}
 .candidate{font-size:21px}h2{font-size:22px;margin:0 0 12px;break-after:avoid}h3{font-size:15px;margin:0;break-after:avoid}
 p{margin:7px 0}section{padding:22px 0;border-bottom:1px solid var(--line)}
@@ -155,7 +182,9 @@ p{margin:7px 0}section{padding:22px 0;border-bottom:1px solid var(--line)}
 .meta{color:var(--muted)}.copy{white-space:pre-wrap}.num{font-variant-numeric:tabular-nums}
 svg{display:block;width:100%;height:auto}
 .target{stroke:var(--accent);stroke-width:3;vector-effect:non-scaling-stroke}
-.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;break-inside:avoid}
+.head-says{margin:0 0 12px;padding:12px 16px;background:#fff0e2;border-radius:9px;break-inside:avoid}
+.head-says p{margin:0;font-size:22px;line-height:1.25}.head-says blockquote{margin:4px 0 0;font-size:17px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;break-inside:avoid}
 .tile{padding:10px;background:var(--surface);border:1px solid var(--line);border-radius:9px;text-align:center}
 .tile h3{font-weight:600}.tile p{margin:0}
 .gauge{margin:0 auto;max-width:148px}
@@ -169,9 +198,11 @@ svg{display:block;width:100%;height:auto}
 .gauge-value strong{font-size:clamp(20px,3.6vw,26px);font-weight:600;letter-spacing:-.05em}
 .band{font-size:13px;font-weight:600}
 .tile .paper-detail{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:2px 6px;margin-top:4px;font-size:12px}
+.levels{width:100%;margin-top:8px;border-collapse:collapse;font-size:12px;break-inside:avoid}
+.levels caption{padding-bottom:2px;color:var(--muted);text-align:left}
+.levels th,.levels td{padding:3px 10px 3px 0;border-top:1px solid var(--line);font-weight:400;text-align:left;vertical-align:middle}
+.levels th{font-weight:600}.levels td:last-child{padding-right:0;text-align:right}.levels td{white-space:nowrap}
 .guide{display:flex;flex-wrap:wrap;gap:0 6px;color:var(--muted);font-size:12px}
-.head-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
-.head-tile p{padding:5px 9px;background:#fff0e2;border-radius:8px}
 .radar{max-width:340px;margin:auto}
 .radar-grid{fill:none;stroke:var(--line);stroke-width:1}
 .radar-fill{fill:var(--ink);fill-opacity:.10;stroke:var(--ink);stroke-width:2;stroke-linejoin:round}
@@ -226,11 +257,12 @@ summary{width:fit-content;min-height:44px;padding:10px 0;cursor:pointer}details 
 .stack-key summary{font-size:16px}
   body{font-size:16px}
   .tile h3,.mock-item,.rubric-group h3 span{font-size:16px}
-  .guide,.tile .paper-detail,.chip,.axis-labels,.gauge-ends,.gauge-value,.band,.paperNote,.stack-key,.stack-ends{font-size:14px}
+  .levels,.guide,.tile .paper-detail,.chip,.axis-labels,.gauge-ends,.gauge-value,.band,.paperNote,.stack-key,.stack-ends{font-size:14px}
   a:focus,summary:focus{outline:2px solid #14213d;outline-offset:2px}
 }
 @media screen and (width < 560px){
-  body{padding:24px 16px 40px}.tiles,.evidence-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-inline] body{padding-inline:12px}
+  body{padding:24px 16px 40px}.evidence-list{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles{gap:6px}.tile{padding:8px 4px}
   .mock-row{gap:0 8px}
 }
 @page{size:A4;margin:16mm}@media print{
@@ -248,19 +280,21 @@ summary{width:fit-content;min-height:44px;padding:10px 0;cursor:pointer}details 
 <header><img alt="BeGifted Education" src="data:image/png;base64,${logo}">
 <p class="eyebrow">Confidential</p>
 <h1>Hiring <em>review</em></h1>
-<p class="candidate">${escape(value.name)}</p><p>${escape(value.subject)} tutor</p><p class="meta">${packet.id === "draft" ? "Preview. Not sent to Gift." : `Submitted ${date(packet.at)} by ${escape(packet.author)}`}</p>
+<p class="candidate">${escape(value.name)}</p><p>${escape(value.subject)} tutor</p><p class="meta sent">${packet.id === "draft" ? "Preview. Not sent to Gift." : `Submitted ${date(packet.at)} by ${escape(packet.author)}`}</p>${packet.id === "draft" ? "" : `<p class="meta sent-short">Sent ${shortDate(packet.at)}</p>`}
 <p class="offerLink"><a href="#offer" target="_self">View offer terms ↓</a></p></header>
-<section class="summary"><h2>Assessment summary</h2><div class="tiles">
-<div class="tile"><h3>ATS</h3>${gauge(atsValue, " / 100", null, atsScore)}</div>
-<div class="tile"><h3>Paper</h3>${sheet ? `${gauge(paperPercent, "%", paperTarget)}
-<p class="paper-detail num"><span>${escape(sheet.total)} / ${escape(sheet.max)}</span>${chip(sheet.result, levels.length > 1 ? "Level passed" : "Pass")}</p>
+<section class="summary"><h2>Assessment summary</h2>
+<div class="head-says"><p><strong>${escape(recommendation.head)} says: Hire.</strong></p>${recommendation.reason ? `<blockquote class="copy">“${escape(recommendation.reason)}”</blockquote>` : ""}</div>
+<div class="tiles">
+<div class="tile"><h3>ATS</h3>${gauge(Math.round(atsValue))}</div>
+<div class="tile"><h3>Paper</h3>${sheet ? `${gauge(paperPercent, paperTarget, false)}
+<p class="paper-detail">${chip(sheet.result)}</p>
+${teachUpTo ? `<p class="paper-detail">Can teach up to ${escape(teachUpTo).replaceAll("-", "\u2011")}</p>` : "" /* "A-Level" stays on one line */}
 ${paperTarget === null ? "" : `<p class="paper-detail meta">Pass mark ${escape(paperTarget)}%</p>`}` : `<p>Paper waived</p><p>${escape(value.paperWaiver?.reason ?? "")}</p>`}</div>
-<div class="tile"><h3>Mock</h3>${gauge(mockTotals.percent, "%")}${mockTotals.max === 100 ? "" : `<p class="paper-detail num">${escape(mockTotals.total)} / ${escape(mockTotals.max)}</p>`}</div>
-<div class="tile head-tile"><h3>Head</h3><p><strong>Yes</strong> · ${escape(recommendation.head).replace(/ /g, "&nbsp;")}</p></div>
-</div><p class="guide"><span role="group" aria-label="Score guide">Strong ≥80 · Fair 60 to under 80 · Low &lt;60</span></p>${recommendation.reason ? `<p class="copy">${escape(recommendation.reason)}</p>` : ""}
+<div class="tile"><h3>Mock</h3>${gauge(mockTotals.percent)}</div>
+</div>${levelLines}<p class="guide"><span role="group" aria-label="Score guide">Strong ≥80 · Fair 60 to under 80 · Low &lt;60</span></p>
 <div class="files"><a href="${escape(resume)}">Original résumé</a>${sheet ? `<a href="${escape(paper)}">Marked exam</a>` : ""}<a class="jump" href="#paper-results" target="_self">Paper results ↓</a><a class="jump" href="#mock-scores" target="_self">Mock scores ↓</a></div></section>
 <section><h2>${breakdown ? "ATS breakdown" : "Initial ATS assessment"}</h2>
-${breakdown || `${radar(ats.criteria)}
+${breakdown || `<p class="num">Score ${atsScore} / 100</p>${radar(ats.criteria)}
 <div class="evidence-list">
 ${ats.criteria.map(({ id, result, evidence }) => {
   const name = (criterionNames as Record<string, string>)[id];
@@ -273,11 +307,13 @@ ${ats.criteria.map(({ id, result, evidence }) => {
 }).join("")}</div>`}</section>
 <section id="paper-results"><h2>${sheet ? "Paper by level" : "Paper waiver"}</h2>
 ${value.paperWaiver ? `<p>${escape(value.paperWaiver.subject)} · ${escape(value.paperWaiver.by)} · ${escape(value.paperWaiver.at)}</p><p>${escape(value.paperWaiver.reason)}</p>` : ""}
+${sheet ? `<p class="label"><strong>Total</strong><span class="num">${escape(sheet.total)} / ${escape(sheet.max)} · ${Math.floor(paperExact * 100) / 100}%</span></p>` : ""}
 ${levels.map((level) => `<div class="metric">
 <p class="label"><span>${escape(level.level)}</span><span class="num">${escape(level.scored)} / ${escape(level.max)} · ${escape(level.percent)}%</span></p>
 ${bullet(level.scored / level.max * 100, level.passPercent)}
 <p class="paperNote">${chip(level.result)}${level.passPercent === null ? "" : `<span class="meta num">Pass mark ${escape(level.passPercent)}%</span>`}</p></div>`).join("")}</section>
 <section id="mock-scores" class="mock-section"><h2>Mock teaching rubric</h2>
+<p class="label"><strong>Total</strong><span class="num">${escape(mockTotals.total)} / ${escape(mockTotals.max)} · ${mockTotals.percent}%</span></p>
 <div class="mock-row mock-axis" aria-hidden="true"><div class="axis-labels">
 ${mockTicks.map((tick) => `<span style="left:${mockX(tick) / 120 * 100}%">${tick}</span>`).join("")}</div></div>
 ${RUBRIC.filter(({ items }) => items.some(([id]) => mockUsed.has(id))).map(({ part, items }) => {

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/hiring", useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 vi.mock("next-auth/react", () => ({ signIn: () => {} }));
 import { HiringDashboard } from "../dashboard";

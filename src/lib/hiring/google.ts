@@ -54,7 +54,7 @@ export async function readHrBusy(owner: string, from: Date, to: Date, db: Databa
     return range;
   });
 }
-async function calendarRequest(
+export async function calendarRequest(
   email: string,
   path: string,
   init: RequestInit = {},

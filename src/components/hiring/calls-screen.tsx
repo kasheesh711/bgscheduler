@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { CALL_LINK_DAYS, ZONE, type HiringConfig } from "@/lib/hiring/model";
 import { topHiringSubject } from "@/lib/hiring/scoring";
@@ -73,6 +73,7 @@ export function CallsScreen({
   onOpenRecord,
   command,
   busy,
+  loadedAt,
 }: {
   data: HiringData;
   extras: Map<string, CandidateExtras>;
@@ -80,9 +81,13 @@ export function CallsScreen({
   onOpenRecord: (id: string) => void;
   command: Command;
   busy: boolean;
+  /** When the dashboard first loaded, so the "oldest" day count is the same on every return to this tab. */
+  loadedAt: number;
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
-  const [cards, setCards] = useState(false);
+  const [selected, setSelected] = useKeptState<string | null>("calls.selected", null);
+  const [cards, setCards] = useKeptState("calls.cards", false);
+  // Each opening of the deck starts fresh, as a new mount did; a tab change keeps the open deck's choices.
+  const [deckOpening, setDeckOpening] = useKeptState("calls.deck.opening", 0);
   const byId = new Map(data.candidates.map((c) => [c.id, c]));
   const rows = data.callOrder.flatMap((id) => byId.get(id) ?? []);
   const candidate = selected ? byId.get(selected) : undefined;
@@ -91,10 +96,9 @@ export function CallsScreen({
     void command(callCommand(c, result));
   };
   const threshold = data.config.callThreshold;
-  const [mountedAt] = useState(() => Date.now());
-  const oldestDays = rows.length ? Math.floor((mountedAt - Math.min(...rows.map((c) => new Date(String(c.updatedAt)).getTime()))) / 86400000) : null;
+  const oldestDays = rows.length ? Math.floor((loadedAt - Math.min(...rows.map((c) => new Date(String(c.updatedAt)).getTime()))) / 86400000) : null;
 
-  if (cards) return <ResumeDeck data={data} rows={rows} command={command} busy={busy} onClose={() => setCards(false)} />;
+  if (cards) return <ResumeDeck keptKey={`calls.deck.${deckOpening}`} data={data} rows={rows} command={command} busy={busy} onClose={() => setCards(false)} />;
   return (
     <div className={css.layout}>
       <div className={css.main}>
@@ -112,7 +116,7 @@ export function CallsScreen({
           </p>
           {rows.length > 0 && (
             <div className={css.tableTools}>
-              <button type="button" className={css.secondary} onClick={() => setCards(true)}>
+              <button type="button" className={css.secondary} onClick={() => { setDeckOpening((n) => n + 1); setCards(true); }}>
                 Review résumés as cards
               </button>
             </div>

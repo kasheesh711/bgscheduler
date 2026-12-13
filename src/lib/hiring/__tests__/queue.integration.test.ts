@@ -14,6 +14,7 @@ import {
 import { configSchema, HiringError, TEST_SUBJECT_QUESTION, type HiringConfig } from "../model";
 import { answerPreScreen, bookingView, bookVisit, inviteToVisit, reviewCandidate, prestigeCatalogHash, sourceHash, visitLink, visitView, type Candidate } from "../service";
 import { readyToInvite } from "../insights";
+import { readBookingToken } from "../tokens";
 import { isNewFlow, mirrorTracker, parseFormTimestamp, syncTracker } from "../sources";
 import { assessCandidates, deliverOutbox, preScreenText, runHiringCycle } from "../worker";
 import {
@@ -62,6 +63,8 @@ const config = configSchema.parse({
   interviewers: [{ canonicalKey: "Peat", email: "peat@example.com", subjects: ["Mathematics", "Physics"] }],
 });
 const sendEmail = vi.fn();
+// The weights the call scores below were written for: five() scores 80. The defaults moved 10 points to the high school on 24 Nov 2026.
+const CALL_WEIGHTS = { degree: 10, subject: 10, curriculum: 20, teaching: 20, english: 20, prestige: 20, school: 0 };
 const ids = ["degree", "subject", "curriculum", "teaching", "english"];
 const subjectRow = (subject: string) => ({ subject, evidence: subject, relevant: true });
 const five = (subjects = ["Mathematics"]) => ({
@@ -400,7 +403,7 @@ describe("usage counts", () => {
 describe("the Hiring Automation tab", () => {
   it("writes the result columns to its own tab only, and expands a tab with too few columns", async () => {
     const row = await seed();
-    await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Mathematics", source: "ai", status: "done", marks: { comment: "", missingPages: null, questions: [{ id: "1", level: "AP", marks: 8, max: 10, reason: "", attempted: true, readable: true }] } });
+    await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Physics", source: "ai", status: "done", marks: { comment: "", missingPages: null, questions: [{ id: "1", level: "AP", marks: 8, max: 10, reason: "", attempted: true, readable: true }] } });
     await db.insert(s.hiringMockResults).values({ candidateId: row.id, subject: "Mathematics", source: "tracker", status: "done", history: { score: 84, outcome: "Passed", comment: "", date: null, head: "" } });
     await db.insert(s.hiringDecisions).values({ candidateId: row.id, decision: "hire", status: "sent", reason: "", emailSubject: "s", emailBody: "b", decidedBy: "a" });
     vi.mocked(listGoogleSheetProperties).mockResolvedValue([{ title: "Hiring Automation", rowCount: 2500, columnCount: 10, sheetId: 7 }] as never);
@@ -412,7 +415,7 @@ describe("the Hiring Automation tab", () => {
     const [, , range, rows] = writes[0];
     expect(range).toBe("'Hiring Automation'!A1:L3");
     expect((rows[1] as string[]).slice(8)).toEqual(["Paper results", "Levels passed", "Mock score", "Decision"]);
-    expect((rows[2] as string[]).slice(8)).toEqual(["Mathematics: 8/10", "Mathematics: Pass mark missing for AP", "Mathematics: 84", "Hired"]);
+    expect((rows[2] as string[]).slice(8)).toEqual(["Physics: 8/10", "Physics: Pass mark missing for AP", "Mathematics: 84", "Hired"]);
   });
 });
 
@@ -486,7 +489,7 @@ describe("manual queue order", () => {
 describe("call queue", () => {
   // five() scores 80. With English partial it scores 70.
   const seventy = () => ({ ...five(), criteria: five().criteria.map((c) => (c.id === "english" ? { ...c, result: "partial" } : c)) });
-  beforeEach(() => setConfig({ callThreshold: 80 }));
+  beforeEach(() => setConfig({ callThreshold: 80, profileWeights: CALL_WEIGHTS }));
   const hr = "hr@example.com";
   it("holds a score of 80 for HR's call, and sends a score of 70 at once", async () => {
     const strong = await seed();
@@ -695,7 +698,7 @@ describe("form queue", () => {
     expect(await outbox()).toEqual([]);
   });
   it("keeps a contacted candidate on the Calls tab once the app's call link is sent, and not while it waits", async () => {
-    await setConfig({ callThreshold: 80 });
+    await setConfig({ callThreshold: 80, profileWeights: CALL_WEIGHTS });
     const link = (id: string, status: "sent" | "pending") =>
       db.insert(s.hiringOutbox).values({
         key: `${id}:call-invite`,
@@ -829,13 +832,13 @@ describe("follow-ups", () => {
     const text = String(job.payload.text);
     expect(job.payload.workflowStage).toBe("onsite_invited");
     expect(text).toMatch(/2-hour test/);
-    expect(text).toContain("3. Day 2, if you pass: final round mock teaching");
+    expect(text).toContain("3. If you pass: final round mock teaching");
     expect(text).toContain("Mathematics");
     expect(text).toContain("https://line.me/R/ti/p/@699fovgg");
     expect(text).toContain("prepare one lesson in Mathematics");
     // The link: a fixed 30-day life, and the same second on the row and in the token.
     const token = text.match(/\/hiring\/book\/([\w.-]+)/)![1];
-    const payload = JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString());
+    const payload = readBookingToken(token);
     expect(payload).toMatchObject({ id: invited.id, kind: "two-day" });
     expect(invited.inviteExpiresAt!.getTime()).toBe(payload.exp * 1000);
     expect(payload.exp * 1000).toBe(Math.floor(now.getTime() / 1000) * 1000 + 30 * DAY);
@@ -923,7 +926,7 @@ describe("Next steps after a good R1 (Kevin, 22 Nov 2026)", () => {
     expect(text).not.toContain("docs.google.com/forms");
     const token = text.match(/\/hiring\/book\/([\w.-]+)/)![1];
     // The link is the two-day kind (test, then mock teaching on a later day), and its second is the one stored on the row.
-    expect(JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString()).kind).toBe("two-day");
+    expect(readBookingToken(token).kind).toBe("two-day");
     const expires = (await candidate(row.id)).inviteExpiresAt;
     expect(expires).not.toBeNull();
     // Before the answers: the page asks for them, and a booking is refused with the same words.
@@ -1231,7 +1234,7 @@ describe("reply rule", () => {
     expect(again.preScreenResubmitted).toBe(true);
     expect(again.stage).toBe("review");
   });
-  it("matches a form by email and announces its completion only once", async () => {
+  it("matches a form by email, with no recruitment group notice", async () => {
     await setConfig({ recruitmentLineGroupId: "C" + "1".repeat(32) });
     const row = await seed({ stage: "pre_screen", email: "mixed@example.com" });
     await formRow(row.id, { sentAt: after(-1) });
@@ -1244,11 +1247,9 @@ describe("reply rule", () => {
     await syncTracker(db, config);
     tracker({ pre: [preRow(row.email!, "4/11/2026, 06:00:00", "Changed answer")] });
     await syncTracker(db, config);
-    const notices = await db.select().from(s.hiringRecruitmentDeliveries);
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ notice: "form_completed", message: expect.stringContaining(row.name) });
+    expect(await db.select().from(s.hiringRecruitmentDeliveries)).toEqual([]);
   });
-  it("repairs an unchanged serial response, assesses it and queues one invitation and form notice", async () => {
+  it("repairs an unchanged serial response, assesses it and queues one invitation", async () => {
     await setConfig({ recruitmentLineGroupId: "C" + "1".repeat(32) });
     const timestamp = "46335.31536583333";
     const row = await seed({ stage: "pre_screen" });
@@ -1268,7 +1269,7 @@ describe("reply rule", () => {
     await runHiringCycle(db, (_s, _k, kind) => assessment(kind));
     expect(await invites()).toHaveLength(1);
     expect(await forms()).toHaveLength(1);
-    expect(await db.select().from(s.hiringRecruitmentDeliveries)).toHaveLength(1);
+    expect(await db.select().from(s.hiringRecruitmentDeliveries)).toEqual([]);
   });
   it("does not call a moved sheet row a resubmission", async () => {
     const row = await replied({ preScreen: { ...pre, submittedAt: "4/11/2026, 05:00:00", sourceRow: 9 } });

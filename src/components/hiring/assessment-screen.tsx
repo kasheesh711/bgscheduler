@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { AlertTriangle, Check, Clock, Search, X } from "lucide-react";
 import { arrivals, assessmentPaperResults, assessmentRows, bangkokDay, hireBlockers, LANES, laneOf, mockScore, paperCheckIsStale, paperScore, todayPaperTests, type AssessmentRow, type Lane, type PaperScore, type Verdict } from "@/lib/hiring/assessment-view";
 import { demoFetchInstalled } from "@/lib/hiring/demo";
-import { FinalReview, reviewBlocks } from "./final-review";
-import { RUBRIC, computeSheet, passRulesFor, rubricItems, rubricTotals, type LevelResult, type MockRubric, type RubricItem, type StressTicks } from "@/lib/hiring/marking-sheet";
+import { RUBRIC, sheetFor, rubricItems, rubricTotals, type LevelResult, type MockRubric, type RubricItem, type StressTicks } from "@/lib/hiring/marking-sheet";
 import { STRESS_ELEMENTS } from "@/lib/hiring/rubric-guide";
 import { isDecided, SUBJECTS, ZONE, type Subject } from "@/lib/hiring/model";
 import { markAgain, runMarking, type ResultKind } from "./assessment-setup";
@@ -239,7 +239,7 @@ function MarksEditor({ paper, command, busy, onDone }: { paper: Paper; command: 
 export function PaperSheetView({ paper, taken = [], config, command, reload, busy, check }: { paper: Paper; taken?: string[]; config: HiringData["config"]; command: Command; reload: Reload; busy: boolean; check?: PaperCheck }) {
   const stuck = paper.stuck;
   const previousCheck = paperCheckIsStale(paper, check);
-  const sheet = paper.marks ? computeSheet(paper.marks, passRulesFor(config, paper.subject)) : null;
+  const sheet = paper.marks ? sheetFor(paper.marks, config, paper.subject) : null;
   const score = sheet ? paperScore(paper, config, check) : null;
   // One pass mark for every level is already in the summary, so the column only shows when levels differ.
   const passMarks = new Set(sheet?.levels.filter((l) => l.result !== "not_done").map((l) => l.passPercent));
@@ -669,8 +669,8 @@ function DecisionBox({ candidate, data, command, busy }: { candidate: HiringCand
         </dl>
       )}
       {email?.error && <p className={css.errorText}>{email.error}</p>}
-      {hasReview ? (data.reviewAccess?.hr || data.reviewAccess?.gift ? <FinalReview key={candidate.id} id={candidate.id}
-        {...reviewBlocks(data.writeGate, data.config, candidate.id)} /> : !sent && <p>Waiting for the final review.</p>) : draft?.decision === "reject" && !sent ? (
+      {/* The hire review is Gift's screen; only the reject email stays here (Kevin, 1 Dec 2026). */}
+      {hasReview ? !sent && <p className={css.inspectorText}>With Gift for the final review.</p> : draft?.decision === "reject" && !sent ? (
         <DraftEditor key={draft.id} draft={draft} to={candidate.email} data={data} command={command} busy={busy} />
       ) : !sent && (
         <>
@@ -839,8 +839,7 @@ function AssessmentPanel({
         {!mocks.some((mock) => mock.subject === row.subject && mock.source !== "tracker") && !row.history && (
           <section className={css.inspectorSection}>
             <h3 className={css.inspectorHeading}>Mock: {row.subject}</h3>
-            <p className={css.inspectorText}>No mock result yet.</p>
-            {row.subject && <ResultUpload kind="mock" candidateId={candidate.id} subject={row.subject as Subject} reload={reload} label="Upload rubric" />}
+            <p className={css.inspectorText}>No mock result yet. The head fills the rubric in Mock teaching.</p>
           </section>
         )}
         {mocks.map((mock) => (
@@ -931,8 +930,7 @@ const LANE_TITLE: Record<Exclude<Lane, "upcoming" | "finished">, string> = {
   late_scan: "Overdue scans · mock time passed",
   scan: "Overdue scans · mock still ahead",
   check: "Marks to check",
-  rubric: "Overdue mock rubrics",
-  decide: "Ready to decide",
+  reject: "Paper not passed · send rejection",
   waiting: "Waiting on others",
 };
 const RECENT_RESULTS = 5;
@@ -945,7 +943,6 @@ export function AssessmentScreen({
   command,
   reload,
   busy,
-  active = true,
   now: fixedNow,
 }: {
   data: HiringData;
@@ -955,16 +952,15 @@ export function AssessmentScreen({
   command: Command;
   reload: Reload;
   busy: boolean;
-  active?: boolean;
   now?: Date;
 }) {
-  const [mode, setMode] = useState<"list" | "calendar">("list");
-  const [head, setHead] = useState("");
-  const [query, setQuery] = useState("");
-  const [lookup, setLookup] = useState<{ search: string; candidates: SearchCandidate[]; failed?: boolean } | null>(null);
-  const [resultView, setResultView] = useState<"recent" | "final" | "pending">("recent");
+  const [mode, setMode] = useKeptState<"list" | "calendar">("assessment.mode", "list");
+  const [head, setHead] = useKeptState("assessment.head", "");
+  const [query, setQuery] = useKeptState("assessment.query", "");
+  const [lookup, setLookup] = useKeptState<{ search: string; candidates: SearchCandidate[]; failed?: boolean } | null>("assessment.lookup", null);
+  const [resultView, setResultView] = useKeptState<"recent" | "final" | "pending">("assessment.resultView", "recent");
   const resultHeading = useRef<HTMLHeadingElement>(null);
-  const [openPaper, setOpenPaper] = useState<{ key: string; id: string } | null>(null);
+  const [openPaper, setOpenPaper] = useKeptState<{ key: string; id: string } | null>("assessment.openPaper", null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const minute = useMinute();
   const now = useMemo(() => fixedNow ?? new Date(minute * 60000), [fixedNow, minute]);
@@ -983,6 +979,12 @@ export function AssessmentScreen({
   // A sent decision, or a closed record (stopped, hired, rejected), is not work any more.
   const decided = useMemo(() => new Set([...data.decisions.filter((d) => d.status === "sent").map((d) => d.candidateId), ...data.candidates.filter((c) => c.stage === "stopped" || isDecided(c.stage)).map((c) => c.id)]), [data.decisions, data.candidates]);
   const headName = (key: string | null) => (key ? (heads.get(key) ?? key) : null);
+  const clashIds = new Set(data.visitClashes?.bookingIds);
+  const clashes = data.bookings.filter(b => clashIds.has(b.id) && b.kind === "mock" && b.status === "confirmed")
+    .sort((a, b) => +new Date(a.startTime) - +new Date(b.startTime));
+  const affected = data.visitClashes?.candidateIds ?? [];
+  const clashCount = clashes.length || affected.length;
+  const calendarButton = useRef<HTMLButtonElement>(null);
   const checks = useMemo(() => new Map(data.paperChecks.map((check) => [check.resultId, check])), [data.paperChecks]);
   const results = useMemo(() => paperResults.flatMap(({ paper, row }) => {
     const person = names.get(paper.candidateId);
@@ -999,7 +1001,7 @@ export function AssessmentScreen({
   const search = query.trim().normalize().toLowerCase();
   const demo = demoFetchInstalled();
   useEffect(() => {
-    if (!active || mode !== "list" || !search || demo) return;
+    if (mode !== "list" || !search || demo) return;
     const request = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
@@ -1015,7 +1017,7 @@ export function AssessmentScreen({
       window.clearTimeout(timer);
       request.abort();
     };
-  }, [active, demo, mode, search]);
+  }, [demo, mode, search, setLookup]);
   const searchResponse = lookup?.search === search ? lookup : null;
   const localMatches = search ? [...names.values()].filter((person) =>
     [person.name, person.email].some((value) => value?.normalize().toLowerCase().includes(search)),
@@ -1042,7 +1044,9 @@ export function AssessmentScreen({
   function closeVisit() {
     onSelectVisit(null);
     setOpenPaper(null);
-    if (opener.current?.isConnected) opener.current.focus();
+    // After a tab change the opener is gone: the visit's row button stands in for it.
+    const row = selectedVisit ? document.querySelector<HTMLElement>(`li[data-visit-key="${CSS.escape(selectedVisit)}"] button`) : null;
+    (opener.current?.isConnected ? opener.current : row)?.focus();
     opener.current = null;
   }
 
@@ -1055,11 +1059,15 @@ export function AssessmentScreen({
   const rowPapers = (row: AssessmentRow) => (papers.get(row.candidateId) ?? []).filter((paper) => row.history || paper.source !== "tracker");
   // A person can hold a mock in another subject. A history row has no subject of its own to match.
   const rowMocks = (row: AssessmentRow) => (mocks.get(row.candidateId) ?? []).filter((mock) => row.history || (mock.subject === row.subject && mock.source !== "tracker"));
+  // Newest head decision first, as DecisionBox reads it.
+  const headHire = (id: string) => data.headDecisions.find((d) => d.candidateId === id)?.decision === "hire";
   const scored = rows
     .filter((row) => !head || row.headKey === head)
     .map((row) => {
       const ps = rowPapers(row).map((paper) => ({ paper, score: paperScore(paper, data.config, checkOf(paper, data.paperChecks)) }));
-      const lane = laneOf(row, papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], ps.map((p) => p.score.verdict), decided.has(row.candidateId), now, !!names.get(row.candidateId)?.paperWaiver);
+      const found = laneOf(row, papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], ps.map((p) => p.score.verdict), decided.has(row.candidateId), now, !!names.get(row.candidateId)?.paperWaiver);
+      // A head's hire sends the person to Gift, so the panel shows no reject form.
+      const lane = found === "reject" && headHire(row.candidateId) ? "waiting" : found;
       return { row, ps, ms: rowMocks(row), lane };
     });
   const lanes = LANES.filter((lane): lane is Exclude<Lane, "upcoming" | "finished"> => lane !== "upcoming" && lane !== "finished")
@@ -1086,9 +1094,8 @@ export function AssessmentScreen({
   const action = ({ row, lane, ps }: (typeof scored)[number]) => {
     const subject = row.subject as Subject;
     if (lane === "scan" || lane === "late_scan") return <span className={lane === "late_scan" ? a.urgent : undefined}><ResultUpload kind="paper" candidateId={row.candidateId} subject={subject} reload={reload} label="Upload paper scan" /></span>;
-    if (lane === "rubric") return <ResultUpload kind="mock" candidateId={row.candidateId} subject={subject} reload={reload} label="Upload rubric" />;
+    if (lane === "reject") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>Send rejection</button>;
     if (lane === "check") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>Check marks</button>;
-    if (lane === "decide") return <button type="button" className={a.act} onClick={(event) => openVisit(event.currentTarget, row.key)}>{ps.some((p) => p.score.verdict === "fail") && !ps.some((p) => p.score.verdict === "pass") ? "Make decision" : "Review for hire"}</button>;
     if (lane === "finished") {
       const sent = data.decisions.find((d) => d.candidateId === row.candidateId && d.status === "sent");
       const draft = data.decisions.find((d) => d.candidateId === row.candidateId && d.status === "draft");
@@ -1100,7 +1107,7 @@ export function AssessmentScreen({
     if (row.mockAt && row.mockAt > now) return <span className={a.quiet}>Mock {when(row.mockAt)}</span>;
     // After the mock, say what still stops the decision.
     const blocker = hireBlockers(papers.get(row.candidateId) ?? [], mocks.get(row.candidateId) ?? [], !!names.get(row.candidateId)?.paperWaiver)[0];
-    return <span className={a.quiet}>{blocker ?? (row.mockAt ? "Nothing left to do" : "No mock booked")}</span>;
+    return <span className={a.quiet}>{blocker === "No mock result yet." && row.mockAt ? "Rubric due in Mock teaching" : blocker ?? (!row.mockAt ? "No mock booked" : headHire(row.candidateId) ? "With Gift for the final review" : "Head decides in Mock teaching")}</span>;
   };
 
   const item = (entry: (typeof scored)[number]) => {
@@ -1108,7 +1115,7 @@ export function AssessmentScreen({
     const c = names.get(row.candidateId);
     const h = headName(row.headKey);
     return (
-      <li key={row.key} className={a.row} data-lane={lane === "late_scan" ? "scan" : lane} data-selected={selectedVisit === row.key ? "" : undefined}>
+      <li key={row.key} data-visit-key={row.key} className={a.row} data-lane={lane === "late_scan" ? "scan" : lane} data-selected={selectedVisit === row.key ? "" : undefined}>
         <span className={a.who}>
           <button type="button" className={a.name} onClick={(event) => openVisit(event.currentTarget, row.key)}>{c?.name ?? "Unknown candidate"}</button>
           <span className={a.sub} title={h ?? undefined}>{[row.subject, h && nick(h)].filter(Boolean).join(" · ")}</span>
@@ -1197,12 +1204,41 @@ export function AssessmentScreen({
     <div className={css.layout}>
       <div className={css.main}>
         <section className={css.tableSection} aria-label="Mock and paper">
+          {(clashCount > 0 || data.visitClashes?.stale) && (
+            <section className={a.clashes} aria-label="Visit conflicts">
+              <div className={a.clashHeader}>
+                <div role="status">
+                  {clashCount > 0 && <strong>{clashCount} visit clash{clashCount === 1 ? "" : "es"} · Bookings unchanged</strong>}
+                  {data.visitClashes?.stale && <p>Wise data is old or missing. Check Wise for other clashes.</p>}
+                </div>
+                {mode === "list" && <button type="button" onClick={() => {
+                  setMode("calendar");
+                  calendarButton.current?.focus();
+                }}>Open calendar</button>}
+              </div>
+              {mode === "calendar" && clashCount > 0 && <>
+                <p>A Wise class, leave or a sit-in overlaps the mock. Select the candidate to check the visit. Times are in Bangkok.</p>
+                <ul>
+                  {clashes.map(b => (
+                    <li key={b.id}>
+                      <span>{when(new Date(b.startTime))}–{clock(new Date(b.endTime))}</span>
+                      <button type="button" onClick={() => onOpenRecord(b.candidateId)}>{names.get(b.candidateId)?.name ?? "Open candidate"}</button>
+                      <span>{[b.subjects.join(", "), headName(b.interviewerKey)].filter(Boolean).join(" · ")}</span>
+                    </li>
+                  ))}
+                  {!clashes.length && affected.map(id => (
+                    <li key={id}><button type="button" onClick={() => onOpenRecord(id)}>{names.get(id)?.name ?? "Open candidate"}</button></li>
+                  ))}
+                </ul>
+              </>}
+            </section>
+          )}
           <div className={`${css.tableTools} ${a.assessmentTools}`}>
             {mode === "list" && <div className={a.lookup} role="search" aria-label="Hiring candidates">
               <label htmlFor="assessment-candidate" className="sr-only">Find a candidate</label>
               <div className={a.searchField}>
                 <Search size={17} aria-hidden />
-                <input id="assessment-candidate" className={css.input} type="search" placeholder="Find by name or email" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} />
+                <input id="assessment-candidate" className={css.input} type="search" placeholder="Search paper results" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} />
               </div>
               {search && (
                 <>
@@ -1233,19 +1269,21 @@ export function AssessmentScreen({
                   ["calendar", "Calendar"],
                 ] as const
               ).map(([value, label]) => (
-                <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
+                <button key={value} type="button" ref={value === "calendar" ? calendarButton : undefined} aria-pressed={mode === value} onClick={() => setMode(value)}>
                   {label}
                 </button>
               ))}
             </div>
           </div>
           {mode === "calendar" ? (
-            <HeadSchedules heads={data.configSaved ? data.config.interviewers : []} bookings={data.bookings} onOpenCandidate={onOpenRecord} />
+            <HeadSchedules heads={data.configSaved ? data.config.interviewers : []} bookings={data.bookings} onOpenCandidate={onOpenRecord}
+              firstClash={data.configSaved ? clashes.find(b => data.config.interviewers.some(h => h.canonicalKey === b.interviewerKey)) : undefined} />
           ) : (
             <div className={a.board}>
               <nav className={a.summaryJumps} aria-label="Assessment sections">
-                <a className={a.summaryLink} href="#today-tests-title">Today’s paper tests</a>
+                <a className={a.summaryLink} href="#today-tests-title" aria-label="Today’s paper tests">Today</a>
                 <a className={a.summaryLink} href="#paper-results-title">Paper results</a>
+                <a className={a.summaryLink} href="#todo-title">To do</a>
               </nav>
               <div className={a.summaryGrid}>
                 <section className={a.summaryCard} aria-labelledby="today-tests-title">
@@ -1314,7 +1352,7 @@ export function AssessmentScreen({
               <div className={a.cols}>
                 <section className={a.block} aria-labelledby="todo-title">
                   <div className={a.titleRow}>
-                    <h2 id="todo-title" className={a.blockTitle}>To do</h2>
+                    <h2 id="todo-title" className={a.blockTitle} tabIndex={-1}>To do</h2>
                     <a className={a.jump} href={next ? `#slot-${next.kind}-${next.candidateId}-${next.at.getTime()}` : "#coming-title"}>{next ? `Next: ${when(next.at)} · ${names.get(next.candidateId)?.name ?? ""}` : "Coming up"} ↓</a>
                   </div>
                   {!lanes.some(({ lane }) => lane !== "waiting") && <p className={a.quiet}>Nothing waiting on you.</p>}
@@ -1373,7 +1411,7 @@ export function AssessmentScreen({
           )}
         </section>
       </div>
-      {active && open && candidate && (
+      {open && candidate && (
         <AssessmentPanel
           key={open.key}
           candidate={candidate}

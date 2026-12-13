@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import {
   BUSY_BLOCKS,
@@ -282,7 +283,7 @@ function Numbers({ row }: { row: CapacityHours }) {
 
 /** Every listed hour, by Wise subject tag and by tutor. For a person who wants to check the numbers. */
 function AllHours({ report: r }: { report: CapacityReport }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useKeptState<string | null>("capacity.allHours.open", null);
   const pool = r.subjects.find((s) => s.subject === open);
   const tutors = pool ? r.tutors.filter((t) => pool.tutorKeys.includes(t.key)) : r.tutors;
   const max = Math.max(0, ...r.subjects.map((s) => s.given));
@@ -387,7 +388,7 @@ export function CapacityView({
   busy: boolean;
   error?: string;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useKeptState<string | null>("capacity.view.open", null);
   const idle = r.tutors.filter((t) => t.idle);
   // The top of the list, without subjects that have room.
   const first = r.needs.filter((n) => n.status !== "enough").slice(0, 3);
@@ -421,20 +422,19 @@ export function CapacityView({
       </section>
       <section className={css.panel}>
         <p className={css.panelLede}>
-          The list is in order of priority. A subject is high when it has many new students and its tutors are nearly
-          full.{" "}
           {r.demand && (
             <>
               New students are counted from {day(r.demand.from)} to {day(r.demand.to)}.{" "}
             </>
           )}
-          Tutors are full above {TARGET}% of the hours students come, from {day(r.from)} to {day(r.to)}. Click a subject
-          to see why.
+          Tutors are full above {TARGET}% of the hours students come, from {day(r.from)} to {day(r.to)}. Select a subject for details.
         </p>
-        <p className={css.panelLede}>
-          Hours that count: {BUSY_BLOCKS.map((b) => b.label).join(" · ")}. These are the hours most classes are booked;
-          half of all class hours are at weekends, so quiet weekend hours are left out.
-        </p>
+        <details className={css.busyHours}>
+          <summary>How we rank subjects</summary>
+          A subject has higher priority when it has many new students and its tutors are nearly full.
+          We count the busiest hours ({BUSY_BLOCKS.map((b) => b.label).join(" · ")}).
+          Half of all class hours are at weekends. We exclude quiet weekend hours.
+        </details>
         <div className={`${css.needRow} ${css.needHeadRow}`} aria-hidden="true">
           <span />
           <span>Subject</span>
@@ -558,6 +558,8 @@ export function CapacityScreen({ active, onReport }: { active: boolean; onReport
       clearTimeout(timer);
     };
   }, []);
+  // Mounted while hidden so the idle read still feeds the Overview forecast; it draws nothing until its tab opens.
+  if (!active) return null;
   if (report) return <CapacityView report={report} reload={load} busy={busy} error={error} />;
   return error ? (
     <p role="alert" className={css.alert}>

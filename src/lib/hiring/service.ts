@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { queueRecruitmentForm, queueRecruitmentMock } from "./recruitment";
+import { queueRecruitmentMock } from "./recruitment";
 import { PRESTIGE_RULES } from "./prestige";
 import { createHash, randomUUID } from "node:crypto";
 import { fromZonedTime } from "date-fns-tz";
-import { and, asc, desc, eq, getTableColumns, gte, ilike, inArray, isNotNull, like, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, gte, ilike, inArray, isNotNull, like, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb, type Database } from "@/lib/db";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
@@ -46,6 +46,7 @@ import {
   type Stage,
   type Subject,
   mockCanFollow,
+  VISIT_GAP_MINUTES,
 } from "./model";
 import {
   availabilityFraction,
@@ -70,7 +71,6 @@ import { portfolioUploaded } from "./portfolio";
 import { blockingLimit, headWeekMocks, releaseQueue, type Funnel, type LimitName, type QueueHold } from "./limits";
 import {
   callInviteSentAt,
-  formSentAt,
   inviteRows,
   linkSentAt,
   lockQueue,
@@ -92,12 +92,14 @@ import { attendanceConfig } from "@/lib/tutor-attendance/data";
 import { saveAttendanceSettings } from "@/lib/tutor-attendance/service";
 import { applicableSchedule, AttendanceError, weekSchema, type Week } from "@/lib/tutor-attendance/model";
 import { headOverride, paperChecks } from "./paper-check";
-import { checkRubric, computeSheet, passRulesFor, RUBRIC_ITEMS, rubricNeedsCheck, rubricTotals, type MockRubric } from "./marking-sheet";
+import { checkRubric, sheetFor, RUBRIC_ITEMS, rubricNeedsCheck, rubricTotals, type MockRubric } from "./marking-sheet";
 import { formatInTimeZone } from "date-fns-tz";
 import { HIRING_LINE_URL, hiringEmail, mockPrep, TWO_DAY_STEPS, VISIT_BRING, VISIT_LENGTH, VISIT_STEPS } from "./email";
 import { profileDegree, type KnownDegree } from "./profile-degree";
+import { listCandidate } from "./list-candidate";
 import { parseWeekHours } from "./week-hours";
 import { OFFER_TYPES, type OfferType } from "./offer-letters";
+import { retestEmail, retestKey, retestScore, retestSubjects } from "./retest";
 import type { OfferRow } from "./offer-rows";
 
 export type Candidate = typeof s.hiringCandidates.$inferSelect;
@@ -152,6 +154,12 @@ export async function saveSettings(
       409,
       "Connect the organizer's Google Calendar before enabling messages.",
     );
+  // An office ad in the tutor list would be imported, scored and emailed as tutors (staff hiring design, 30 Nov 2026).
+  const jobIds = config.seekJobs.map((job) => job.jobId);
+  const [office] = jobIds.length
+    ? await db.select({ id: s.hiringStaffRoles.seekJobId }).from(s.hiringStaffRoles).where(inArray(s.hiringStaffRoles.seekJobId, jobIds))
+    : [];
+  if (office) throw new HiringError(409, `SEEK job ${office.id} is an office role in Staff hiring. A tutor ad cannot use it.`);
   return withDatabaseTransaction(db, async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext('hiring-settings'))`,
@@ -759,6 +767,8 @@ function dashboardCandidate(c: Omit<Candidate, "profileText"> & { hasSourceText:
   };
 }
 
+type ListCandidate = ReturnType<typeof listCandidate<ReturnType<typeof dashboardCandidate>>>;
+
 export function searchHiringCandidates(db: Database, query: string) {
   const { id, name, email, visitSubject } = s.hiringCandidates;
   const value = query.replace(/[\\%_]/g, "\\$&");
@@ -1071,10 +1081,10 @@ export async function dashboard(db: Database = getDb()) {
   }
   const invitedCalls = new Set(inviteOutbox.filter((o) => o.status === "sent" && o.key === `${o.candidateId}:call-invite`).map((o) => o.candidateId));
   const bookedCalls = new Set(calls.map((call) => call.candidateId));
-  const candidates: ReturnType<typeof dashboardCandidate>[] = [];
-  const assessmentCandidates: ReturnType<typeof dashboardCandidate>[] = [];
+  const candidates: ListCandidate[] = [];
+  const assessmentCandidates: ListCandidate[] = [];
   for (const { recent, ...candidate } of candidateRows) {
-    const present = dashboardCandidate(candidate, config, invitedCalls.has(candidate.id), bookedCalls.has(candidate.id));
+    const present = listCandidate(dashboardCandidate(candidate, config, invitedCalls.has(candidate.id), bookedCalls.has(candidate.id)));
     (recent ? candidates : assessmentCandidates).push(present);
   }
   const withRoom = (booking: typeof bookings[number]) => testRooms.has(booking.id) ? { ...booking, room: testRooms.get(booking.id) } : booking;
@@ -1176,7 +1186,7 @@ async function assertPassingPaper(db: Database, candidateId: string, subject: Su
     eq(s.hiringPaperResults.candidateId, candidateId), eq(s.hiringPaperResults.subject, subject),
   ));
   if (result?.status !== "done" || !result.fileId || !result.marks ||
-    (computeSheet(result.marks, passRulesFor(config, subject)).result !== "passed" && !(await headOverride(db, result))))
+    (sheetFor(result.marks, config, subject).result !== "passed" && !(await headOverride(db, result))))
     throw new HiringError(409, "Finish grading and confirm a passing paper before booking mock teaching.");
 }
 
@@ -1510,12 +1520,6 @@ export const briefLink = (mock: { id: string; endTime: Date }) =>
     `/hiring/brief/${bookingToken(mock.id, "brief", new Date(mock.endTime.getTime() + BRIEF_DAYS * 86400000))}`,
     process.env.APP_BASE_URL || "https://bgscheduler.vercel.app",
   ).toString();
-/** The résumé file alone, for the recruitment group's call notice. It ends BRIEF_DAYS after the call, or when the call does. */
-export const callResumeLink = (call: { id: string; endTime: Date }) =>
-  new URL(
-    `/api/hiring/brief/${bookingToken(call.id, "brief", new Date(call.endTime.getTime() + BRIEF_DAYS * 86400000))}/resume`,
-    process.env.APP_BASE_URL || "https://bgscheduler.vercel.app",
-  ).toString();
 /**
  * The mock (or, for a call notice's résumé link, the HR call) behind a link. Only a confirmed booking opens it, so a cancel, a move or a no-show ends the link at
  * once. A stopped candidate or a sent result ends it too: a past mock stays `confirmed`, and a person who asked BeGifted
@@ -1721,10 +1725,11 @@ export async function saveBriefRubric(token: string, rubric: MockRubric, db: Dat
     return rubricTotals(rubric).total;
   });
 }
-type VisitLink = { id: string; exp: number; kind: "visit" | "paper-visit" | "two-day" };
+type VisitLink = { id: string; exp: number; kind: "visit" | "paper-visit" | "two-day" | "retest" };
 function visitToken(token: string, now: Date): VisitLink {
   const cap = readBookingToken(token, now);
-  if (cap.kind !== "visit" && cap.kind !== "paper-visit" && cap.kind !== "two-day") throw new HiringError(404, onLine("This booking link is no longer active."));
+  if (cap.kind !== "visit" && cap.kind !== "paper-visit" && cap.kind !== "two-day" && cap.kind !== "retest")
+    throw new HiringError(404, onLine("This booking link is no longer active."));
   return { ...cap, kind: cap.kind };
 }
 const bookable = (config: HiringConfig, candidateId: string) =>
@@ -1738,6 +1743,8 @@ const visitRows = (db: Database, candidateId: string) =>
         eq(s.hiringBookings.candidateId, candidateId),
         eq(s.hiringBookings.status, "confirmed"),
         isNotNull(s.hiringBookings.visitId),
+        // After a retest link the earlier visit is history: its sat paper stays confirmed, but only rows booked later count.
+        sql`${s.hiringBookings.createdAt} > coalesce((select o.created_at from hiring_outbox o where o.key = ${retestKey(candidateId)}), '-infinity'::timestamptz)`,
       ),
     );
 type VisitRow = Awaited<ReturnType<typeof visitRows>>[number];
@@ -1807,7 +1814,7 @@ export async function answerPreScreen(token: string, value: unknown, db: Databas
     const preScreen = answersToPreScreen(answers, now, file);
     const { config } = await settings(tx);
     const { stops } = hardStops(preScreen, row.workRightsAnswer, normalizeSubjects(preScreen.subjects), config);
-    const [saved] = await tx
+    await tx
       .update(s.hiringCandidates)
       .set({
         preScreen,
@@ -1818,8 +1825,7 @@ export async function answerPreScreen(token: string, value: unknown, db: Databas
         revision: row.revision + 1,
         updatedAt: now,
       })
-      .where(eq(s.hiringCandidates.id, row.id))
-      .returning();
+      .where(eq(s.hiringCandidates.id, row.id));
     // They answered, so an unsent form or reminder must not follow, as in the sheet import.
     await tx
       .update(s.hiringOutbox)
@@ -1831,17 +1837,36 @@ export async function answerPreScreen(token: string, value: unknown, db: Databas
           inArray(s.hiringOutbox.status, ["pending", "failed"]),
         ),
       );
-    // As in the sheet import: the recruitment group hears only of an answer to a form that was sent.
-    if (await formSentAt(tx, row.id)) await queueRecruitmentForm(tx, saved, now);
     await audit(tx, "candidate", "pre-screen-answered", row.id, { source: "booking-page", stops });
     if (stops.length && row.stage !== "review") await audit(tx, "hiring-queue", "move-to-review", row.id, { phase: "pre", reasons: stops });
   });
 }
 
-async function openVisit(db: Database, cap: VisitLink, config: HiringConfig, now: Date) {
+/** The subjects this candidate's retest can be in, from the form's ticks and every paper already sat. */
+async function retestOptions(db: Database, c: Candidate, config: HiringConfig) {
+  const sat = await db.select({ subject: s.hiringPaperResults.subject }).from(s.hiringPaperResults).where(eq(s.hiringPaperResults.candidateId, c.id));
+  return retestSubjects(normalizeSubjects(c.preScreen?.subjects ?? ""), [...sat.map((r) => r.subject), ...(c.visitSubject ? [c.visitSubject] : [])], config);
+}
+/** A retest link that has not booked: its candidate is still `rejected`. The page asks for the subject before the times. */
+const retestOpen = (candidate: Candidate, cap: VisitLink) => cap.kind === "retest" && candidate.stage === "rejected";
+/** The choices of a live retest link. The second Reject clears inviteExpiresAt, so the link then ends. */
+async function liveRetestOptions(db: Database, candidate: Candidate, cap: VisitLink, config: HiringConfig) {
+  const options = candidate.inviteExpiresAt?.getTime() === cap.exp * 1000 ? await retestOptions(db, candidate, config) : [];
+  if (!options.length) throw new HiringError(404, onLine("This booking link is no longer active."));
+  return options;
+}
+
+/** `pick` is the subject a retest link's candidate chose; other links ignore it. */
+async function openVisit(db: Database, cap: VisitLink, config: HiringConfig, now: Date, pick?: Subject) {
   const candidate = await candidateById(db, cap.id);
   const rows = await visitRows(db, cap.id);
   const linked = candidate.inviteExpiresAt?.getTime() === cap.exp * 1000;
+  if (retestOpen(candidate, cap)) {
+    // The one way past a sent decision (Kevin, 30 Nov 2026).
+    const options = await liveRetestOptions(db, candidate, cap, config);
+    if (!pick || !options.includes(pick)) throw new HiringError(409, onLine("Choose one subject from the list."));
+    return { candidate, subject: pick, rows, options };
+  }
   if (linked && !candidate.preScreen) throw new HiringError(409, ANSWERS_FIRST);
   let subject = candidate.visitSubject;
   let open = linked && !!subject;
@@ -1860,12 +1885,31 @@ async function openVisit(db: Database, cap: VisitLink, config: HiringConfig, now
     open = true;
   } else open = false;
   if (!open) throw new HiringError(404, onLine("This booking link is no longer active."));
-  return { candidate, subject: subject!, rows };
+  return { candidate, subject: subject!, rows, options: [] as Subject[] };
 }
 
-/** Why this booked visit cannot move, or null. send_new_link needs a visit with no confirmed rows, and the next booking has no `reschedule_of`, so that click resets the count. */
-function moveRefusal(rows: VisitRow[], now: Date) {
-  if (rows.some((b) => b.rescheduleOf)) return onLine("This visit has already moved once.");
+/** How many times a candidate can move one visit through the link (Kevin, 10 Dec 2026: twice, was once). */
+export const CANDIDATE_MOVES = 2;
+/**
+ * The moves this visit has used: the length of the `reschedule_of` chain behind its test. A new link (send_new_link needs
+ * a visit with no confirmed rows) and a staff change of the test time both insert a row with no `reschedule_of`, so each
+ * starts the count again.
+ */
+async function movesUsed(db: Database, rows: VisitRow[]) {
+  let used = 0;
+  let at = examOf(rows)?.rescheduleOf;
+  while (at && used < CANDIDATE_MOVES) {
+    used++;
+    const [earlier] = await db.select({ at: s.hiringBookings.rescheduleOf }).from(s.hiringBookings).where(eq(s.hiringBookings.id, at));
+    at = earlier?.at;
+  }
+  return used;
+}
+const movesLeftText = (left: number, thing: string, until: string) =>
+  left > 0 ? `You can move ${thing} ${left === 1 ? "one more time" : `${left} times`}, up to 24 hours before ${until}.` : "This booking cannot move again through the link.";
+/** Why this booked visit cannot move, or null. `used` is `movesUsed`. */
+function moveRefusal(rows: VisitRow[], now: Date, used: number) {
+  if (used >= CANDIDATE_MOVES) return onLine("This visit has already moved twice.");
   if (examOf(rows)!.startTime.getTime() - now.getTime() < DAY)
     return onLine("A visit cannot move within 24 hours of its start.");
   return null;
@@ -1905,15 +1949,18 @@ const offeredSlots = async (db: Database, config: HiringConfig, subject: Subject
     return start < cap.exp * 1000 && start !== examOf(rows)?.startTime.getTime();
   });
 
-export async function visitView(token: string, db: Database = getDb(), now = new Date()) {
+/** `pick` is the subject chosen on a retest link (the page's `?subject=`). */
+export async function visitView(token: string, db: Database = getDb(), now = new Date(), pick?: Subject) {
   const cap = visitToken(token, now);
   const { config } = await settings(db);
   const candidate = await candidateById(db, cap.id);
-  if (answersFirst(candidate, cap))
+  // A retest link with no subject yet: the page lists the choices first (Kevin, 30 Nov 2026). openVisit checks the link.
+  const subjectFirst = retestOpen(candidate, cap) && !pick;
+  if (answersFirst(candidate, cap) || subjectFirst)
     return {
       kind: "visit" as const,
       paired: true,
-      twoDay: cap.kind === "two-day",
+      twoDay: cap.kind === "two-day" || cap.kind === "retest",
       mockSlots: [] as { date: string; start: string; end: string }[],
       subject: "",
       location: config.location,
@@ -1921,9 +1968,12 @@ export async function visitView(token: string, db: Database = getDb(), now = new
       slots: [],
       visit: null,
       canMove: false,
-      notice: ANSWERS_FIRST as string | null,
+      movesLeft: CANDIDATE_MOVES,
+      notice: (subjectFirst ? null : ANSWERS_FIRST) as string | null,
       checkedAt: null,
-      waiting: "answers" as "answers" | null,
+      waiting: (subjectFirst ? "subject" : "answers") as "answers" | "subject" | null,
+      // A retest link's choices, before it books. Empty for every other link.
+      retestSubjects: subjectFirst ? await liveRetestOptions(db, candidate, cap, config) : ([] as Subject[]),
       // Where the page uploads an Art & Design portfolio while the questions are open.
       portfolioPath: portfolioPath(cap.id) as string | null,
       // The link holder's own résumé degree, for a one-tap confirm in place of the two degree questions (Kevin, 24 Nov 2026).
@@ -1935,15 +1985,17 @@ export async function visitView(token: string, db: Database = getDb(), now = new
       timeRuleMet: false,
       liveDates: [] as string[],
     };
-  const { subject, rows } = await openVisit(db, cap, config, now);
+  const { subject, rows, options } = await openVisit(db, cap, config, now, pick);
   const enabled = bookable(config, cap.id);
   const exam = examOf(rows);
   const mock = rows.find((b) => b.kind === "mock");
-  const refusal = exam ? moveRefusal(rows, now) : null;
+  const used = await movesUsed(db, rows);
+  const refusal = exam ? moveRefusal(rows, now, used) : null;
   const paired = cap.kind === "visit" || !!mock;
   let slots: (Awaited<ReturnType<typeof paperVisitSlots>>[number] | Awaited<ReturnType<typeof offeredSlots>>[number])[] = [];
   let mockSlots: { date: string; start: string; end: string }[] = [];
-  const twoDay = cap.kind === "two-day";
+  // A retest is a two-day visit once its subject is chosen.
+  const twoDay = cap.kind === "two-day" || cap.kind === "retest";
   let notice: string | null = null;
   let live: LiveBusy | null = null;
   if (!enabled) notice = onLine("Booking is temporarily paused.");
@@ -1988,10 +2040,13 @@ export async function visitView(token: string, db: Database = getDb(), now = new
           }
         : null,
     canMove: enabled && !!exam && !refusal,
+    /** The moves the candidate still has through the link. */
+    movesLeft: CANDIDATE_MOVES - used,
     notice,
     // When the times were checked against live Wise. Null means the 30-minute Wise copy was used.
     checkedAt: live?.checkedAt ?? null,
-    waiting: null as "answers" | null,
+    waiting: null as "answers" | "subject" | null,
+    retestSubjects: options,
     portfolioPath: null as string | null,
     knownDegree: null as KnownDegree | null,
     testSubjects: [] as Subject[],
@@ -2076,7 +2131,7 @@ export async function countedFail(tx: Database, candidateId: string, subject: Su
   ));
   // A sheet with no question tried is more likely the wrong scan than a fail, so a person decides that one.
   if (result?.status !== "done" || !result.marks?.questions.some((q) => q.attempted)) return null;
-  const sheet = computeSheet(result.marks, passRulesFor(config, subject));
+  const sheet = sheetFor(result.marks, config, subject);
   // A head's override passes a near miss, so it is not a fail.
   return sheet.result === "not_passed" && !(await headOverride(tx, result)) ? { result, sheet, config } : null;
 }
@@ -2381,8 +2436,6 @@ export async function bookCall(token: string, value: unknown, db: Database = get
       kind: "calendar",
       payload: {},
     });
-    // After the phone update, so the notice carries the number HR will call.
-    await queueRecruitmentMock(tx, call, own ? "moved" : "booked", own?.startTime);
     await cancelCallReminder(tx, cap.id);
     // The phone number stays out of the audit row.
     await audit(tx, "candidate", own ? "call-moved" : "call-booked", cap.id, { start: slot.start });
@@ -2398,14 +2451,14 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
   const { config } = await settings(db);
   if (!bookable(config, cap.id)) throw new HiringError(503, "Booking is temporarily unavailable.");
   // A retry returns the original visit.
-  const twoDay = cap.kind === "two-day";
+  const twoDay = cap.kind === "two-day" || cap.kind === "retest";
   const mockStart = input.mockStart ? new Date(input.mockStart).getTime() : null;
   /** The booked visit already has these times: a retry, which returns the original. */
   const same = (rows: VisitRow[]) =>
     examOf(rows)?.startTime.getTime() === start && (!twoDay || rows.find((b) => b.kind === "mock")?.startTime.getTime() === mockStart);
   const priorRows = await visitRows(db, cap.id);
   if (same(priorRows)) return examOf(priorRows)!;
-  const open = await openVisit(db, cap, config, now);
+  const open = await openVisit(db, cap, config, now, input.subject);
   if (twoDay && mockStart === null) throw new HiringError(400, "Choose a mock teaching time too.");
   if (cap.kind === "paper-visit" && !open.rows.some((row) => row.kind === "mock")) {
     return withDatabaseTransaction(db, async (tx) => {
@@ -2417,8 +2470,10 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
       const { candidate, subject, rows } = await openVisit(tx, cap, current, now);
       const previous = examOf(rows);
       if (previous?.startTime.getTime() === start) return previous;
-      if (previous && (!input.move || moveRefusal(rows, now)))
-        throw new HiringError(409, moveRefusal(rows, now) ?? "Use Move this visit to choose another time.");
+      const used = await movesUsed(tx, rows);
+      if (previous && (!input.move || moveRefusal(rows, now, used)))
+        throw new HiringError(409, moveRefusal(rows, now, used) ?? "Use Move this visit to choose another time.");
+      const left = CANDIDATE_MOVES - (previous ? used + 1 : 0);
       if (input.subject !== subject) throw new HiringError(409, "This assessment is for another subject.");
       const slot = (await paperVisitSlots(tx, current, subject, cap, rows, new Date())).find((v) => Date.parse(v.examStart) === start);
       if (!slot) throw new HiringError(409, "That paper assessment time is no longer available. Choose another time.");
@@ -2441,7 +2496,8 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
             { label: "Time", value: `${bangkok(paper.startTime)}–${bangkokTime(paper.endTime)} (Bangkok)` },
             { label: "Location", value: current.location },
           ],
-          ...(previous ? {} : { action: { label: "Move your visit", url: visitLink(cap.id, candidate.inviteExpiresAt!, "paper-visit") } }),
+          ...(left > 0 ? { action: { label: "Move your visit", url: visitLink(cap.id, candidate.inviteExpiresAt!, "paper-visit") } } : {}),
+          after: [movesLeftText(left, "this visit", "it starts")],
         }) },
       });
       await enqueue(tx, { key: `booking:${paper.id}:calendar`, candidateId: cap.id, bookingId: paper.id, kind: "calendar", payload: {} });
@@ -2450,13 +2506,16 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
       return paper;
     });
   }
-  const refuseChange = (rows: VisitRow[]) => {
-    if (!rows.length) return;
+  /** Refuses a change that is not a move the candidate still has. Returns the moves used. */
+  const refuseChange = async (d: Database, rows: VisitRow[]) => {
+    if (!rows.length) return 0;
     if (!input.move) throw new HiringError(409, "You already have a booked visit. Use Move this visit to change it.");
-    const refusal = moveRefusal(rows, now);
+    const used = await movesUsed(d, rows);
+    const refusal = moveRefusal(rows, now, used);
     if (refusal) throw new HiringError(409, refusal);
+    return used;
   };
-  refuseChange(open.rows);
+  await refuseChange(db, open.rows);
   if (input.subject !== open.subject)
     throw new HiringError(409, onLine("This visit is for another subject."));
   const unavailable = () => new HiringError(409, "That visit time is no longer available. Choose another time.");
@@ -2490,9 +2549,9 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"sit-in:" + slot.interviewerKey},0))`);
     const latest = await settings(tx);
     if (!bookable(latest.config, cap.id)) throw new HiringError(503, "Booking has been paused.");
-    const { candidate, subject, rows } = await openVisit(tx, cap, latest.config, now);
+    const { candidate, subject, rows } = await openVisit(tx, cap, latest.config, now, input.subject);
     if (same(rows)) return examOf(rows)!;
-    refuseChange(rows);
+    const left = CANDIDATE_MOVES - (rows.length ? (await refuseChange(tx, rows)) + 1 : 0);
     if (input.subject !== subject) throw new HiringError(409, onLine("This visit is for another subject."));
     const fresh = await pick(tx, latest.config, subject, rows, new Date());
     // Only this head's lock is held, and the live read was for this head.
@@ -2540,6 +2599,12 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
       .update(s.hiringCandidates)
       .set({ stage: "onsite_booked", visitSubject: subject, revision: candidate.revision + 1, updatedAt: new Date() })
       .where(eq(s.hiringCandidates.id, candidate.id));
+    // A retest booking: the Reject no longer stands, so a later result can be sent (decisions.ts assertAllowed).
+    if (candidate.stage === "rejected")
+      await tx
+        .update(s.hiringDecisions)
+        .set({ status: "replaced" })
+        .where(and(eq(s.hiringDecisions.candidateId, candidate.id), eq(s.hiringDecisions.status, "sent")));
     if (candidate.email)
       await enqueue(tx, {
         key: `booking:${exam.id}:email`,
@@ -2562,16 +2627,14 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
               { label: twoDay ? "Final round: mock teaching, if you pass" : "Mock teaching, if you pass", value: `${bangkok(mock.startTime)}–${bangkokTime(mock.endTime)} (Bangkok), with ${head.canonicalKey}` },
               { label: "Location", value: latest.config.location },
             ],
-            ...(rows.length
-              ? {}
-              : { action: { label: twoDay ? "Move your times" : "Move your visit", url: visitLink(cap.id, candidate.inviteExpiresAt!, twoDay ? "two-day" : "visit") } }),
+            ...(left > 0
+              ? { action: { label: twoDay ? "Move your times" : "Move your visit", url: visitLink(cap.id, candidate.inviteExpiresAt!, twoDay ? "two-day" : "visit") } }
+              : {}),
             stepsHeading: twoDay ? "Your test and mock teaching" : "Your visit day",
             steps: twoDay ? TWO_DAY_STEPS : VISIT_STEPS,
             list: VISIT_BRING,
             after: [
-              rows.length
-                ? "This booking cannot move again through the link."
-                : twoDay ? "You can move your times once, up to 24 hours before the test starts." : "You can move this visit once, up to 24 hours before it starts.",
+              movesLeftText(left, twoDay ? "your times" : "this visit", twoDay ? "the test starts" : "it starts"),
               "For other changes, message BeGifted on LINE.",
               ...mockPrep(subject).paragraphs,
             ],
@@ -2598,8 +2661,248 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
       head: head.canonicalKey,
       examStart: fresh.examStart,
       movedFrom: examOf(rows)?.startTime.toISOString() ?? null,
+      ...(candidate.stage === "rejected" ? { retest: true } : {}),
     });
     return exam;
+  });
+}
+
+/**
+ * The appointment staff can change (Kevin, 10 Dec 2026): the mock teaching still ahead, with the test of the same visit
+ * (ahead or already sat), or a test still ahead with no mock. An older mock with no visit id counts too.
+ */
+async function staffVisit(db: Database, id: string, now: Date) {
+  const rows = await db
+    .select()
+    .from(s.hiringBookings)
+    .where(and(eq(s.hiringBookings.candidateId, id), eq(s.hiringBookings.status, "confirmed"), inArray(s.hiringBookings.kind, ["paper", "mock"])));
+  const ahead = rows.filter((b) => b.startTime > now).sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+  const mock = ahead.find((b) => b.kind === "mock");
+  const exam = mock ? (mock.visitId ? rows.find((b) => b.kind === "paper" && b.visitId === mock.visitId) : undefined) : ahead.find((b) => b.kind === "paper");
+  if (!mock && !exam) throw new HiringError(409, "This candidate has no appointment ahead to change.");
+  return { exam, mock, examAhead: !!exam && exam.startTime > now };
+}
+type StaffVisit = Awaited<ReturnType<typeof staffVisit>>;
+
+/**
+ * The times staff can choose: the same lists the candidate's link builds (`availableSlots`), so every rule holds: test
+ * office hours and room, the head's saved office days and hours (a work-from-home day gives no time), Wise classes and
+ * leave, lunch, sit-ins, other hiring bookings and the weekly limit. The candidate's own times stay in the lists. When
+ * two heads are free at one time, the current head keeps the mock.
+ */
+async function staffSlots(db: Database, config: HiringConfig, id: string, visit: StaffVisit, now: Date, indexDb = db, live?: LiveBusy, want = { tests: true, mocks: true }) {
+  const tests = want.tests && visit.examAhead ? await availableSlots(db, config, "paper", visit.exam!.subjects, now, db, undefined, id) : [];
+  const byStart = new Map<string, Awaited<ReturnType<typeof availableSlots>>[number]>();
+  if (want.mocks && visit.mock)
+    for (const slot of await availableSlots(db, config, "mock", visit.mock.subjects, now, indexDb, live, id))
+      if (!byStart.has(slot.start) || slot.interviewerKey === visit.mock.interviewerKey) byStart.set(slot.start, slot);
+  return { tests, mocks: [...byStart.values()] };
+}
+
+/** The worker drops every message for a stopped or decided candidate, so a change would tell no one. */
+function staffChangeAllowed(stage: string) {
+  if (stage === "stopped" || isDecided(stage as never))
+    throw new HiringError(409, "This candidate is stopped or has a sent decision. Cancel the visit instead.");
+}
+
+/** What the "Change time" panel shows: the booked times and every time that is open now. */
+export async function staffVisitTimes(id: string, db: Database = getDb(), now = new Date()) {
+  const { config } = await settings(db);
+  staffChangeAllowed((await candidateById(db, id)).stage);
+  const visit = await staffVisit(db, id, now);
+  const { exam, mock } = visit;
+  let lists: Awaited<ReturnType<typeof staffSlots>> = { tests: [], mocks: [] };
+  let notice: string | null = null;
+  let live: LiveBusy | null = null;
+  if (!bookable(config, id)) notice = "Booking is paused in Hiring settings, so no time can change.";
+  else {
+    // The test list does not read Wise, so a stale Wise copy leaves it open.
+    lists = await staffSlots(db, config, id, visit, now, db, undefined, { tests: true, mocks: false });
+    try {
+      live = mock ? await liveForList(db, config, mock.subjects, now) : null;
+      lists.mocks = (await staffSlots(db, config, id, visit, now, db, live ?? undefined, { tests: false, mocks: true })).mocks;
+    } catch (error) {
+      // A stale Wise copy: no mock teaching time is shown, as on the candidate's page.
+      if (!(error instanceof HiringError)) throw error;
+      notice = error.message;
+    }
+  }
+  return {
+    subject: (mock ?? exam)!.subjects.join(", "),
+    exam: exam ? { start: exam.startTime.toISOString(), end: exam.endTime.toISOString(), ahead: visit.examAhead } : null,
+    mock: mock ? { start: mock.startTime.toISOString(), end: mock.endTime.toISOString(), head: mock.interviewerKey } : null,
+    tests: lists.tests.map(({ date, start, end }) => ({ date, start, end })),
+    mocks: lists.mocks.map(({ date, start, end, interviewerKey }) => ({ date, start, end, head: interviewerKey ?? null })),
+    gapMinutes: VISIT_GAP_MINUTES,
+    checkedAt: live?.checkedAt ?? null,
+    // The booked head cannot take the booked hour now. Only days the lists cover can say so: today is never listed.
+    mockLost: !!mock && !notice && businessDates(now, config.holidays).includes(localDate(mock.startTime))
+      && !lists.mocks.some((slot) => Date.parse(slot.start) === mock.startTime.getTime() && slot.interviewerKey === mock.interviewerKey),
+    notice,
+  };
+}
+
+/**
+ * Staff change the test time, the mock teaching time, or both, from the Hiring page. Only a row whose time changes is
+ * replaced. A new time must be in `staffSlots` (read again inside the lock), the head's hour gets the live Wise check,
+ * and the mock must still follow the test. The candidate's move count and the 24-hour rule do not apply to staff.
+ */
+export async function moveVisitByStaff(
+  id: string,
+  input: { revision: number; start?: string; mockStart?: string; reason: string },
+  actor: string,
+  db: Database = getDb(),
+  now = new Date(),
+) {
+  const { config } = await settings(db);
+  if (!bookable(config, id)) throw new HiringError(503, "Booking is paused in Hiring settings.");
+  // Before any Wise read: a refused candidate must get this answer, not a Wise one. Checked again inside the lock.
+  staffChangeAllowed((await candidateById(db, id)).stage);
+  const visit = await staffVisit(db, id, now);
+  // A test-only change reads no Wise data, so a stale Wise copy does not stop it.
+  const want = { tests: !!input.start, mocks: !!input.mockStart };
+  const live = want.mocks && visit.mock ? ((await liveForList(db, config, visit.mock.subjects, now)) ?? undefined) : undefined;
+  const gone = (what: string) => new HiringError(409, `That ${what} time is no longer open. Choose another time.`);
+  /** The rows to replace: null keeps a row. */
+  const plan = async (d: Database, c: HiringConfig, v: StaffVisit, at: Date) => {
+    const newTest = !!input.start && Date.parse(input.start) !== v.exam?.startTime.getTime();
+    if (newTest && !v.exam) throw new HiringError(409, "This booking has no test to change.");
+    if (newTest && !v.examAhead) throw new HiringError(409, "The test has started, so its time cannot change.");
+    if (input.mockStart && !v.mock) throw new HiringError(409, "This candidate has no mock teaching ahead.");
+    const { tests, mocks } = await staffSlots(d, c, id, v, at, db, live, want);
+    const test = newTest ? tests.find((slot) => Date.parse(slot.start) === Date.parse(input.start!)) : null;
+    const open = input.mockStart ? mocks.find((slot) => Date.parse(slot.start) === Date.parse(input.mockStart!)) : null;
+    // The booked hour is a change too when only another head can take it (the booked head is not in the office).
+    const sameHour = !!input.mockStart && Date.parse(input.mockStart) === v.mock?.startTime.getTime();
+    // An hour that no head can take now is refused, never kept without a word: `undefined` stays `undefined`.
+    const mock = sameHour && open?.interviewerKey === v.mock!.interviewerKey ? null : open;
+    if (test === undefined) throw gone("test");
+    if (mock === undefined) throw gone("mock teaching");
+    if (!test && !mock) throw new HiringError(409, "Choose a new time first.");
+    const examEnd = test?.end ?? v.exam?.endTime;
+    const mockAt = mock?.start ?? v.mock?.startTime;
+    if (examEnd && mockAt && !mockCanFollow(examEnd, mockAt))
+      throw new HiringError(409, `The mock teaching must start at least ${VISIT_GAP_MINUTES} minutes after the test ends. Change both times.`);
+    return { test, mock };
+  };
+  const first = await plan(db, config, visit, now);
+  // The head's hour is the only part Wise can block, as for a candidate's booking.
+  const evidence = first.mock
+    ? await verifyLiveSlot(db, { ...first.mock, subjects: visit.mock!.subjects })
+    : null;
+  return withDatabaseTransaction(db, async (tx) => {
+    await tx.execute(sql`select id from hiring_candidates where id=${id} for update`);
+    await lockCandidate(tx, id);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"hiring:paper"},0))`);
+    if (first.mock) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"sit-in:" + first.mock.interviewerKey},0))`);
+    const latest = await settings(tx);
+    if (!bookable(latest.config, id)) throw new HiringError(503, "Booking is paused in Hiring settings.");
+    const candidate = await candidateById(tx, id);
+    staffChangeAllowed(candidate.stage);
+    const v = await staffVisit(tx, id, now);
+    if (candidate.revision !== input.revision || v.exam?.id !== visit.exam?.id || v.mock?.id !== visit.mock?.id)
+      throw new HiringError(409, "This candidate changed. Refresh the page.");
+    const fresh = await plan(tx, latest.config, v, new Date());
+    // Only this head's lock is held, and the live read was for this head.
+    if (fresh.mock?.interviewerKey !== first.mock?.interviewerKey) throw gone("mock teaching");
+    const head = fresh.mock ? latest.config.interviewers.find((i) => i.canonicalKey === fresh.mock!.interviewerKey) : undefined;
+    const [group] = head
+      ? await tx.select().from(s.progressLineGroups).where(and(eq(s.progressLineGroups.canonicalKey, head.canonicalKey), eq(s.progressLineGroups.enabled, true)))
+      : [];
+    if (fresh.mock && (!head || !group)) throw new HiringError(409, "Interviewer notifications are not configured for this head.");
+    const newExam = fresh.test ? { startTime: new Date(fresh.test.start), endTime: new Date(fresh.test.end) } : null;
+    await endVisit(tx, [newExam ? v.exam! : null, fresh.mock ? v.mock! : null].filter((row) => row !== null), "cancelled", now, false);
+    // An earlier email holds both times, keyed by either row. One that has not left yet must not follow the new email.
+    await tx
+      .update(s.hiringOutbox)
+      .set({ status: "cancelled" })
+      .where(and(
+        inArray(s.hiringOutbox.key, [v.exam, v.mock].filter((row) => !!row).map((row) => `booking:${row!.id}:email`)),
+        inArray(s.hiringOutbox.status, ["pending", "failed"]),
+      ));
+    // Readers take a visit's rows by visit id and expect one status, so the changed visit gets a new id and a kept row
+    // moves to it. An old-flow booking has no visit id and stays so.
+    const visitId = (v.exam ?? v.mock)!.visitId ? randomUUID() : null;
+    if (visitId)
+      await tx
+        .update(s.hiringBookings)
+        .set({ visitId })
+        .where(inArray(s.hiringBookings.id, [newExam ? null : v.exam?.id, fresh.mock ? null : v.mock?.id].filter((x) => !!x) as string[]));
+    const base = { candidateId: id, calendarOwner: latest.config.connectedEmail, visitId };
+    const [exam] = newExam
+      ? await tx
+          .insert(s.hiringBookings)
+          .values({
+            ...base, kind: "paper", subjects: v.exam!.subjects, ...newExam,
+            evidence: { checkedAt: new Date().toISOString(), source: "office-capacity" },
+          })
+          .returning()
+      : [v.exam && { ...v.exam, visitId }];
+    const [mock] = fresh.mock
+      ? await tx
+          .insert(s.hiringBookings)
+          .values({
+            ...base, kind: "mock", subjects: v.mock!.subjects,
+            startTime: new Date(fresh.mock.start), endTime: new Date(fresh.mock.end),
+            interviewerKey: head!.canonicalKey, interviewerEmail: head!.email, lineGroupId: group.groupId, evidence: evidence!,
+          })
+          .returning()
+      : [v.mock && { ...v.mock, visitId }];
+    await tx.update(s.hiringCandidates).set({ revision: candidate.revision + 1, updatedAt: now }).where(eq(s.hiringCandidates.id, id));
+    const changed = [newExam ? exam! : null, fresh.mock ? mock! : null].filter((row) => row !== null);
+    // The candidate's own link works only while the test is more than 24 hours ahead, inside the link's life, with a move left.
+    const link = candidate.inviteExpiresAt && candidate.stage === "onsite_booked" && exam?.visitId
+      && exam.startTime.getTime() - now.getTime() >= DAY && exam.startTime < candidate.inviteExpiresAt && (await movesUsed(tx, [exam])) < CANDIDATE_MOVES
+      ? visitLink(id, candidate.inviteExpiresAt, mock ? "two-day" : "paper-visit")
+      : null;
+    if (candidate.email)
+      await enqueue(tx, {
+        key: `booking:${changed[0].id}:email`,
+        candidateId: id,
+        bookingId: changed[0].id,
+        kind: "email",
+        payload: {
+          to: candidate.email,
+          ...hiringEmail({
+            subject: "BeGifted changed your appointment time",
+            hero: "visit",
+            preheader: changed.map((row) => `${row.kind === "paper" ? "Test" : "Mock teaching"} ${bangkok(row.startTime)} (Bangkok)`).join(". "),
+            title: "Your appointment time has changed",
+            tone: "ink",
+            name: candidate.name,
+            paragraphs: ["BeGifted changed your booking. Your times are below."],
+            details: [
+              { label: "Subject", value: (mock ?? exam)!.subjects.join(", ") },
+              ...(exam ? [{ label: `Test${fresh.test ? " (new time)" : ""}`, value: `${bangkok(exam.startTime)}–${bangkokTime(exam.endTime)} (Bangkok)` }] : []),
+              ...(mock ? [{ label: `Mock teaching${fresh.mock ? " (new time)" : ""}`, value: `${bangkok(mock.startTime)}–${bangkokTime(mock.endTime)} (Bangkok)${mock.interviewerKey ? `, with ${mock.interviewerKey}` : ""}` }] : []),
+              { label: "Location", value: latest.config.location },
+            ],
+            ...(link ? { action: { label: "Move your times", url: link } } : {}),
+            after: ["If you cannot come at these times, message BeGifted on LINE."],
+          }),
+        },
+      });
+    for (const row of changed)
+      await enqueue(tx, { key: `booking:${row.id}:calendar`, candidateId: id, bookingId: row.id, kind: "calendar", payload: {} });
+    // A kept test still ahead names the head in its title and color. With a new head, its event is brought up to date
+    // in place: no cancel, no new invitation.
+    if (fresh.mock && !newExam && v.examAhead && v.mock!.interviewerKey !== mock!.interviewerKey)
+      await enqueue(tx, { key: `booking:${exam!.id}:calendar:head:${mock!.id}`, candidateId: id, bookingId: exam!.id, kind: "calendar", payload: {} });
+    if (fresh.mock) {
+      await queueRecruitmentMock(tx, mock!, "moved", v.mock!.startTime);
+      await enqueue(tx, headNotice(mock!, "moved", v.mock!.startTime));
+      // With a new head, the old head still needs to hear that the hour is free.
+      if (v.mock!.interviewerKey !== mock!.interviewerKey) await enqueue(tx, headNotice(v.mock!, "cancelled"));
+    }
+    // A test-only visit has no head, so each head of the subject hears of the new test time.
+    if (newExam && !mock)
+      for (const job of paperHeadNotices(exam!, latest.config, "moved", v.exam?.startTime)) await enqueue(tx, job);
+    await audit(tx, actor, "visit-move-staff", id, {
+      reason: input.reason,
+      ...(fresh.test ? { examFrom: v.exam!.startTime.toISOString(), examStart: fresh.test.start } : {}),
+      ...(fresh.mock ? { mockFrom: v.mock!.startTime.toISOString(), mockStart: fresh.mock.start, head: mock!.interviewerKey } : {}),
+    });
+    return { examStart: exam?.startTime.toISOString() ?? null, mockStart: mock?.startTime.toISOString() ?? null };
   });
 }
 const WAITING_INVITE = ["pending", "failed", "uncertain"] as const;
@@ -2619,6 +2922,91 @@ async function cancelWaitingInvites(tx: Database, id: string) {
     .update(s.hiringOutbox)
     .set({ status: "cancelled" })
     .where(and(eq(s.hiringOutbox.candidateId, id), isVisitStageRow, inArray(s.hiringOutbox.status, [...WAITING_INVITE])));
+}
+/**
+ * Kevin, 30 Nov 2026: one retest in another subject, for a counted paper fail whose Reject email has left. The stage
+ * stays `rejected` until the candidate books, so nothing else reopens; the outbox key makes it once per candidate ever.
+ * The caller holds the queue lock and the candidate row.
+ */
+async function sendRetestLink(tx: Database, c: Candidate, config: HiringConfig, reason: string, now: Date) {
+  const once = new HiringError(409, "A retest link was already sent to this candidate. There is only one retest.");
+  if ((await tx.select({ id: s.hiringOutbox.id }).from(s.hiringOutbox).where(eq(s.hiringOutbox.key, retestKey(c.id)))).length) throw once;
+  if (c.stage !== "rejected") throw new HiringError(409, "A retest link is only for a candidate whose Reject email was sent.");
+  if (!c.email) throw new HiringError(409, "A verified application email is required.");
+  if (!config.deliveryEnabled) throw new HiringError(409, "Messages are off, so a retest link cannot leave.");
+  const [decision] = await tx
+    .select({ outboxKey: s.hiringDecisions.outboxKey })
+    .from(s.hiringDecisions)
+    .where(and(eq(s.hiringDecisions.candidateId, c.id), eq(s.hiringDecisions.status, "sent"), eq(s.hiringDecisions.decision, "reject")));
+  const [email] = decision?.outboxKey
+    ? await tx.select({ status: s.hiringOutbox.status }).from(s.hiringOutbox).where(eq(s.hiringOutbox.key, decision.outboxKey))
+    : [];
+  if (email?.status !== "sent") throw new HiringError(409, "The Reject email has not left yet. Send the retest link after it has.");
+  await lockCandidate(tx, c.id);
+  const fail = c.visitSubject ? await countedFail(tx, c.id, c.visitSubject) : null;
+  if (!fail) throw new HiringError(409, "A retest needs a counted paper fail, and this candidate's result is not one.");
+  const [ahead] = await tx
+    .select({ id: s.hiringBookings.id })
+    .from(s.hiringBookings)
+    .where(and(eq(s.hiringBookings.candidateId, c.id), eq(s.hiringBookings.status, "confirmed"), gt(s.hiringBookings.endTime, now)));
+  if (ahead) throw new HiringError(409, "This candidate has an appointment ahead. Resolve it first.");
+  const subjects = await retestOptions(tx, c, config);
+  if (!subjects.length) throw new HiringError(409, "No other subject the candidate ticked is open for hiring with a head.");
+  const expires = new Date((Math.floor(now.getTime() / 1000) + VISIT_LINK_DAYS * 86400) * 1000);
+  const score = retestScore(fail.sheet);
+  const queued = await enqueue(tx, {
+    key: retestKey(c.id),
+    candidateId: c.id,
+    kind: "email",
+    // No createdAt: visitRows compares this row's time with the bookings' database times.
+    payload: {
+      to: c.email,
+      // The worker drops it if the stage moves first; closeLoop lets the delivery cron send it without the Mac worker.
+      workflowStage: "rejected",
+      closeLoop: true,
+      ...retestEmail({
+        name: c.name,
+        failed: c.visitSubject!,
+        score,
+        subjects,
+        url: visitLink(c.id, expires, "retest"),
+        location: config.location,
+        days: VISIT_LINK_DAYS,
+      }),
+    },
+  });
+  if (!queued) throw once;
+  await tx
+    .update(s.hiringCandidates)
+    .set({ inviteExpiresAt: expires, reviewNote: reason, revision: c.revision + 1, updatedAt: now })
+    .where(eq(s.hiringCandidates.id, c.id));
+  return { failedSubject: c.visitSubject, ...score, retestSubjects: subjects };
+}
+/**
+ * Kevin, 30 Nov 2026: staff can end a retest link sent by mistake, before it books (after a booking, Cancel visit does
+ * it). The link closes and an email that has not left is cancelled. The key row stays, so the one retest stays used.
+ */
+async function withdrawRetestLink(tx: Database, c: Candidate, reason: string, now: Date) {
+  const [email] = await tx.select().from(s.hiringOutbox).where(eq(s.hiringOutbox.key, retestKey(c.id)));
+  if (!email || c.stage !== "rejected" || !c.inviteExpiresAt) throw new HiringError(409, "There is no open retest link to withdraw.");
+  const busy = new HiringError(409, "The retest email is being sent right now. Wait a minute and try again.");
+  if (email.status === "processing") throw busy;
+  // `uncertain` may have left (Gmail has no idempotency key). Cancelling it still stops a person resending a dead link.
+  const unsent = ["pending", "failed"].includes(email.status);
+  if (unsent || email.status === "uncertain") {
+    // The status condition matters: the worker claims a row by its status alone, without the locks held here.
+    const [stopped] = await tx
+      .update(s.hiringOutbox)
+      .set({ status: "cancelled" })
+      .where(and(eq(s.hiringOutbox.id, email.id), eq(s.hiringOutbox.status, email.status)))
+      .returning({ id: s.hiringOutbox.id });
+    if (!stopped) throw busy;
+  }
+  await tx
+    .update(s.hiringCandidates)
+    .set({ inviteExpiresAt: null, reviewNote: reason, revision: c.revision + 1, updatedAt: now })
+    .where(eq(s.hiringCandidates.id, c.id));
+  return { emailCancelled: unsent, emailMayHaveLeft: !unsent, emailStatus: email.status };
 }
 /**
  * A person's score beside the AI's. It sends nothing and changes no stage. The queue then holds the reply for a person.
@@ -2661,7 +3049,7 @@ export async function reviewCandidate(
   id: string,
   input: {
     revision: number;
-    action: "advance" | "waive_paper" | "cancel_funnel_visit" | "paper_pass" | "stop" | "invite_onsite" | "send_new_link" | "cancel_visit" | "mark_no_show" | "bring_back";
+    action: "advance" | "waive_paper" | "cancel_funnel_visit" | "paper_pass" | "stop" | "invite_onsite" | "send_new_link" | "cancel_visit" | "mark_no_show" | "bring_back" | "send_retest_link" | "withdraw_retest_link";
     subjects: Subject[];
     reason: string;
     visitBookingIds?: string[];
@@ -2749,6 +3137,11 @@ export async function reviewCandidate(
         } });
         detail = { subject, cancelled: papers.map(b => b.id), retained: mock?.id };
       }
+    } else if (input.action === "send_retest_link") {
+      messageKey = retestKey(id);
+      detail = await sendRetestLink(tx, c, config, input.reason, now);
+    } else if (input.action === "withdraw_retest_link") {
+      detail = await withdrawRetestLink(tx, c, input.reason, now);
     } else if (input.action === "send_new_link" && c.stage === "no_booking" && (c.paperWaiver || c.paperPassedAt)) {
       if (!c.preScreen || !config.deliveryEnabled) throw new HiringError(409, "Complete pre-screen and enable messages before sending a mock link.");
       if (c.visitSubject && c.paperWaiver?.subject !== c.visitSubject) await assertPassingPaper(tx,id,c.visitSubject,config);

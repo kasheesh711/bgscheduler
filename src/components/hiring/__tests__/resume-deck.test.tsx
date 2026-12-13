@@ -105,7 +105,7 @@ describe("ResumeDeck", () => {
 describe("CallsScreen", () => {
   const screen = (rows: HiringCandidate[]) =>
     renderToStaticMarkup(
-      <CallsScreen data={data(rows)} extras={new Map()} holds={new Map()} onOpenRecord={() => {}} command={async () => true} busy={false} />,
+      <CallsScreen data={data(rows)} extras={new Map()} holds={new Map()} onOpenRecord={() => {}} command={async () => true} busy={false} loadedAt={Date.now()} />,
     );
   it("offers the cards only when somebody is on the list", () => {
     expect(screen([candidate()])).toContain("Review résumés as cards");

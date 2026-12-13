@@ -23,7 +23,6 @@ import {
   type PreScreen,
   type Stage,
 } from "./model";
-import { queueRecruitmentForm } from "./recruitment";
 import { appInvited, callInviteSentAt, callQueue, formSentAt } from "./queue";
 import { RESUME_MAX_BYTES, sniffResume, storeResume, type ResumeFile } from "./resume-files";
 import { answerKey } from "./scoring";
@@ -510,8 +509,6 @@ export async function syncTracker(db: Database, config: HiringConfig) {
             revision: existing.revision + 1,
           })
           .where(eq(s.hiringCandidates.id, existing.id));
-        if ((answered || repairTimestamp) && sentAt && repliedAt && repliedAt >= sentAt)
-          await queueRecruitmentForm(tx, existing, repliedAt);
         // They answered, so an unsent form or reminder must not follow. An uncertain row may already have left: it stays counted.
         if (answered)
           await tx

@@ -2,22 +2,19 @@ import { and, desc, eq, inArray, lte, ne, sql } from "drizzle-orm";
 import { getDb, type Database } from "@/lib/db";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
 import * as s from "@/lib/db/schema";
-import { headRecommendation, queueFinalResult, rejectionSendAt } from "./decisions";
+import { headRecommendation, queueFinalResult } from "./decisions";
 import { paperResultEmail } from "./email";
-import { computeSheet, passRulesFor, type PaperSheet } from "./marking-sheet";
-import { HiringError, PAPER_CHECK_FROM_PERCENT, paperCheckerFor, ZONE, type Subject } from "./model";
-import { hiringOrigin } from "./onboarding-config";
+import { bestPassMark, bestPercent, passRulesFor, REQUIRED_LEVELS, sheetFor, type PaperSheet } from "./marking-sheet";
+import { HiringError, PAPER_CHECK_FROM_PERCENT, ZONE, type Subject } from "./model";
 import { enqueueRecruitmentLine, lineWhen, lineWho } from "./recruitment";
 import { audit, cancelFailedMock, candidateById, countedFail, lockCandidate, settings } from "./service";
 import { bookingToken, readBookingToken } from "./tokens";
 import { deliverOutbox } from "./worker";
 
 /*
- * Kevin, 24 Nov 2026. A counted paper fail:
- * - best level at or above PAPER_CHECK_FROM_PERCENT: the subject's head checks the marked paper first (a LINE notice in
- *   their own group). The mock stays booked. The head's marks then decide: a pass goes on to the mock, a fail is rejected.
- * - below that, or after the head's check: the mock is cancelled and the styled rejection email is queued at once.
- * The two audit rows below are the check's whole state, so this needs no migration.
+ * Kevin, 1 Dec 2026: no near-miss band. A counted paper fail cancels the mock and queues the styled rejection email at
+ * once; a counted pass tells the recruitment group "Paper PASSED". Head checks requested before this change (24 Nov to
+ * 1 Dec) still finish through their links: the two audit rows below are each check's whole state.
  */
 export const PAPER_CHECK_REQUESTED = "paper-check-requested";
 export const PAPER_CHECK_DONE = "paper-check-done";
@@ -27,12 +24,6 @@ const p = s.hiringPaperResults;
 const when = (date: Date) => date.toLocaleString("en-GB", { timeZone: ZONE, dateStyle: "medium", timeStyle: "short" });
 const round = (value: number) => Math.round(value * 10) / 10;
 
-/** The best level the candidate tried, as an exact percent. A pass needs only one level, so a check looks at the best. */
-export const bestPercent = (sheet: PaperSheet) =>
-  Math.max(0, ...sheet.levels.filter((l) => l.result !== "not_done" && l.max > 0).map((l) => (l.scored / l.max) * 100));
-/** The pass mark of that best level, for the notice and the page. */
-const bestPassMark = (sheet: PaperSheet) =>
-  sheet.levels.filter((l) => l.result !== "not_done" && l.max > 0).sort((a, b) => b.scored / b.max - a.scored / a.max)[0]?.passPercent ?? null;
 
 export const paperCheckPath = (resultId: string, now: Date) =>
   `/hiring/paper-check/${bookingToken(resultId, "paper-check", new Date(now.getTime() + LINK_DAYS * 86400000))}`;
@@ -70,33 +61,17 @@ const futureMock = async (tx: Database, candidateId: string, subject: Subject, n
   (await tx.select().from(s.hiringBookings).where(and(eq(s.hiringBookings.candidateId, candidateId), eq(s.hiringBookings.kind, "mock"),
     eq(s.hiringBookings.status, "confirmed")))).find((b) => b.subjects.includes(subject) && b.startTime > now);
 
-async function requestCheck(tx: Database, fail: NonNullable<Awaited<ReturnType<typeof countedFail>>>, actor: string, now: Date) {
-  const { result, sheet, config } = fail;
-  const subject = result.subject;
-  const head = paperCheckerFor(config, subject);
-  const [group] = head
-    ? await tx.select().from(s.progressLineGroups).where(and(eq(s.progressLineGroups.canonicalKey, head), eq(s.progressLineGroups.enabled, true)))
-    : [];
-  const candidate = await candidateById(tx, result.candidateId);
-  const mock = await futureMock(tx, result.candidateId, subject, now);
-  const percent = round(bestPercent(sheet));
-  const pass = bestPassMark(sheet);
-  await audit(tx, actor, PAPER_CHECK_REQUESTED, result.candidateId, { resultId: result.id, subject, head, percent, line: !!group });
-  if (group)
-    await enqueueRecruitmentLine(tx, `paper-check:${result.id}`, group.groupId,
-      `📝 Paper check needed\n${lineWho(candidate.name, subject)}\nAI score ${percent}%${pass === null ? "" : ` · pass mark ${pass}%`}\nMock: ${mock ? lineWhen(mock.startTime) : "not booked yet"}\n\nMark the paper here:\n${new URL(paperCheckPath(result.id, now), hiringOrigin())}\n\nPass → mock teaching. Fail → rejection email.`,
-      null, "paper_check");
-}
-
-/** Tells the recruitment group the head's answer and what the tool did. A missing group is not an error. */
-async function noticeCheckDone(tx: Database, input: { name: string; subject: Subject; head: string; percent: number; outcome: string; override: string | null; held: string | null; mockAt: Date | null; resultId: string; now: Date; config: { recruitmentLineGroupId: string | null } }) {
-  if (!input.config.recruitmentLineGroupId) return;
-  const next = input.outcome === "passed"
-    ? (input.mockAt ? `Done: the mock stays booked, ${lineWhen(input.mockAt)}.` : "Next: invite the candidate to a mock.")
-    : input.outcome === "rejected" ? `Done: the mock is cancelled and the rejection email ${rejectionSendAt(input.now) ? "goes out at 6 pm today" : "is sent now"}.`
-      : `Next: Admin, open the Hiring page and send the result. No email was sent.${input.held ? ` (${input.held})` : ""}`;
-  await enqueueRecruitmentLine(tx, `paper-check-done:${input.resultId}`, input.config.recruitmentLineGroupId,
-    `${input.outcome === "passed" ? "✅ Paper PASS" : "❌ Paper NOT PASSED"} · ${input.percent}% · checked by ${input.head}${input.override ? ` (head override)\nWhy: ${input.override}` : ""}\n${lineWho(input.name, input.subject)}\n${next}`, null, "paper_check_done");
+/** One notice per result, the first time it counts as a pass. A missing recruitment group is not an error. */
+async function noticePass(tx: Database, candidateId: string, subject: Subject, now: Date) {
+  const { config } = await settings(tx);
+  if (!config.recruitmentLineGroupId) return;
+  const [result] = await tx.select().from(p).where(and(eq(p.candidateId, candidateId), eq(p.subject, subject)));
+  if (result?.status !== "done" || !result.marks) return;
+  const sheet = sheetFor(result.marks, config, subject);
+  if (sheet.result !== "passed" && !(await headOverride(tx, result))) return;
+  const [candidate, mock] = [await candidateById(tx, candidateId), await futureMock(tx, candidateId, subject, now)];
+  await enqueueRecruitmentLine(tx, `paper-passed:${result.id}`, config.recruitmentLineGroupId,
+    `✅ Paper PASSED · ${round(bestPercent(sheet))}%\n${lineWho(candidate.name, subject)}\nMock teaching: ${mock ? lineWhen(mock.startTime) : "not booked yet"}`, null, "paper_passed");
 }
 
 /**
@@ -106,8 +81,7 @@ async function noticeCheckDone(tx: Database, input: { name: string; subject: Sub
  */
 export async function afterPaperCounted(db: Database, candidateId: string, subject: Subject, actor: string, now = new Date(), checkedBy?: string, override?: string) {
   let outboxKey: string | null = null;
-  let heldFor: string | null = null;
-  const outcome = await withDatabaseTransaction(db, async (tx): Promise<"none" | "check" | "rejected" | "held" | "passed"> => {
+  const outcome = await withDatabaseTransaction(db, async (tx): Promise<"none" | "rejected" | "held" | "passed"> => {
     await lockCandidate(tx, candidateId);
     // The same row lock as sendDecision and saveBriefDecision take first.
     await tx.select({ id: s.hiringCandidates.id }).from(s.hiringCandidates).where(eq(s.hiringCandidates.id, candidateId)).for("update");
@@ -118,7 +92,7 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       const { config } = await settings(tx);
       const [result] = await tx.select().from(p).where(and(eq(p.candidateId, candidateId), eq(p.subject, subject)));
       if (!result?.marks) throw new HiringError(409, "This paper has no marks. Refresh the page.");
-      const sheet = computeSheet(result.marks, passRulesFor(config, subject));
+      const sheet = sheetFor(result.marks, config, subject);
       const refused = override ? overrideRefusal(sheet) : null;
       if (refused) throw new HiringError(400, refused);
       check = {
@@ -133,13 +107,10 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       if (!fail) return "none" as const;
       const { result, sheet, config } = fail;
       const state = stateOf(await checkRows(tx, [result.id]), result.id);
-      if (!state.done && bestPercent(sheet) >= PAPER_CHECK_FROM_PERCENT) {
-        if (!state.requested) await requestCheck(tx, fail, actor, now);
-        return "check" as const;
-      }
+      // A check requested before 1 Dec 2026 finishes through the head's link: a mark change meanwhile must not reject.
+      if (state.requested && !state.done) return "none" as const;
       const cancelled = await cancelFailedMock(tx, result, actor, now);
       const hold = async (message: string) => {
-        heldFor = message;
         await audit(tx, actor, "paper-reject-held", candidateId, { subject, resultId: result.id, message });
         return "held" as const;
       };
@@ -150,7 +121,7 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       const open = others.find((o) => {
         const waiting = stateOf(otherChecks, o.id);
         return o.status !== "done" || !o.marks?.questions.some((q) => q.attempted) || (waiting.requested && !waiting.done) || overrideStands(waiting.done, o)
-          || computeSheet(o.marks, passRulesFor(config, o.subject)).result !== "not_passed";
+          || sheetFor(o.marks, config, o.subject).result !== "not_passed";
       });
       if (open) return hold(`The ${open.subject} paper is not a clear fail, so a person sends the result.`);
       // A head who has seen a mock lesson has a say: an unattended email must not overrule it.
@@ -173,11 +144,7 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       return "rejected" as const;
     };
     const outcome = await decide();
-    if (check && checkedBy) {
-      const { config } = await settings(tx);
-      const mock = await futureMock(tx, candidateId, subject, now);
-      await noticeCheckDone(tx, { name: candidate.name, subject, head: checkedBy, percent: check.percent, outcome, override: check.override ?? null, held: heldFor, mockAt: mock?.startTime ?? null, resultId: check.resultId, now, config });
-    }
+    if (outcome === "passed" || outcome === "none") await noticePass(tx, candidateId, subject, now);
     return outcome;
   });
   return { outcome, outboxKey };
@@ -249,7 +216,7 @@ export async function paperCheckView(token: string, db: Database = getDb(), now 
   // A stopped or decided candidate's paper must not stay readable from the link (as briefMock). A head who has just
   // checked sees the answer on the page from the submit response.
   if (["stopped", "hired", "rejected"].includes(candidate.stage)) throw new HiringError(404, "This link is invalid or has expired.");
-  const sheet = computeSheet(result.marks, passRulesFor(config, result.subject));
+  const sheet = sheetFor(result.marks, config, result.subject);
   const mock = await futureMock(db, result.candidateId, result.subject, now);
   return {
     id: result.id,
@@ -258,6 +225,9 @@ export async function paperCheckView(token: string, db: Database = getDb(), now 
     head: typeof state.requested.detail.head === "string" ? state.requested.detail.head : null,
     aiPercent: Number(state.requested.detail.percent),
     passMark: bestPassMark(sheet),
+    // The page works out the head's score with the same rule.
+    rules: [...passRulesFor(config, result.subject)],
+    required: REQUIRED_LEVELS[result.subject] ?? [],
     overrideFrom: PAPER_CHECK_FROM_PERCENT,
     mock: mock ? `${when(mock.startTime)} (Bangkok)` : null,
     updatedAt: result.updatedAt.toISOString(),

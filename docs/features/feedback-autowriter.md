@@ -587,7 +587,7 @@ Preview deployments never touch autowriter state.
 ## Operating loop: measurement (Phase 1, migration 0101)
 
 Measures every post against the owner's goal — **first-shot accuracy of at least 80% before adding tutors** — and
-never writes to Wise; the POST path is unchanged (plan: `.planning/quick/260929-lop-autowriter-operating-loop/`).
+never writes to Wise; the POST path is unchanged.
 
 **Immutable post log** (`feedback_autowriter_posts`). One row per text we put in Wise: the first shot of each class
 and every re-post. Content cannot change and rows cannot be deleted (triggers, SQLSTATE `55000`). First shots are
@@ -711,9 +711,7 @@ run red until the owner acknowledges it on the dashboard (What needs you → Inc
 ## Dashboard (`/feedback-autowriter`)
 
 One scrolling page that answers, in this order: **what needs the owner**, **are we getting better**, **who is next**.
-It replaces the nine number cards and the Overview / Quality / Review tabs (redesign PR 1; design of 30 Sep in
-[`docs/superpowers/specs/2026-09-30-autowriter-dashboard-redesign-design.md`](../superpowers/specs/2026-09-30-autowriter-dashboard-redesign-design.md),
-mockup A beside it). Nothing the tabs showed was dropped; the last table below says where each item went. The hold
+It replaces the nine number cards and the Overview / Quality / Review tabs (redesign PR 1; design of 30 Sep). Nothing the tabs showed was dropped; the last table below says where each item went. The hold
 tracker, the forward-scan decisions and the expansion candidates (PRs 2–4 of that design) add their parts when their
 data exists: until then there is no "tutor told" time, no Decisions group and no "Next in line" section.
 

@@ -82,7 +82,6 @@ A performance and UX overhaul of the existing BGScheduler tutor scheduling tool 
 - **Stack**: No stack changes — Next.js 16, Tailwind, shadcn/ui, Drizzle, Neon Postgres
 - **Deployment**: Vercel Pro plan (30-minute cron, 800s sync function timeout)
 - **Data integrity**: Fail-closed safety rules are non-negotiable
-- **Visual**: Keep GCal-style calendar grid and sky blue color palette
 - **Regression**: All existing test files (389 at 2026-09-02, 13 of them Testcontainers integration suites) must continue to pass
 
 ### University Admissions Case Management (in build)
@@ -113,7 +112,7 @@ No stack changes from the locked baseline — all versions current as of 2026-09
 - **Config**: strict TS, path alias `@/*` → `./src/*`. ESLint 9 flat config (`next/core-web-vitals` + `next/typescript`, no custom rules). `src/lib/env.ts` declares 18 env vars — 7 hard-required, 2 defaulted, 9 optional — but has **zero importers**, so this schema is inventory only; ~74 env vars are actually read straight off `process.env` across `src/` + `scripts/`. `maxDuration` is set per-route, NOT in `vercel.json`: 30 routes at 800s, 12 at 300s, 1 at 60s.
 - **Platform**: Vercel Pro with **17 `vercel.json` cron entries** (`regions: ["sin1"]`) against a **22-entry** `data-health` cron registry (17 scheduled + 5 `manualOnly`); Neon Postgres (ap-southeast-1); Docker for integration tests. External: Wise API, OpenAI (when enabled), Google Sheets/Drive, LINE Messaging API, Resend, Apify, DataForSEO.
 
-_Full detail: [.planning/codebase/STACK.md](.planning/codebase/STACK.md) and the [docs/ handbook](docs/README.md)._
+_Full detail: the [docs/ handbook](docs/README.md)._
 <!-- GSD:stack-end -->
 
 <!-- GSD:conventions-start source:CONVENTIONS.md -->
@@ -133,7 +132,7 @@ These hold across all subsystems (search/compare, classroom assignment, sales, c
 - **Modules**: named exports only (zero default exports in `src/lib`/`src/components`); page components and route handlers are the exceptions. No Server Actions anywhere (`"use server"` returns zero hits). Singletons are `globalThis`-anchored (`__bgscheduler_db`, `__bgscheduler_searchIndex` + `__bgscheduler_searchIndexBuildPromise`, and `__bgscheduler_liveMonthSessionsCache`) to survive HMR — NOT `let _db`. Route logic lives in plain `src/lib/{domain}/*.ts` so it's unit-testable without the Next/auth route graph; a domain's conventional surface is `access.ts`/`api.ts` (guards + error mapper), `data.ts` (uncached reads), `service.ts` (`"use cache"` façade), `sync.ts` + `run-sync-request.ts` (ingest + single-flight).
 - **Components**: shadcn/ui primitives in `src/components/ui/` (16 files, CVA `cva()` + `cn()`); 25 feature dirs under `src/components/{feature}/`. Pages are async Server Components that fetch via server-only lib helpers and pass props to a client shell wrapped in `<Suspense>` with a skeleton — required, not stylistic, under `cacheComponents: true`. `"use client"` on interactive components (150 files); `useState`/`useCallback`/`useRef`/`useEffect` only (no Redux/Zustand). Tailwind 4 inline classes; OKLCH semantic tokens (`--available`/`--blocked`/`--conflict`/`--free-slot`/`--today-indicator`); `TUTOR_COLORS = ["#3b82f6","#e67e22","#7c3aed"]`. Intentional non-reactive effects carry a targeted `eslint-disable` comment.
 
-_Full detail: [.planning/codebase/CONVENTIONS.md](.planning/codebase/CONVENTIONS.md) and the [docs/ handbook](docs/README.md)._
+_Full detail: [docs/handbook/conventions.md](docs/handbook/conventions.md)._
 <!-- GSD:conventions-end -->
 
 <!-- GSD:architecture-start source:ARCHITECTURE.md -->
@@ -153,7 +152,7 @@ _Full detail: [.planning/codebase/CONVENTIONS.md](.planning/codebase/CONVENTIONS
 - **Error handling**: fail-closed at the data boundary, fail-loud at the API boundary (uniform auth→JSON→Zod→try/catch), fail-isolated inside sync (per-teacher errors → `data_issues`, no abort; top-level throw → `sync_runs.status="failed"`, no promotion; promotion gate blocks at ≥50% unresolved identity, REL-01). Staleness is a warning (90-min API threshold, 2h app banner), never withheld data.
 - **Cross-cutting**: Auth.js v5 (cookie decoder + Node server/Proxy current-session checks, 5 roles; admin page scope reread and access version checked per request); Zod everywhere (`src/lib/env.ts` declares 18 vars but has **zero importers** — dead code that never validates or throws at boot; ~74 env vars are read directly off `process.env` instead); `console.error` only; all times `Asia/Bangkok` (REL-08); Next `"use cache"` tags (`snapshot` swept on sync, `past-sessions` deliberately not); 13 `*_single_running_idx` partial unique indexes enforce single-flight platform-wide, independent of the snapshot/index machinery.
 
-_Full detail: [.planning/codebase/ARCHITECTURE.md](.planning/codebase/ARCHITECTURE.md), the [docs/ handbook](docs/README.md), and [docs/handbook/architecture.md](docs/handbook/architecture.md)._
+_Full detail: the [docs/ handbook](docs/README.md) and [docs/handbook/architecture.md](docs/handbook/architecture.md)._
 <!-- GSD:architecture-end -->
 
 <!-- GSD:skills-start source:skills/ -->

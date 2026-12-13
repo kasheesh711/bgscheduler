@@ -18,6 +18,7 @@ export const onboardingIntake = z.object({
   onlineEmail: z.string().trim().pipe(email),
   lineId: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/),
   earliestStart: z.iso.date(),
+  profileFacts: z.string().trim().max(1000).optional().transform((v) => v || undefined),
 }).strict().refine((value) => value.onsiteEmail !== value.onlineEmail, {
   message: "Use different email addresses for the Onsite and Online Wise accounts.",
   path: ["onlineEmail"],
@@ -107,6 +108,7 @@ export async function updateOnboarding(db: Database, input: z.infer<typeof onboa
     if (input.action === "signed") {
       if (row.signedAt) return;
       await save({ signedAt: now });
+      await tx.insert(s.hiringProfileCards).values({ candidateId: row.candidateId }).onConflictDoNothing();
     } else if (input.action === "reset-line") {
       if (!row.lineUserId) return;
       const [used] = await tx.select({ id: m.id }).from(m).where(eq(m.lineUserId, row.lineUserId)).limit(1);
@@ -180,9 +182,11 @@ export async function onboardingRoster(db: Database) {
   const rows = await db.select({ record: o, name: s.hiringCandidates.name, stage: s.hiringCandidates.stage,
     binding: { groupId: s.progressLineGroups.groupId, name: s.progressLineGroups.groupName, enabled: s.progressLineGroups.enabled, tutorBot: s.progressLineGroups.tutorBot },
     approvedAt: m.approvedAt, revokedAt: m.revokedAt,
+    card: { status: s.hiringProfileCards.status, canvaEditUrl: s.hiringProfileCards.canvaEditUrl, error: s.hiringProfileCards.error },
   }).from(o).innerJoin(s.hiringCandidates, eq(o.candidateId, s.hiringCandidates.id))
     .leftJoin(s.progressLineGroups, eq(o.tutorKey, s.progressLineGroups.canonicalKey))
     .leftJoin(m, and(eq(o.lineUserId, m.lineUserId), eq(m.groupId, (expertsGroup()?.id ?? ""))))
+    .leftJoin(s.hiringProfileCards, eq(s.hiringProfileCards.candidateId, o.candidateId))
     .orderBy(sql`${o.submittedAt} desc`);
   return rows;
 }

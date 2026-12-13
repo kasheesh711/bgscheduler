@@ -141,6 +141,22 @@ function ExpertsPanel({ experts, pending, send }: { experts: Experts; pending: b
   </div>;
 }
 
+const canvaHost = (url: string | null) => {
+  try {
+    const host = new URL(url ?? "").hostname;
+    return host === "canva.com" || host.endsWith(".canva.com");
+  } catch {
+    return false;
+  }
+};
+
+export function CardStatus({ card }: { card: Hires[number]["card"] }) {
+  if (!card) return null;
+  if (card.status === "failed") return <dd>Profile card: failed — {card.error}</dd>;
+  if (card.status !== "made") return <dd>Profile card: waiting</dd>;
+  return <dd>Profile card: made{canvaHost(card.canvaEditUrl) && <> · <a className="underline" href={card.canvaEditUrl!} target="_blank" rel="noreferrer">Open in Canva</a></>}</dd>;
+}
+
 function Hire({ item, template, pending, send }: { item: Hires[number]; template: Template; pending: boolean; send: Send }) {
   const { record, approvedAt, revokedAt, binding, stage } = item;
   const { intake, candidateId } = record;
@@ -160,7 +176,8 @@ function Hire({ item, template, pending, send }: { item: Hires[number]; template
         {fields.map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>)}
         <div><dt className="text-muted-foreground">Verified LINE account</dt>
           <dd className="break-all">{record.lineUserId ? [record.lineName, record.lineUserId].filter(Boolean).join(" · ") : "Awaiting LINE sign-in"}</dd></div>
-        <div><dt className="text-muted-foreground">Contract signed</dt><dd>{record.signedAt ? date(record.signedAt) : "Awaiting confirmation"}</dd></div>
+        <div><dt className="text-muted-foreground">Contract signed</dt><dd>{record.signedAt ? date(record.signedAt) : "Awaiting confirmation"}</dd>
+          <CardStatus card={item.card} /></div>
       </dl>
       {stage !== "hired" ? <p>This application is no longer active.</p> : <>
         {!record.signedAt && <Form pending={pending} label="Record signed contract" onSubmit={() => action("signed")}>

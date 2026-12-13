@@ -3,7 +3,7 @@ import { type Database } from "@/lib/db";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
 import * as s from "@/lib/db/schema";
 import { fetchGoogleSheetRange, listGoogleSheetProperties } from "@/lib/sales-dashboard/sheets";
-import { computeSheet, passRulesFor, rubricTotals, type MockHistory, type MockRubric, type PaperHistory, type PaperMarks } from "./marking-sheet";
+import { sheetFor, rubricTotals, type MockHistory, type MockRubric, type PaperHistory, type PaperMarks } from "./marking-sheet";
 import { normalizeEmail, normalizeSubjects, TRACKER_ID, type HiringConfig, type Subject } from "./model";
 import { audit } from "./service";
 
@@ -169,7 +169,7 @@ const STATUS_WORDS: Record<string, string> = { uploaded: "waiting to be marked",
 /** Plain text for the `Hiring Automation` tab: paper results, levels passed, mock score, decision. */
 export function resultColumns(candidateId: string, papers: PaperRow[], mocks: MockRow[], decisions: DecisionRow[], config: Pick<HiringConfig, "paperPassRules">) {
   const mine = papers.filter((row) => row.candidateId === candidateId);
-  const sheets = mine.map((row) => ({ row, sheet: row.marks ? computeSheet(row.marks, passRulesFor(config, row.subject)) : null }));
+  const sheets = mine.map((row) => ({ row, sheet: row.marks ? sheetFor(row.marks, config, row.subject) : null }));
   const paperText = sheets
     .map(({ row, sheet }) => {
       if (row.history) return `${row.subject}: ${row.history.outcome}`;

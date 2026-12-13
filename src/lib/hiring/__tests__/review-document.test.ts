@@ -60,17 +60,29 @@ describe("review document", () => {
     const html = await reviewDocument({ ...packet, evidence: { ...packet.evidence, ats } }, "resume.pdf", "marked-exam.pdf");
     const summary = html.split("<h2>Assessment summary</h2>")[1].split("</section>")[0];
     const levels = html.split("<h2>Paper by level</h2>")[1].split("</section>")[0];
-    expect(summary).toContain("<strong>45%</strong>");
-    expect(summary).toContain('<span>36 / 80</span><span class="chip pass">Level passed</span>');
-    expect(summary).toContain("<strong>84%</strong>");
-    expect(summary).not.toContain("84 / 100");
-    expect(summary).toMatch(/<h3>ATS<\/h3>[^]*?<strong>79\.5<\/strong> \/ 100<\/p>\s*<\/div><p class="band">Fair<\/p>/);
+    // The three tiles show whole percents. The exact figures stay in the sections below.
+    expect([...summary.matchAll(/<p class="gauge-value"><strong>(\d+)%<\/strong><\/p>/g)].map((match) => match[1])).toEqual(["80", "45", "84"]);
+    expect(summary).not.toMatch(/\d \/ \d/);
+    expect(html).toContain('<strong class="num">79.5 / 100</strong>');
+    expect(levels).toContain('<strong>Total</strong><span class="num">36 / 80 · 45%</span>');
+    expect(html.split("<h2>Mock teaching rubric</h2>")[1]).toContain('<strong>Total</strong><span class="num">84 / 100 · 84%</span>');
+    expect(summary).toMatch(/<h3>ATS<\/h3>[^]*?<strong>80%<\/strong><\/p>\s*<\/div><p class="band">Strong<\/p>/);
+    // The paper tile gives one verdict: the pass result and the highest level passed, with no band word beside it.
+    const paperTile = summary.split("<h3>Paper</h3>")[1].split("<h3>Mock</h3>")[0];
+    expect(paperTile).toContain('<p class="paper-detail"><span class="chip pass">Pass</span></p>');
+    expect(paperTile).toContain("Can teach up to Key Stage 3");
+    expect(paperTile).not.toContain('class="band"');
+    expect(summary).not.toContain("Level passed");
+    // Under the tiles: every level she sat, with its percent, pass mark and result. A failed level is not hidden behind "Pass".
+    const lines = [...summary.split('<table class="levels">')[1].split("</table>")[0].matchAll(/<tr>(.*?)<\/tr>/g)].map((row) => row[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+    expect(lines).toEqual(["Key Stage 3 90% Pass mark 80% Pass", "AS / A-Level 55% Pass mark 60% Not passed", "IB SL / HL 35% No pass mark"]);
+    expect(summary.indexOf('class="levels"')).toBeGreaterThan(summary.indexOf('class="tiles"'));
     expect(summary.match(/<path [^>]*class="gauge-track"/g)).toHaveLength(3);
     expect(summary).not.toContain('class="target"');
     expect(summary).toContain("Score guide");
     expect(levels).toContain("18 / 20 · 90%");
     expect(levels).toContain("Pass mark 80%");
-    expect(levels).toContain(">Below pass</span>");
+    expect(levels).toContain(">Not passed</span>");
     const rows = levels.split('<div class="metric">');
     expect(rows.find((row) => row.includes(">Key Stage 3<"))).toContain('class="target" x1="317.6"');
     const noPassMark = rows.find((row) => row.includes(">IB SL / HL<"));
@@ -88,7 +100,9 @@ describe("review document", () => {
     const summary = html.split("<h2>Assessment summary</h2>")[1].split("</section>")[0];
     const levels = html.split("<h2>Paper by level</h2>")[1].split("</section>")[0];
     expect(summary).not.toContain('class="target"');
-    expect(summary).not.toContain("Pass mark 80%");
+    // The tile has no single pass mark; the lines under the tiles give each level's.
+    expect(summary.split("<h3>Paper</h3>")[1].split("<h3>Mock</h3>")[0]).not.toContain("Pass mark 80%");
+    expect(summary.match(/Pass mark 80%/g)).toHaveLength(3);
     expect(levels.match(/class="target"/g)).toHaveLength(4);
   });
 
@@ -96,7 +110,55 @@ describe("review document", () => {
     const ats = { ...packet.evidence.ats, score: 59.99999999999999 };
     const html = await reviewDocument({ ...packet, evidence: { ...packet.evidence, ats } }, "resume.pdf", "marked-exam.pdf");
     const summary = html.split("<h2>Assessment summary</h2>")[1].split("</section>")[0];
-    expect(summary).toMatch(/<h3>ATS<\/h3>[^]*?<strong>60\.0<\/strong> \/ 100<\/p>\s*<\/div><p class="band">Fair<\/p>/);
+    expect(summary).toMatch(/<h3>ATS<\/h3>[^]*?<strong>60%<\/strong><\/p>\s*<\/div><p class="band">Fair<\/p>/);
+  });
+
+  it("opens the summary with the head's recommendation and words", async () => {
+    const html = await reviewDocument(packet, "resume.pdf", "marked-exam.pdf");
+    const summary = html.split("<h2>Assessment summary</h2>")[1].split("</section>")[0];
+    expect(summary.indexOf("<strong>Kru Peat says: Hire.</strong>")).toBeGreaterThan(-1);
+    expect(summary.indexOf("Kru Peat says: Hire.")).toBeLessThan(summary.indexOf('class="tiles"'));
+    expect(summary).toContain('<blockquote class="copy">“Clear lesson.”</blockquote>');
+    expect(summary).not.toContain("<h3>Head</h3>");
+    expect(summary).not.toContain("Yes");
+    const silent = { ...packet.evidence, recommendation: { ...packet.evidence.recommendation, reason: "" } };
+    expect(await reviewDocument({ ...packet, evidence: silent }, "resume.pdf", "marked-exam.pdf")).not.toContain("<blockquote");
+  });
+
+  it("shows the pass mark for one level, and never rounds a score up to it", async () => {
+    const one = computeSheet({ questions: [{ id: "1", level: "Key Stage 3", marks: 199, max: 250, reason: "Method", attempted: true, readable: true }] },
+      new Map([["Key Stage 3", 80]]));
+    const html = await reviewDocument({ ...packet, evidence: { ...packet.evidence, paper: { ...packet.evidence.paper!, ...one } } }, "resume.pdf", "marked-exam.pdf");
+    const paperTile = html.split("<h3>Paper</h3>")[1].split("<h3>Mock</h3>")[0];
+    expect(paperTile).toContain("<strong>79%</strong>"); // 79.6%
+    expect(paperTile).toContain('<span class="chip below">Not passed</span>');
+    expect(paperTile).toContain("Pass mark 80%");
+    expect(paperTile).toContain('class="target"');
+    expect(paperTile).not.toContain("Can teach up to");
+    expect(html).toContain("199 / 250 · 79.6%");
+    // One level: the tile says it all, so there are no level lines.
+    expect(html).not.toContain('<table class="levels">');
+    // Two levels, one a hair under its pass mark: the line shows 79.9%, never 80%.
+    const near = computeSheet({ questions: [
+      { id: "1", level: "Key Stage 3", marks: 1999, max: 2500, reason: "Method", attempted: true, readable: true },
+      { id: "2", level: "AS / A-Level", marks: 15, max: 20, reason: "Method", attempted: true, readable: true },
+    ] }, new Map([["Key Stage 3", 80], ["AS / A-Level", 60]]));
+    const two = await reviewDocument({ ...packet, evidence: { ...packet.evidence, paper: { ...packet.evidence.paper!, ...near } } }, "resume.pdf", "marked-exam.pdf");
+    expect(two).toContain('<th scope="row">Key Stage 3</th><td class="num">79.9%</td><td class="meta num">Pass mark 80%</td><td><span class="chip below">Not passed</span></td>');
+  });
+
+  it("keeps every file link, and hides the sender line only in the final reviewer's reader", async () => {
+    const html = await reviewDocument(packet, "resume.pdf", "marked-exam.pdf");
+    for (const link of ['href="resume.pdf"', 'href="marked-exam.pdf"', 'href="#paper-results"', 'href="#mock-scores"', 'href="#offer"'])
+      expect(html).toContain(link);
+    expect(html).toContain('<section id="offer"><h2>Proposed offer letter</h2><p class="copy">Start in December.</p>');
+    expect(html).toContain('<p class="meta sent">Submitted 19 November 2026 by hr@example.test</p>');
+    expect(html).toContain("[data-reviewer] .eyebrow,[data-reviewer] .sent{display:none}");
+    expect(html).not.toMatch(/<html[^>]*data-reviewer/); // only her reader adds it
+    // Her reader still says how old the packet is, in one short fact with no address.
+    expect(html).toContain('<p class="meta sent-short">Sent 19 Nov</p>');
+    expect(html).toContain(".sent-short{display:none}[data-reviewer] .sent-short{display:block}");
+    expect(await reviewDocument({ ...packet, id: "draft" }, "resume.pdf", "marked-exam.pdf")).not.toContain("sent-short\"");
   });
 
   it("shows the radar and folded evidence for an old packet without weighted points", async () => {
@@ -107,6 +169,7 @@ describe("review document", () => {
       "Degree evidence", "Curriculum evidence", "Teaching evidence", "English evidence",
     ]);
     expect(ats).toContain('<svg class="radar"');
+    expect(ats).toContain("Score 76.5 / 100");
     expect(ats).not.toContain('<svg class="stack"');
   });
 
