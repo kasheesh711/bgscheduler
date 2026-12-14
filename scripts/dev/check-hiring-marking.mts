@@ -3,8 +3,13 @@
 // Run: npx tsx scripts/dev/check-hiring-marking.mts with OPENROUTER_HIRING_API_KEY set. It takes priority over ANTHROPIC_HIRING_API_KEY.
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
-import { callModelForCheck, markingRoute } from "../../src/lib/hiring/marking";
-import { checkPaperMarks, computeSheet, type PaperMarks } from "../../src/lib/hiring/marking-sheet";
+import { createRequire } from "node:module";
+import type { PaperMarks } from "../../src/lib/hiring/marking-sheet";
+
+// On Node 24, tsx loads the app's .ts files as CommonJS from this .mts script.
+const require = createRequire(import.meta.url);
+const { callModelForCheck, markingRoute } = require("../../src/lib/hiring/marking") as typeof import("../../src/lib/hiring/marking");
+const { checkPaperMarks, computeSheet } = require("../../src/lib/hiring/marking-sheet") as typeof import("../../src/lib/hiring/marking-sheet");
 
 const handwritten = (lines: string[]) =>
   sharp(
