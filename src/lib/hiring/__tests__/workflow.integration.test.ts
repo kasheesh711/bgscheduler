@@ -1050,12 +1050,15 @@ describe("hiring workflow persistence", () => {
       ["English Literature", 69.99, "held"],
       ["English Language", 64.99, "rejected"],
       ["English Literature", 70, "none"],
-      ["EFL/ESL", 68, "rejected"],
+      ["EFL/ESL", 64.99, "rejected"],
+      ["EFL/ESL", 65, "held"],
+      ["EFL/ESL", 69.99, "held"],
+      ["EFL/ESL", 70, "none"],
       ["IELTS", 68, "rejected"],
     ] as const)("routes %s at %s percent before cancelling the mock or sending a rejection", async (subject, score, outcome) => {
       await setVisit({
         interviewers: [{ ...peat, subjects: [subject] }],
-        paperPassRules: [{ subject, level: "Other", percent: subject.startsWith("English") ? 70 : 80 }],
+        paperPassRules: [{ subject, level: "Other", percent: subject === "IELTS" ? 80 : 70 }],
       });
       const real = await vi.importActual<typeof import("../availability")>("../availability");
       vi.mocked(availableSlots).mockImplementation((...args) => real.availableSlots(...args));

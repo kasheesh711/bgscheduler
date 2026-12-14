@@ -405,7 +405,7 @@ export const baseConfigSchema = z
   })
   .strict();
 export type HiringConfig = z.infer<typeof baseConfigSchema>;
-/** Override floor for legacy checks outside English Language and Literature. */
+/** Override floor for legacy checks outside the three English tracks. */
 export const PAPER_CHECK_FROM_PERCENT = 70;
 /** The shortest reason a head may give for passing a near miss (Kevin, 25 Nov 2026). */
 export const OVERRIDE_REASON_MIN = 20;
