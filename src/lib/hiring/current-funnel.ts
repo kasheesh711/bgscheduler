@@ -284,7 +284,10 @@ export async function currentFunnel(db: Database, now = new Date()) {
         };
         if (typeof a.detail.head === "string") review.head = a.detail.head;
         if (a.action === PAPER_CHECK_REQUESTED) {
-          review.requestedAt ??= a.at.toISOString();
+          review.requestedAt = a.at.toISOString();
+          review.decidedAt = null;
+          review.passed = null;
+          review.final = null;
           review.initial = typeof a.detail.percent === "number" ? a.detail.percent : null;
           log("Human review", a.at);
         } else {

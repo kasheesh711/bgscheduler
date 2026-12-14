@@ -384,8 +384,7 @@ export const baseConfigSchema = z
     visitEndMinute: z.number().int().min(1).max(1440).default(960),
     resumeRetentionMonths: z.number().int().min(1).max(120).default(12),
     /**
-     * The head who checked a near-miss paper in each subject until 1 Dec 2026. Now only the Heads screen name picker
-     * reads it. Optional with no default, for the same reason as
+     * The reviewer for a paper check and the names available on the Heads screen. Optional with no default, for the same reason as
      * `workRightsPenalties`; `DEFAULT_PAPER_CHECKERS` applies until a person saves a change.
      */
     paperCheckers: z
@@ -406,7 +405,7 @@ export const baseConfigSchema = z
   })
   .strict();
 export type HiringConfig = z.infer<typeof baseConfigSchema>;
-/** Kevin, 24 Nov 2026: a failed paper at or above this best-level percent goes to the subject's head for a check first. */
+/** Override floor for legacy checks outside English Language and Literature. */
 export const PAPER_CHECK_FROM_PERCENT = 70;
 /** The shortest reason a head may give for passing a near miss (Kevin, 25 Nov 2026). */
 export const OVERRIDE_REASON_MIN = 20;

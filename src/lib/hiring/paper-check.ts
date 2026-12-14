@@ -5,17 +5,13 @@ import * as s from "@/lib/db/schema";
 import { headRecommendation, queueFinalResult } from "./decisions";
 import { paperResultEmail } from "./email";
 import { bestPassMark, bestPercent, passRulesFor, REQUIRED_LEVELS, sheetFor, type PaperSheet } from "./marking-sheet";
-import { HiringError, PAPER_CHECK_FROM_PERCENT, ZONE, type Subject } from "./model";
+import { DEFAULT_PAPER_CHECKERS, HiringError, PAPER_CHECK_FROM_PERCENT, ZONE, type Subject } from "./model";
 import { enqueueRecruitmentLine, lineWhen, lineWho } from "./recruitment";
 import { audit, cancelFailedMock, candidateById, countedFail, lockCandidate, settings } from "./service";
 import { bookingToken, readBookingToken } from "./tokens";
 import { deliverOutbox } from "./worker";
 
-/*
- * Kevin, 1 Dec 2026: no near-miss band. A counted paper fail cancels the mock and queues the styled rejection email at
- * once; a counted pass tells the recruitment group "Paper PASSED". Head checks requested before this change (24 Nov to
- * 1 Dec) still finish through their links: the two audit rows below are each check's whole state.
- */
+// English Language and Literature use the Heads queue. The same two audit events also serve older check links.
 export const PAPER_CHECK_REQUESTED = "paper-check-requested";
 export const PAPER_CHECK_DONE = "paper-check-done";
 const LINK_DAYS = 14;
@@ -35,7 +31,7 @@ async function checkRows(db: Database, resultIds: string[]) {
     .orderBy(desc(s.hiringAudit.createdAt));
 }
 /*
- * Kevin, 25 Nov 2026: after the check, a head may still pass a paper from PAPER_CHECK_FROM_PERCENT up to the pass mark,
+ * Kevin, 25 Nov 2026: after the check, a head may still pass a paper from the review threshold up to the pass mark,
  * with a written reason. The reason sits on the check's own audit row, and it stands while the marks are the ones the head
  * checked (`marksAt`): a later change of marks lets the marks decide again.
  */
@@ -46,16 +42,32 @@ export const overrideStands = (done: AuditRow | undefined, result: { updatedAt: 
 export async function headOverride(db: Database, result: { id: string; updatedAt: Date }) {
   return overrideStands(stateOf(await checkRows(db, [result.id]), result.id).done, result);
 }
-/** The refusal for an override outside the near-miss band, or null. */
-export const overrideRefusal = (sheet: PaperSheet) =>
-  sheet.result === "not_passed" && bestPercent(sheet) >= PAPER_CHECK_FROM_PERCENT
-    ? null
-    : `A head can pass a paper only from ${PAPER_CHECK_FROM_PERCENT}% up to the pass mark. Your marks do not need it.`;
+const englishPaper = (subject: Subject) => subject === "English Language" || subject === "English Literature";
+const overrideFrom = (subject: Subject) => englishPaper(subject) ? 65 : PAPER_CHECK_FROM_PERCENT;
+function needsEnglishCheck(subject: Subject, sheet: PaperSheet) {
+  if (!englishPaper(subject) || sheet.result !== "not_passed") return false;
+  const percent = bestPercent(sheet);
+  return percent >= overrideFrom(subject) && percent < 70;
+}
 
-const stateOf = (rows: Awaited<ReturnType<typeof checkRows>>, resultId: string) => ({
-  requested: rows.find((row) => row.action === PAPER_CHECK_REQUESTED && row.detail.resultId === resultId),
-  done: rows.find((row) => row.action === PAPER_CHECK_DONE && row.detail.resultId === resultId),
-});
+/** The refusal for an override outside the near-miss band, or null. */
+export const overrideRefusal = (sheet: PaperSheet, subject: Subject) =>
+  sheet.result === "not_passed" && bestPercent(sheet) >= overrideFrom(subject)
+    ? null
+    : `A head can pass a paper only from ${overrideFrom(subject)}% up to the pass mark. Your marks do not need it.`;
+
+// A replacement scan keeps its result ID. A later request supersedes the previous answer.
+function stateOf(rows: AuditRow[], resultId: string) {
+  const latest = rows.find(row => row.detail.resultId === resultId);
+  return {
+    requested: rows.find(row => row.action === PAPER_CHECK_REQUESTED && row.detail.resultId === resultId),
+    done: latest?.action === PAPER_CHECK_DONE ? latest : undefined,
+  };
+}
+
+const reviewed = (done: AuditRow | undefined, updatedAt: Date) => done && (done.detail.marksAt
+  ? done.detail.marksAt === updatedAt.toISOString()
+  : done.createdAt >= updatedAt);
 
 const futureMock = async (tx: Database, candidateId: string, subject: Subject, now: Date) =>
   (await tx.select().from(s.hiringBookings).where(and(eq(s.hiringBookings.candidateId, candidateId), eq(s.hiringBookings.kind, "mock"),
@@ -93,11 +105,11 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       const [result] = await tx.select().from(p).where(and(eq(p.candidateId, candidateId), eq(p.subject, subject)));
       if (!result?.marks) throw new HiringError(409, "This paper has no marks. Refresh the page.");
       const sheet = sheetFor(result.marks, config, subject);
-      const refused = override ? overrideRefusal(sheet) : null;
+      const refused = override ? overrideRefusal(sheet, subject) : null;
       if (refused) throw new HiringError(400, refused);
       check = {
         resultId: result.id, percent: round(bestPercent(sheet)), passed: sheet.result === "passed" || !!override,
-        ...(override ? { override, marksAt: result.updatedAt.toISOString() } : {}),
+        marksAt: result.updatedAt.toISOString(), ...(override ? { override } : {}),
       };
       await audit(tx, actor, PAPER_CHECK_DONE, candidateId, { ...check, subject, head: checkedBy });
     }
@@ -107,8 +119,15 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       if (!fail) return "none" as const;
       const { result, sheet, config } = fail;
       const state = stateOf(await checkRows(tx, [result.id]), result.id);
-      // A check requested before 1 Dec 2026 finishes through the head's link: a mark change meanwhile must not reject.
+      // Request once under the candidate lock, before cancelling a mock or queuing any rejection.
       if (state.requested && !state.done) return "none" as const;
+      if (needsEnglishCheck(subject, sheet) && !reviewed(state.done, result.updatedAt)) {
+        const head = (config.paperCheckers ?? DEFAULT_PAPER_CHECKERS).find((row) => row.subject === subject)?.canonicalKey ?? null;
+        await audit(tx, actor, PAPER_CHECK_REQUESTED, candidateId, {
+          resultId: result.id, subject, head, percent: Math.floor(bestPercent(sheet) * 10) / 10, line: false,
+        });
+        return "held" as const;
+      }
       const cancelled = await cancelFailedMock(tx, result, actor, now);
       const hold = async (message: string) => {
         await audit(tx, actor, "paper-reject-held", candidateId, { subject, resultId: result.id, message });
@@ -120,8 +139,10 @@ export async function afterPaperCounted(db: Database, candidateId: string, subje
       const otherChecks = await checkRows(tx, others.map((o) => o.id));
       const open = others.find((o) => {
         const waiting = stateOf(otherChecks, o.id);
-        return o.status !== "done" || !o.marks?.questions.some((q) => q.attempted) || (waiting.requested && !waiting.done) || overrideStands(waiting.done, o)
-          || sheetFor(o.marks, config, o.subject).result !== "not_passed";
+        if (o.status !== "done" || !o.marks?.questions.some((q) => q.attempted) || (waiting.requested && !waiting.done) || overrideStands(waiting.done, o)) return true;
+        // The marks may have committed before the other paper's follow-up obtained this lock.
+        const other = sheetFor(o.marks, config, o.subject);
+        return other.result !== "not_passed" || (needsEnglishCheck(o.subject, other) && !reviewed(waiting.done, o.updatedAt));
       });
       if (open) return hold(`The ${open.subject} paper is not a clear fail, so a person sends the result.`);
       // A head who has seen a mock lesson has a say: an unattended email must not overrule it.
@@ -167,14 +188,16 @@ export const afterPaperCountedQuietly = (db: Database, candidateId: string, subj
 export async function paperChecks(db: Database, now: Date) {
   const rows = await db.select().from(s.hiringAudit).where(inArray(s.hiringAudit.action, [PAPER_CHECK_REQUESTED, PAPER_CHECK_DONE]))
     .orderBy(desc(s.hiringAudit.createdAt));
+  const requested = new Set<string>();
   const completed = new Map<string, AuditRow>();
-  for (const row of rows) {
-    const resultId = row.detail.resultId;
-    if (row.action === PAPER_CHECK_DONE && typeof resultId === "string" && !completed.has(resultId)) completed.set(resultId, row);
-  }
-  const requested = rows.filter((row) => row.action === PAPER_CHECK_REQUESTED);
-  return requested.flatMap((row) => {
+  return rows.flatMap((row) => {
     const resultId = String(row.detail.resultId);
+    if (requested.has(resultId)) return [];
+    if (row.action === PAPER_CHECK_DONE) {
+      if (!completed.has(resultId)) completed.set(resultId, row);
+      return [];
+    }
+    requested.add(resultId);
     const done = completed.get(resultId);
     let path: string | null = null;
     try {
@@ -228,7 +251,7 @@ export async function paperCheckView(token: string, db: Database = getDb(), now 
     // The page works out the head's score with the same rule.
     rules: [...passRulesFor(config, result.subject)],
     required: REQUIRED_LEVELS[result.subject] ?? [],
-    overrideFrom: PAPER_CHECK_FROM_PERCENT,
+    overrideFrom: overrideFrom(result.subject),
     mock: mock ? `${when(mock.startTime)} (Bangkok)` : null,
     updatedAt: result.updatedAt.toISOString(),
     questions: result.marks.questions.map((q) => ({ id: q.id, level: q.level, max: q.max, marks: q.marks, reason: q.reason })),

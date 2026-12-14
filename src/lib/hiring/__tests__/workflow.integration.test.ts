@@ -26,7 +26,7 @@ import { handleProgressGroupCommand } from "@/lib/line/progress-reminders";
 import { createHmac } from "node:crypto";
 import { saveBriefDecision } from "../decisions";
 import { clearResultCheck, submitPaperCheck } from "../marking";
-import { afterPaperCounted, paperCheckPath, paperCheckView } from "../paper-check";
+import { afterPaperCounted, paperCheckPath, paperCheckView, paperChecks } from "../paper-check";
 import {
   approvedOffers,
   bookInterview,
@@ -1044,6 +1044,48 @@ describe("hiring workflow persistence", () => {
       expect(jobs.find((j) => j.kind === "line")!.payload).toEqual({ notice: "cancelled" });
       // A second call finds no mock.
       expect(await inGap(unchecked.id)).toBe(false);
+    });
+    it.each([
+      ["English Language", 65, "held"],
+      ["English Literature", 69.99, "held"],
+      ["English Language", 64.99, "rejected"],
+      ["English Literature", 70, "none"],
+      ["EFL/ESL", 68, "rejected"],
+      ["IELTS", 68, "rejected"],
+    ] as const)("routes %s at %s percent before cancelling the mock or sending a rejection", async (subject, score, outcome) => {
+      await setVisit({
+        interviewers: [{ ...peat, subjects: [subject] }],
+        paperPassRules: [{ subject, level: "Other", percent: subject.startsWith("English") ? 70 : 80 }],
+      });
+      const real = await vi.importActual<typeof import("../availability")>("../availability");
+      vi.mocked(availableSlots).mockImplementation((...args) => real.availableSlots(...args));
+      const row = await invited({ subjects: [subject], visitSubject: subject });
+      await bookVisit(bookingToken(row.id, "two-day", row.inviteExpiresAt!), choice(EXAM, { subject, mockStart: EXAM_TUE }), db);
+      await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject, source: "ai", status: "done", updatedAt: now,
+        marks: { comment: "", missingPages: null, questions: [
+          { id: "1", level: "Other", attempted: true, readable: true, marks: score, max: 100, reason: "" },
+        ] } });
+      vi.setSystemTime(new Date("2026-11-02T05:05:00Z"));
+      const count = () => afterPaperCounted(db, row.id, subject, "ai");
+      expect((await count()).outcome).toBe(outcome);
+      if (outcome === "held") await count();
+      expect((await rowsOf(row.id)).find(b => b.kind === "mock")?.status).toBe(outcome === "rejected" ? "cancelled" : "confirmed");
+      expect((await jobsOf(row.id)).some(j => j.payload.workflowStage === "rejected")).toBe(outcome === "rejected");
+      const checks = await paperChecks(db, new Date());
+      expect(checks).toHaveLength(outcome === "held" ? 1 : 0);
+      if (outcome !== "held") return;
+      const token = checks[0].path!.split("/").at(-1)!;
+      const view = await paperCheckView(token, db);
+      expect(view).toMatchObject({ open: true, head: "Tito", overrideFrom: 65, passMark: 70 });
+      const override = score === 65 ? "The writing shows sound reasoning and accuracy." : undefined;
+      const decision = await submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "1": score }, comment: "Reviewed.", override }, db);
+      expect(decision.outcome).toBe(override ? "passed" : "rejected");
+      if (override) {
+        // A replacement scan reuses the result ID. The old override must not reject or pass the new paper.
+        await db.update(s.hiringPaperResults).set({ updatedAt: new Date(Date.now() + 1000) }).where(eq(s.hiringPaperResults.id, view.id));
+        expect((await count()).outcome).toBe("held");
+        expect(await paperChecks(db, new Date())).toMatchObject([{ resultId: view.id, done: null }]);
+      }
     });
     it("a fail below the pass mark gets the rejection email at once, and a pass tells the recruitment group (Kevin, 1 Dec 2026)", async () => {
       await setVisit({ recruitmentLineGroupId: "C" + "1".repeat(32), paperPassRules: [{ subject: "Mathematics", level: "Key Stage 3", percent: 80 }, { subject: "Mathematics", level: "IGCSE / GCSE", percent: 80 }] });

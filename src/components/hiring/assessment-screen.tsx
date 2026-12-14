@@ -323,7 +323,7 @@ export function PaperSheetView({ paper, taken = [], config, command, reload, bus
                 <>{previousCheck && "Previous check. "}{checkWords(check)}.{!previousCheck && (check.done.passed ? " The candidate goes on to mock teaching." : " The rejection email was queued.")}</>
               ) : (
                 <>
-                  {check.headLabel ? `With ${nick(check.headLabel)}${check.line ? " in LINE" : ". No LINE group is set up, so send the link yourself"}` : "No head covers this subject"}. Mock stays booked.{" "}
+                  {check.headLabel ? `With ${nick(check.headLabel)}${check.line ? " in LINE" : " on the Heads screen"}` : "No head covers this subject"}. Mock stays booked.{" "}
                   {check.path && <a className={css.inlineLink} href={check.path} target="_blank" rel="noopener noreferrer">View re-check status</a>}
                 </>
               )}
