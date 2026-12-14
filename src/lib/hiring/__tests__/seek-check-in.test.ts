@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, errors, type Browser, type Page } from "playwright-core";
 import { closeSeekCheckIn, importSeek } from "../../../../scripts/hiring-seek";
 
 // A copy of SEEK's survey: a modal over the list that hides the list from role queries, with an X that removes it.
@@ -103,6 +103,28 @@ it("scans SEEK when a deferred page asset never finishes", { timeout: 15000 }, a
     const result = await importSeek("", "example", new Set(["example"]), vi.fn(), observe, vi.fn());
     expect(result.scanned).toBe(1);
     expect(observe).toHaveBeenCalledWith("example", "Inbox", false);
+  } finally {
+    launch.mockRestore();
+  }
+});
+
+it("recounts SEEK once after a page timeout without counting earlier cards twice", { timeout: 30000 }, async ({ skip }) => {
+  if (!browser) skip();
+  const context = await browser!.newContext();
+  const first = await context.newPage();
+  const statuses = ["Inbox", "Prescreen", "Shortlist", "Interview", "Offer", "Accept", "Not Suitable"];
+  await context.route("https://th.employer.seek.com/**", route => route.fulfill({
+    contentType: "text/html",
+    body: statuses.map((status, i) => `<button>${status} ${i ? 0 : 1} applications</button>`).join("")
+      + '<div data-testid="job-application-card"><input id="checkbox-example"></div>'
+      + (route.request().frame().page() === first ? '<a href="?page=2">Next</a>' : ""),
+  }));
+  vi.spyOn(first, "waitForFunction").mockRejectedValueOnce(new errors.TimeoutError("SEEK page timeout"));
+  const launch = vi.spyOn(chromium, "launchPersistentContext").mockResolvedValueOnce(context);
+  try {
+    const result = await importSeek("", "example", new Set(["example"]), vi.fn(), vi.fn(), vi.fn());
+    expect(result.folders[0]).toEqual({ status: "Inbox", count: 1, imported: 1 });
+    expect(first.isClosed()).toBe(true);
   } finally {
     launch.mockRestore();
   }

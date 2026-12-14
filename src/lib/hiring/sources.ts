@@ -264,6 +264,8 @@ export async function observeSeekState(
   contacted: boolean,
   db: Database,
 ) {
+  // An Inbox card without a SEEK email cannot change a known candidate or their invitations.
+  if (status === "Inbox" && !contacted) return;
   await withDatabaseTransaction(db, async (tx) => {
     const [candidate] = await tx
       .select()
