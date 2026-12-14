@@ -144,18 +144,17 @@ A person uploads one scanned PDF for each subject, up to 25 MB, on the row or in
 
 ### AI service
 
-`markingRoute` in `marking.ts` chooses the service for paper marking and the mock rubric. The Claude key wins when both keys are set.
+`markingRoute` in `marking.ts` chooses the service for paper marking and the mock rubric. When both keys are set, Hiring uses its own OpenRouter key. It never uses the shared OpenRouter key.
 
 | Key | Service | Model | Data kept by the service | Largest set of files | Spend limit |
 |---|---|---|---|---|---|
 | `ANTHROPIC_HIRING_API_KEY` | Claude API, direct (`claude.ts`) | `claude-opus-5-5`, fixed in code | Up to 30 days, not used for training. Kevin accepted this on 13 November 2026. | 22 MB (Claude takes 32 MB for one request, and the encoding adds a third) | The workspace limit in the Claude Console |
-| `OPENROUTER_HIRING_API_KEY` | OpenRouter | `HIRING_MARKING_MODEL`, default `openai/gpt-6.1-sol` | Nothing: zero data retention and `data_collection: deny` | 45 MB | The key's monthly limit in OpenRouter |
+| `OPENROUTER_HIRING_API_KEY` | OpenRouter | `HIRING_MARKING_MODEL`, default `openai/gpt-6.3-astra` with low reasoning effort | Nothing: zero data retention and `data_collection: deny` | 45 MB | The key's monthly limit in OpenRouter |
 
 - With no key, a run stops with "AI marking is not set up yet", and the upload stays.
 - The Claude route calculates the cost from the token counts and the price of `claude-opus-5-5` ($4 input, $20 output for each million tokens). OpenRouter reports its own cost.
 - A refusal or a cut-off answer from Claude is a failed run. A person retries. No second model is tried.
-- To go back to OpenRouter, remove `ANTHROPIC_HIRING_API_KEY` in Vercel and redeploy.
-- No live call has run on either route. The technical check in [Go-live for the revamp](#go-live-for-the-revamp) is the first one.
+- To use OpenRouter, set `OPENROUTER_HIRING_API_KEY` in Vercel Production and redeploy. Use the [technical check](#go-live-for-the-revamp) with a sample paper before marking a real scan.
 
 ### Mock rubric
 

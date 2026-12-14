@@ -70,9 +70,11 @@ describe("claudeSchema", () => {
 });
 
 describe("markingRoute", () => {
-  it("uses the Claude key when it is set, then the OpenRouter key, then nothing", () => {
-    expect(markingRoute({ ANTHROPIC_HIRING_API_KEY: " a ", OPENROUTER_HIRING_API_KEY: "o" })).toEqual({ apiKey: "a", model: "claude-opus-5-5", callModel: callClaude, maxMb: 22 });
+  it("prefers the dedicated OpenRouter key, then Claude, and ignores the shared key", () => {
+    expect(markingRoute({ ANTHROPIC_HIRING_API_KEY: "a", OPENROUTER_HIRING_API_KEY: " o " })).toEqual({ apiKey: "o", model: "openai/gpt-6.3-astra", callModel: callOpenRouter, maxMb: 45 });
+    expect(markingRoute({ ANTHROPIC_HIRING_API_KEY: " a ", OPENROUTER_HIRING_API_KEY: " " })).toEqual({ apiKey: "a", model: "claude-opus-5-5", callModel: callClaude, maxMb: 22 });
     expect(markingRoute({ OPENROUTER_HIRING_API_KEY: "o", HIRING_MARKING_MODEL: "x/y" })).toEqual({ apiKey: "o", model: "x/y", callModel: callOpenRouter, maxMb: 45 });
+    expect(markingRoute({ OPENROUTER_API_KEY: "shared" })).toBeNull();
     expect(markingRoute({})).toBeNull();
   });
 });
