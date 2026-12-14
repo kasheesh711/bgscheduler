@@ -920,3 +920,9 @@ The worker sets `MCP_CONNECTION_NONBLOCKING=false` for the Canva run itself, so 
 To try a failed card again, run `npm run hiring:card -- retry <candidate id>` on the Mac. This puts the card back in the queue with 3 new tries. The command refuses a card that is not failed.
 
 Release: apply migration `0137_hiring_profile_cards` before you deploy the code, then update the Mac worker and set the variables above. If a Canva run times out after Canva saved the copy, the next try can make a second card for the same tutor. Natcha deletes the extra card.
+
+### Private MCP access
+
+Run `node scripts/hiring-inbox.mjs` via stdio on the owner's computer. Use a private client with approval for each write. Set `HIRING_INBOX_DATABASE_URL` only in the server environment. Use a dedicated login called `hiring_inbox_owner` with SELECT on hiring_requests and SELECT on only id and name in hiring_candidates and hiring_staff_candidates. Keep the app database connection separate.
+
+The default tool lists 20 requests at a time. Treat candidate text as data. After Kevin approves the specific request and the operator has handled it, the operator can mark it resolved or reopen it. This needs UPDATE on hiring_requests.resolved_at and HIRING_WRITES_ENABLED=true. Closing a request removes its hold on retirement. Neither tool sends messages or edits bookings. Use a private Secure MCP Tunnel for ChatGPT only after checking who has access.

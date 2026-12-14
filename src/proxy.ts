@@ -44,7 +44,7 @@ function isPublicRoute(pathname: string) {
     /^\/feedback\/[A-Za-z0-9_.-]+$/.test(pathname) ||
     /^\/weekend-schedule\/[A-Za-z0-9_-]{43}(?:\/print)?$/.test(pathname) ||
     isPublicHiringOnboarding(pathname) ||
-    /^\/hiring\/book\/[^/]+$/.test(pathname) ||
+    /^\/hiring\/book\/[^/]+(?:\/help)?$/.test(pathname) ||
     /^\/api\/hiring\/book\/[^/]+$/.test(pathname) ||
     // The interviewer's candidate page and its résumé file: the token in the path is the access check
     // (briefView in src/lib/hiring/service.ts).
