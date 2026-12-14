@@ -11,7 +11,7 @@ import { canMove, STAFF_BOOKING_DAYS } from "./model";
 import { staffEventId } from "./service";
 import { staffSlots } from "./slots";
 
-const EXPIRED = "This booking link is invalid or has expired. Reply to the BeGifted email for a new link.";
+const EXPIRED = "This booking link is invalid or has expired. Use the contact link in your email for a new link.";
 const NO_READ = "Interview times cannot be shown at the moment. Please try again later.";
 
 /** A new link ends every older one: the token's expiry must be the one stored now. */
@@ -50,7 +50,7 @@ function linkState({ candidate, role }: Opened, now: Date) {
   if (!role.active || !runtimeWritesAllowed()) return { mode: null, notice: "Booking is temporarily paused. Please try again later." };
   if (candidate.stage === "invited") return { mode: "book" as const, notice: null };
   if (candidate.stage === "booked") return canMove(candidate, now) ? { mode: "move" as const, notice: null } : { mode: null, notice: null };
-  return { mode: null, notice: "This interview link is closed. Reply to the BeGifted email if you have a question." };
+  return { mode: null, notice: "This interview link is closed. Use the contact link in your email if you have a question." };
 }
 
 /** The public page's view of a staff interview link. */
@@ -106,7 +106,7 @@ export async function bookStaff(token: string, value: unknown, db: Database = ge
     if (state.mode === "book" && !input.move) return "ok" as const;
     if (state.mode === "move" && input.move) return "ok" as const;
     if (candidate.stage === "booked" && !input.move) throw new HiringError(409, "You already have a booked interview. Use Move this interview to change it.");
-    throw new HiringError(409, state.notice ?? "This interview can no longer move through the link. Reply to the BeGifted email for help.");
+    throw new HiringError(409, state.notice ?? "This interview can no longer move through the link. Use the contact link in your email for help.");
   };
   const first = await open(db, token, now);
   if (check(first) === "done") return first.candidate;
@@ -126,6 +126,7 @@ export async function bookStaff(token: string, value: unknown, db: Database = ge
       throw new HiringError(409, "That interview time is no longer available. Choose another time.");
     const [saved] = await tx.update(s.hiringStaffCandidates).set({
       stage: "booked",
+      attendanceConfirmedAt: null,
       interviewStart: new Date(slot.start),
       interviewEnd: new Date(slot.end),
       moved: !!input.move,

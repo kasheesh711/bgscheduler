@@ -1,3 +1,5 @@
+import { attendance, requestAttendance } from "../../attendance";
+import { configSchema } from "../../model";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { startTestDb, stopTestDb } from "@/tests/integration/db-helper";
@@ -46,7 +48,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   sendEmail.mockImplementation(async () => ({ id: "gmail-1" }));
   vi.mocked(createOutboundEmailSender).mockReturnValue({ sendEmail } as never);
-  await db.execute(sql`truncate hiring_staff_messages, hiring_staff_candidates cascade`);
+  await db.execute(sql`truncate hiring_staff_messages, hiring_staff_candidates, hiring_settings cascade`);
 });
 
 const role = async (jobId = "95977289") =>
@@ -200,6 +202,25 @@ describe("Ask to rebook and Record result", () => {
     const [done] = await db.select().from(s.hiringStaffCandidates).where(eq(s.hiringStaffCandidates.id, row.id));
     expect(done).toMatchObject({ stage: "not_selected", resultNote: "Kept on file" });
   });
+});
+
+it("sends a single day-before reminder for an onsite office interview and refuses the old time after a change", async () => {
+  const { row, token } = await invited("Amy", "amy@example.com");
+  await bookStaff(token, { start: TEN }, db, now);
+  const config = configSchema.parse({ enabled: true, deliveryEnabled: true });
+  await db.insert(s.hiringSettings).values({ id: "default", config, updatedBy: "test" });
+  await db.update(s.hiringStaffRoles).set({ mode: "onsite" }).where(eq(s.hiringStaffRoles.id, row.roleId));
+  try {
+    await requestAttendance(db, config, now);
+    await requestAttendance(db, config, now);
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+    const reminder = sent(1).text.match(/book\/([\w-]+)\/help/)![1];
+    expect((await attendance(db, reminder, true, now)).confirmed).toBe(true);
+    await db.update(s.hiringStaffCandidates).set({ interviewStart: new Date(THU), interviewEnd: new Date(THU_HALF) });
+    await expect(attendance(db, reminder, true, now)).rejects.toThrow();
+  } finally {
+    await db.update(s.hiringStaffRoles).set({ mode: "meet" }).where(eq(s.hiringStaffRoles.id, row.roleId));
+  }
 });
 
 describe("one-time import and one invite per person", () => {

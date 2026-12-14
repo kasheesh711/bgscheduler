@@ -974,6 +974,13 @@
       "when": 1795996800000,
       "tag": "0137_hiring_profile_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1797110400000,
+      "tag": "0139_hiring_requests",
+      "breakpoints": true
     }
   ]
 }

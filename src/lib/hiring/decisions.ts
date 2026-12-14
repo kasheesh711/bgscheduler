@@ -20,7 +20,7 @@ export function resultEmail(decision: Decision, name: string, subject: string | 
   if (decision === "hire")
     return {
       subject: "Your BeGifted tutor application: good news",
-      body: `Dear ${name},\n\nThank you for visiting BeGifted for your assessment. We are pleased to offer you ${what}.\n\nOur team will contact you soon with the next steps. If you have a question, reply to this email.\n\nBeGifted Education`,
+      body: `Dear ${name},\n\nThank you for visiting BeGifted for your assessment. We are pleased to offer you ${what}.\n\nOur team will contact you soon with the next steps. If you have a question, use the contact link below.\n\nBeGifted Education`,
     };
   return {
     subject: "Your BeGifted tutor application",

@@ -1,3 +1,4 @@
+import { INBOX_OWNER } from "@/lib/hiring/contact";
 import { z } from "zod";
 import { after, NextResponse } from "next/server";
 import { headKeyFor, requireHiringAdmin } from "@/lib/hiring/access";
@@ -197,6 +198,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ...data,
+        inboxAccess: actor === INBOX_OWNER,
         reviewAccess: finalReviewAccess(actor),
         viewerHead,
         finalReviewer,

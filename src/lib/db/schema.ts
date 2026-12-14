@@ -154,6 +154,7 @@ export const hiringStaffCandidates = pgTable("hiring_staff_candidates", {
   stage: text("stage").$type<"new" | "invited" | "booked" | "passed" | "not_selected" | "no_show" | "cancelled">().notNull().default("new"),
   invitedAt: timestamp("invited_at", { withTimezone: true }),
   linkExpiresAt: timestamp("link_expires_at", { withTimezone: true }),
+  attendanceConfirmedAt: timestamp("attendance_confirmed_at", { withTimezone: true }),
   interviewStart: timestamp("interview_start", { withTimezone: true }),
   interviewEnd: timestamp("interview_end", { withTimezone: true }),
   moved: boolean("moved").notNull().default(false),
@@ -173,7 +174,7 @@ export const hiringStaffMessages = pgTable("hiring_staff_messages", {
   id: uuid("id").primaryKey().defaultRandom(),
   key: text("key").notNull(),
   candidateId: uuid("candidate_id").notNull().references(() => hiringStaffCandidates.id),
-  kind: text("kind").$type<"invite" | "confirmed" | "moved" | "cancelled">().notNull(),
+  kind: text("kind").$type<"invite" | "confirmed" | "moved" | "cancelled" | "attendance">().notNull(),
   toEmail: text("to_email").notNull(),
   subject: text("subject").notNull(),
   status: text("status").$type<"pending" | "sending" | "sent" | "failed" | "uncertain">().notNull().default("pending"),
@@ -181,6 +182,18 @@ export const hiringStaffMessages = pgTable("hiring_staff_messages", {
   sentAt: timestamp("sent_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [uniqueIndex("hiring_staff_messages_key").on(t.key), index("hiring_staff_messages_candidate").on(t.candidateId)]);
+
+export const hiringRequests = pgTable("hiring_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  candidateId: uuid("candidate_id").references(() => hiringCandidates.id),
+  staffCandidateId: uuid("staff_candidate_id").references(() => hiringStaffCandidates.id),
+  topic: text("topic").notNull(),
+  message: text("message").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  alertStatus: text("alert_status").notNull().default("pending"),
+  alertAttemptAt: timestamp("alert_attempt_at", { withTimezone: true }),
+}, t => [index("hiring_requests_open").on(t.candidateId).where(sql`${t.resolvedAt} is null`)]);
 
 export const hiringBookings = pgTable(
   "hiring_bookings",

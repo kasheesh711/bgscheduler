@@ -1,3 +1,4 @@
+import { retireVisit } from "./retirement";
 import { z } from "zod";
 import { queueRecruitmentMock } from "./recruitment";
 import { PRESTIGE_RULES } from "./prestige";
@@ -14,6 +15,7 @@ import {
   baseConfigSchema,
   withSeekJobs,
   bookingSchema,
+  MOCK_TIMES,
   CALL_DAY_END,
   CALL_DAY_START,
   CALL_LINK_DAYS,
@@ -94,7 +96,7 @@ import { applicableSchedule, AttendanceError, weekSchema, type Week } from "@/li
 import { headOverride, paperChecks } from "./paper-check";
 import { checkRubric, sheetFor, RUBRIC_ITEMS, rubricNeedsCheck, rubricTotals, type MockRubric } from "./marking-sheet";
 import { formatInTimeZone } from "date-fns-tz";
-import { HIRING_LINE_URL, hiringEmail, mockPrep, TWO_DAY_STEPS, VISIT_BRING, VISIT_LENGTH, VISIT_STEPS } from "./email";
+import { hiringEmail, mockPrep, TWO_DAY_STEPS, VISIT_BRING, VISIT_LENGTH, VISIT_STEPS } from "./email";
 import { profileDegree, type KnownDegree } from "./profile-degree";
 import { listCandidate } from "./list-candidate";
 import { parseWeekHours } from "./week-hours";
@@ -394,7 +396,7 @@ export async function inviteToMock(
           { label: "Location", value: config.location },
         ],
         action: { label: "Book your session", url },
-        after: prep.paragraphs,
+        after: [MOCK_TIMES, ...prep.paragraphs],
         links: prep.links,
       }),
       workflowStage: candidate.paperWaiver ? "mock_invited" : "paper_passed",
@@ -537,6 +539,7 @@ export const preScreenEmail = (name: string, email: string, reminder: boolean, v
         action: { label: "Answer the questions and book", url: visitUrl },
         after: [
           "The link opens one page. First you answer the questions. One question asks which subject you want to be tested on.",
+          MOCK_TIMES,
           "Then you choose your two times on the same page: the test first, and the mock teaching on the same day or a later day.",
         ],
       })
@@ -581,10 +584,10 @@ export const visitInviteEmail = (input: { name: string; subject: string; url: st
     stepsHeading: "Your test and mock teaching",
     steps: TWO_DAY_STEPS,
     list: VISIT_BRING,
-    after: ["You book both times together: the test first, then the mock teaching on the same day or a later day.", ...mockPrep(input.subject).paragraphs],
+    after: [MOCK_TIMES, "You book both times together: the test first, then the mock teaching on the same day or a later day.", ...mockPrep(input.subject).paragraphs],
     links: mockPrep(input.subject).links,
   });
-const onLine = (text: string) => `${text} Contact BeGifted on LINE: ${HIRING_LINE_URL}`;
+const withHelp = (text: string) => `${text} Use the contact link in your email for help.`;
 const DAY = 86400000;
 const LIMIT_TEXT: Record<LimitName, string> = {
   perDay: "per day",
@@ -832,7 +835,7 @@ export async function approvedOffers(db: Database): Promise<OfferRow[] | null> {
   const [emails, bookings, forms, types, directTypes, pdfs] = await Promise.all([
     read("offer emails", db.select({ key: o.key, status: o.status, sentAt: o.sentAt }).from(o)
       .where(and(eq(o.kind, "email"), inArray(o.key, keys)))),
-    read("contract bookings", db.select({ candidateId: b.candidateId, startTime: b.startTime, endTime: b.endTime })
+    read("contract bookings", db.select({ candidateId: b.candidateId, evidence: b.evidence, startTime: b.startTime, endTime: b.endTime })
       .from(b).where(confirmedContractBooking(inArray(b.candidateId, candidates))).orderBy(asc(b.startTime))),
     read("onboarding dates", db.select({ candidateId: form.candidateId, decisionId: form.decisionId, submittedAt: form.submittedAt })
       .from(form).where(inArray(form.decisionId, decisionIds))),
@@ -881,7 +884,7 @@ export async function approvedOffers(db: Database): Promise<OfferRow[] | null> {
     return {
       candidateId, decisionId, outboxKey: key, name, subject: visitSubject ?? subjects[0] ?? null,
       emailStatus: email?.status ?? null, sentAt: email?.sentAt?.toISOString() ?? null, offerType,
-      booking: booking ? { start: booking.startTime.toISOString(), end: booking.endTime.toISOString() } : null,
+      booking: booking ? { start: booking.startTime.toISOString(), end: booking.endTime.toISOString(), ...(booking.evidence.attendanceConfirmedAt ? { attendanceConfirmed: true } : {}) } : null,
       uploadedAt: pdfs?.get(candidateId) ?? null,
       submittedAt: form?.candidateId === candidateId ? form.submittedAt.toISOString() : null,
       unknown: { email: emails === null, offerType: !offerType, booking: !bookings, pdf: !pdfs, form: !forms },
@@ -1463,7 +1466,7 @@ export async function bookInterview(
               { label: "Location", value: latest.config.location },
               ...(interviewer ? [{ label: "Interviewer", value: interviewer.canonicalKey }] : []),
             ],
-            after: ["For changes, message BeGifted on LINE."],
+            after: ["For changes, use the contact link below."],
           }),
         },
       });
@@ -1729,7 +1732,7 @@ type VisitLink = { id: string; exp: number; kind: "visit" | "paper-visit" | "two
 function visitToken(token: string, now: Date): VisitLink {
   const cap = readBookingToken(token, now);
   if (cap.kind !== "visit" && cap.kind !== "paper-visit" && cap.kind !== "two-day" && cap.kind !== "retest")
-    throw new HiringError(404, onLine("This booking link is no longer active."));
+    throw new HiringError(404, withHelp("This booking link is no longer active."));
   return { ...cap, kind: cap.kind };
 }
 const bookable = (config: HiringConfig, candidateId: string) =>
@@ -1807,7 +1810,7 @@ export async function answerPreScreen(token: string, value: unknown, db: Databas
     : "";
   await withDatabaseTransaction(db, async (tx) => {
     const [row] = await tx.select().from(s.hiringCandidates).where(eq(s.hiringCandidates.id, cap.id)).for("update");
-    if (!row) throw new HiringError(404, onLine("This booking link is no longer active."));
+    if (!row) throw new HiringError(404, withHelp("This booking link is no longer active."));
     // A second send, or a Google Form answer that came first: the page reloads and shows what is true now.
     if (!answersFirst(row, cap)) return;
     if (art && !file && !answers.portfolio) throw new HiringError(400, "Upload your Art & Design portfolio, or add a link to it.");
@@ -1852,7 +1855,7 @@ const retestOpen = (candidate: Candidate, cap: VisitLink) => cap.kind === "retes
 /** The choices of a live retest link. The second Reject clears inviteExpiresAt, so the link then ends. */
 async function liveRetestOptions(db: Database, candidate: Candidate, cap: VisitLink, config: HiringConfig) {
   const options = candidate.inviteExpiresAt?.getTime() === cap.exp * 1000 ? await retestOptions(db, candidate, config) : [];
-  if (!options.length) throw new HiringError(404, onLine("This booking link is no longer active."));
+  if (!options.length) throw new HiringError(404, withHelp("This booking link is no longer active."));
   return options;
 }
 
@@ -1864,7 +1867,7 @@ async function openVisit(db: Database, cap: VisitLink, config: HiringConfig, now
   if (retestOpen(candidate, cap)) {
     // The one way past a sent decision (Kevin, 30 Nov 2026).
     const options = await liveRetestOptions(db, candidate, cap, config);
-    if (!pick || !options.includes(pick)) throw new HiringError(409, onLine("Choose one subject from the list."));
+    if (!pick || !options.includes(pick)) throw new HiringError(409, withHelp("Choose one subject from the list."));
     return { candidate, subject: pick, rows, options };
   }
   if (linked && !candidate.preScreen) throw new HiringError(409, ANSWERS_FIRST);
@@ -1881,10 +1884,10 @@ async function openVisit(db: Database, cap: VisitLink, config: HiringConfig, now
     // Answer first: the page asks the questions before the times, and a booking is refused with the same words.
     if (!candidate.preScreen) throw new HiringError(409, ANSWERS_FIRST);
     subject ??= nextStepsSubject(candidate, config);
-    if (!subject) throw new HiringError(409, onLine("There are no open visit times at the moment. Please try again later."));
+    if (!subject) throw new HiringError(409, withHelp("There are no open visit times at the moment. Please try again later."));
     open = true;
   } else open = false;
-  if (!open) throw new HiringError(404, onLine("This booking link is no longer active."));
+  if (!open) throw new HiringError(404, withHelp("This booking link is no longer active."));
   return { candidate, subject: subject!, rows, options: [] as Subject[] };
 }
 
@@ -1909,9 +1912,9 @@ const movesLeftText = (left: number, thing: string, until: string) =>
   left > 0 ? `You can move ${thing} ${left === 1 ? "one more time" : `${left} times`}, up to 24 hours before ${until}.` : "This booking cannot move again through the link.";
 /** Why this booked visit cannot move, or null. `used` is `movesUsed`. */
 function moveRefusal(rows: VisitRow[], now: Date, used: number) {
-  if (used >= CANDIDATE_MOVES) return onLine("This visit has already moved twice.");
+  if (used >= CANDIDATE_MOVES) return withHelp("This visit has already moved twice.");
   if (examOf(rows)!.startTime.getTime() - now.getTime() < DAY)
-    return onLine("A visit cannot move within 24 hours of its start.");
+    return withHelp("A visit cannot move within 24 hours of its start.");
   return null;
 }
 
@@ -1998,7 +2001,7 @@ export async function visitView(token: string, db: Database = getDb(), now = new
   const twoDay = cap.kind === "two-day" || cap.kind === "retest";
   let notice: string | null = null;
   let live: LiveBusy | null = null;
-  if (!enabled) notice = onLine("Booking is temporarily paused.");
+  if (!enabled) notice = withHelp("Booking is temporarily paused.");
   else if (refusal) notice = refusal;
   else {
     try {
@@ -2012,11 +2015,11 @@ export async function visitView(token: string, db: Database = getDb(), now = new
         live = await liveForList(db, config, [subject], now);
         slots = await offeredSlots(db, config, subject, cap, rows, now, db, live ?? undefined);
       } else slots = await paperVisitSlots(db, config, subject, cap, rows, now);
-      if (!slots.length) notice = onLine("There are no open visit times at the moment. Please try again later.");
+      if (!slots.length) notice = withHelp("There are no open visit times at the moment. Please try again later.");
     } catch (error) {
       // A stale Wise snapshot. Anything else is not a state the candidate can act on.
       if (!(error instanceof HiringError)) throw error;
-      notice = onLine("Visit times cannot be shown at the moment. Please try again later.");
+      notice = withHelp("Visit times cannot be shown at the moment. Please try again later.");
     }
   }
   return {
@@ -2058,7 +2061,7 @@ export async function visitView(token: string, db: Database = getDb(), now = new
   };
 }
 
-const bangkok = (date: Date) =>
+export const bangkok = (date: Date) =>
   date.toLocaleString("en-GB", { timeZone: ZONE, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 const bangkokTime = (date: Date) =>
   date.toLocaleTimeString("en-GB", { timeZone: ZONE, hour: "2-digit", minute: "2-digit" });
@@ -2148,7 +2151,7 @@ export async function cancelMockAfterFail(db: Database, candidateId: string, sub
 type CallLink = { id: string; exp: number };
 function callToken(token: string, now: Date): CallLink {
   const cap = readBookingToken(token, now);
-  if (cap.kind !== "call") throw new HiringError(404, onLine("This booking link is no longer active."));
+  if (cap.kind !== "call") throw new HiringError(404, withHelp("This booking link is no longer active."));
   return cap;
 }
 const callRows = (db: Database, candidateId: string) =>
@@ -2190,12 +2193,12 @@ export async function missStartedCall(tx: Database, candidateId: string, now: Da
  */
 async function openCall(db: Database, cap: CallLink, config: HiringConfig) {
   const [entry] = await callQueue(db, config, cap.id);
-  if (!entry) throw new HiringError(404, onLine("This booking link is no longer active."));
+  if (!entry) throw new HiringError(404, withHelp("This booking link is no longer active."));
   return entry.subject;
 }
 function callMoveRefusal(call: CallRow, now: Date) {
-  if (call.rescheduleOf) return onLine("This R1 interview has already moved once.");
-  if (call.startTime <= now) return onLine("This R1 interview has started and cannot move.");
+  if (call.rescheduleOf) return withHelp("This R1 interview has already moved once.");
+  if (call.startTime <= now) return withHelp("This R1 interview has started and cannot move.");
   return null;
 }
 type HrBusyRead = { at: number; key: string; read: ReturnType<typeof readHrBusy> };
@@ -2255,10 +2258,10 @@ export async function callView(token: string, db: Database = getDb(), now = new 
   const enabled = bookable(config, cap.id);
   const rows = await callRows(db, cap.id);
   const own = rows.find((b) => b.endTime > now);
-  const refusal = own ? callMoveRefusal(own, now) : passedCall(rows, now) ? onLine(CALL_PASSED) : null;
+  const refusal = own ? callMoveRefusal(own, now) : passedCall(rows, now) ? withHelp(CALL_PASSED) : null;
   let slots: ReturnType<typeof callSlots> = [];
   let notice: string | null = null;
-  if (!enabled) notice = onLine("Booking is temporarily paused.");
+  if (!enabled) notice = withHelp("Booking is temporarily paused.");
   else if (refusal) notice = refusal;
   else {
     try {
@@ -2266,11 +2269,11 @@ export async function callView(token: string, db: Database = getDb(), now = new 
       slots = r1Slots(dates, [...busy, ...(await otherCalls(db, cap.id, now))], now).filter(
         (slot) => new Date(slot.start).getTime() < cap.exp * 1000 && slot.start !== own?.startTime.toISOString(),
       );
-      if (!slots.length) notice = onLine("There are no open R1 interview times at the moment. Please try again later.");
+      if (!slots.length) notice = withHelp("There are no open R1 interview times at the moment. Please try again later.");
     } catch (error) {
       // The calendar could not be read. A time that cannot be proved free is not shown.
       if (!(error instanceof HiringError)) throw error;
-      notice = onLine("R1 interview times cannot be shown at the moment. Please try again later.");
+      notice = withHelp("R1 interview times cannot be shown at the moment. Please try again later.");
     }
   }
   // The stored phone number is never returned: the link is the only check, and a link can be forwarded.
@@ -2306,7 +2309,7 @@ export async function bookCall(token: string, value: unknown, db: Database = get
   }
   const refuseChange = (own: CallRow | undefined, rows: CallRow[]) => {
     if (!own) {
-      if (passedCall(rows, now)) throw new HiringError(409, onLine(CALL_PASSED));
+      if (passedCall(rows, now)) throw new HiringError(409, withHelp(CALL_PASSED));
       return;
     }
     if (!input.move) throw new HiringError(409, "You already have a booked R1 interview. Use Move this R1 interview to change it.");
@@ -2317,7 +2320,7 @@ export async function bookCall(token: string, value: unknown, db: Database = get
   // One live read of HR's calendar, just before the transaction: a Google call inside it would hold HR's lock for seconds.
   const calendar = await hrBusy(db, config, now, true).catch((error) => {
     if (!(error instanceof HiringError)) throw error;
-    throw new HiringError(503, onLine("R1 interview times cannot be checked at the moment. Please try again later."));
+    throw new HiringError(503, withHelp("R1 interview times cannot be checked at the moment. Please try again later."));
   });
   return withDatabaseTransaction(db, async (tx) => {
     await tx.execute(sql`select id from hiring_candidates where id=${cap.id} for update`);
@@ -2381,7 +2384,7 @@ export async function bookCall(token: string, value: unknown, db: Database = get
             after: [
               own ? "This interview cannot move again through the link." : "You can move this interview once, before it starts.",
               "Please join from a quiet place, with your camera and microphone on.",
-              "For other changes, message BeGifted on LINE.",
+              "For other changes, use the contact link below.",
             ],
           }),
         },
@@ -2501,7 +2504,7 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
   };
   await refuseChange(db, open.rows);
   if (input.subject !== open.subject)
-    throw new HiringError(409, onLine("This visit is for another subject."));
+    throw new HiringError(409, withHelp("This visit is for another subject."));
   const unavailable = () => new HiringError(409, "That visit time is no longer available. Choose another time.");
   // The same live read as the list, so the head assigned here is the head the candidate's list was built on.
   const live = (await liveForList(db, config, [open.subject], now)) ?? undefined;
@@ -2536,7 +2539,7 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
     const { candidate, subject, rows } = await openVisit(tx, cap, latest.config, now, input.subject);
     if (same(rows)) return examOf(rows)!;
     const left = CANDIDATE_MOVES - (rows.length ? (await refuseChange(tx, rows)) + 1 : 0);
-    if (input.subject !== subject) throw new HiringError(409, onLine("This visit is for another subject."));
+    if (input.subject !== subject) throw new HiringError(409, withHelp("This visit is for another subject."));
     const fresh = await pick(tx, latest.config, subject, rows, new Date());
     // Only this head's lock is held, and the live read was for this head.
     if (!fresh || fresh.interviewerKey !== slot.interviewerKey) throw unavailable();
@@ -2545,7 +2548,7 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
       .select()
       .from(s.progressLineGroups)
       .where(and(eq(s.progressLineGroups.canonicalKey, fresh.interviewerKey), eq(s.progressLineGroups.enabled, true)));
-    if (!head || !group) throw new HiringError(409, onLine("Interviewer notifications are not configured."));
+    if (!head || !group) throw new HiringError(409, withHelp("Interviewer notifications are not configured."));
     const oldMock = rows.find((b) => b.kind === "mock");
     if (rows.length) await endVisit(tx, rows, "cancelled", now, false);
     const visitId = randomUUID();
@@ -2619,7 +2622,7 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
             list: VISIT_BRING,
             after: [
               movesLeftText(left, twoDay ? "your times" : "this visit", twoDay ? "the test starts" : "it starts"),
-              "For other changes, message BeGifted on LINE.",
+              "For other changes, use the contact link below.",
               ...mockPrep(subject).paragraphs,
             ],
             links: mockPrep(subject).links,
@@ -2862,7 +2865,7 @@ export async function moveVisitByStaff(
               { label: "Location", value: latest.config.location },
             ],
             ...(link ? { action: { label: "Move your times", url: link } } : {}),
-            after: ["If you cannot come at these times, message BeGifted on LINE."],
+            after: ["If you cannot come at these times, use the contact link below."],
           }),
         },
       });
@@ -3081,7 +3084,7 @@ export async function reviewCandidate(
         await enqueue(tx, { key: messageKey, candidateId: id, kind: "email", payload: {
           to: c.email, notice: "cancelled", closeLoop: true, ...hiringEmail({
             name: c.name, title: "Your visit has been cancelled", subject: "BeGifted visit cancellation",
-            preheader: "Your cancelled appointments", paragraphs: ["We have cancelled the appointments below. Reply to this email if you would like to book another visit."],
+            preheader: "Your cancelled appointments", paragraphs: ["We have cancelled the appointments below. To request another visit, use the contact link below."],
             details: visit.map(b => ({ label: b.kind === "mock" ? "Mock teaching" : "Paper assessment", value: bangkok(b.startTime) + " (Bangkok)" })),
           }),
         } });
@@ -3337,6 +3340,7 @@ export async function reviewCandidate(
       reason: input.reason,
       ...detail,
     });
+    if (input.action === "mark_no_show" && config.enabled && runtimeWritesAllowed()) await retireVisit(tx, id, now);
     return messageKey;
   });
 }
@@ -3398,7 +3402,7 @@ export async function contractView(token: string, db: Database = getDb(), now = 
     kind: "contract" as const, location: config.location, minutes: CONTRACT_MINUTES, enabled, slots,
     call: booking ? { start: booking.startTime.toISOString(), end: booking.endTime.toISOString() } : null,
     canMove: false,
-    notice: booking || slots.length ? null : onLine("No contract signing times are available now. Please try again later."),
+    notice: booking || slots.length ? null : withHelp("No contract signing times are available now. Please try again later."),
   };
 }
 

@@ -1,3 +1,6 @@
+import { requestAttendance } from "@/lib/hiring/attendance";
+import { deliverRequestAlerts } from "@/lib/hiring/contact";
+import { retireInactive } from "@/lib/hiring/retirement";
 import { NextResponse, type NextRequest } from "next/server";
 import { getDb } from "@/lib/db";
 import { withCronInvocationAudit } from "@/lib/data-health/cron-audit";
@@ -34,9 +37,18 @@ export async function GET(request: NextRequest) {
             .catch(() => { console.error("Experts alert processing failed"); })
           : undefined;
         const { config } = await settings(db);
+        const ready = await requestAttendance(db, config).catch(error => {
+          console.error("Hiring reminder processing failed", error instanceof Error ? error.name : "UnknownError");
+          return false;
+        });
         const sent = await deliverOutbox(db, config, 20, true);
         const recruitmentSent = await deliverRecruitment(db);
         await expertsDelivery;
+        if (config.enabled) {
+          await deliverRequestAlerts(db);
+          await retireInactive(db);
+        }
+        if (ready === false) throw new HiringError(503, "Hiring reminders need review.");
         return NextResponse.json({ sent, recruitmentSent });
       } catch (error) {
         return hiringError(error);

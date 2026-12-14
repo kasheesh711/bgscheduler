@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpen, Check, CircleCheck, FileSignature, Info, MapPin, Video } from "lucide-react";
-import { PRE_SCREEN_URL, mockCanFollow, phoneSchema, type Subject, type Slot } from "@/lib/hiring/model";
+import { MOCK_TIMES, PRE_SCREEN_URL, mockCanFollow, phoneSchema, type Subject, type Slot } from "@/lib/hiring/model";
 import type { bookingView, callView, contractView, visitView } from "@/lib/hiring/service";
 import type { staffView } from "@/lib/hiring/staff/booking";
 import { PreScreenQuestions } from "./questions";
@@ -13,12 +13,11 @@ import paperCheck from "./paper-check.module.css";
 type View = Awaited<ReturnType<typeof bookingView>>;
 type VisitView = Awaited<ReturnType<typeof visitView>>;
 type CallView = Awaited<ReturnType<typeof callView> | ReturnType<typeof contractView> | ReturnType<typeof staffView>>;
-const LINE_URL = "https://line.me/R/ti/p/@699fovgg";
 /** A refusal the server explained; its words are shown as they are. */
 export class ApiError extends Error {}
-/** Network failures, non-JSON replies and empty refusals get one plain sentence with the LINE way out (Opus r30). */
+/** Network failures, non-JSON replies and empty refusals get one plain sentence. */
 export const failure = (e: unknown, what: string) =>
-  e instanceof ApiError && e.message ? e.message : `${what} Try again. Contact BeGifted on LINE: ${LINE_URL}`;
+  e instanceof ApiError && e.message ? e.message : `${what} Try again.`;
 const ZONE = { timeZone: "Asia/Bangkok" } as const;
 const time = (value: string) =>
   new Date(value).toLocaleTimeString("en-GB", { ...ZONE, hour: "2-digit", minute: "2-digit" });
@@ -26,44 +25,20 @@ const day = (value: string) =>
   new Date(value).toLocaleDateString("en-GB", { ...ZONE, weekday: "long", day: "numeric", month: "long" });
 const part = (value: string | Date, options: Intl.DateTimeFormatOptions) =>
   new Date(value).toLocaleDateString("en-GB", { ...ZONE, ...options });
-const Help = () => (
-  <p className={c.help}>
-    <span className={cs.nowrap}>
-      <a href={LINE_URL} rel="noreferrer">
-        Contact BeGifted on LINE
-      </a>
-      .
-    </span>
-  </p>
+const Help = ({ token }: { token: string }) => (
+  <p className={c.help}><a href={`/hiring/book/${token}/help`}>Contact the hiring team</a></p>
 );
 
-/** Server text is plain text. Only the known LINE address becomes a link, so no HTML comes through. */
+function MockTimes({ token }: { token: string }) {
+  return <div className={c.notice}>
+    <Info aria-hidden />
+    <p>{MOCK_TIMES} <a href={`/hiring/book/${token}/help?topic=mock`}>None of these times work</a></p>
+  </div>;
+}
+
 function Linked({ text }: { text: string }) {
-  // "Contact BeGifted on LINE: <address>" reads better as one link with those words (Fable r1).
-  if(text.endsWith(PRE_SCREEN_URL)) return <>{text.slice(0,-PRE_SCREEN_URL.length)}<a href={PRE_SCREEN_URL}>Open questionnaire</a></>;
-  const named = "Contact BeGifted on LINE: " + LINE_URL;
-  const i = text.indexOf(named);
-  if (i >= 0)
-    return (
-      <>
-        {text.slice(0, i)}
-        <a href={LINE_URL} rel="noreferrer">
-          Contact BeGifted on LINE
-        </a>
-        {text.slice(i + named.length) || "."}
-      </>
-    );
-  const at = text.indexOf(LINE_URL);
-  if (at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <a href={LINE_URL} rel="noreferrer">
-        {LINE_URL}
-      </a>
-      {text.slice(at + LINE_URL.length)}
-    </>
-  );
+  if (text.endsWith(PRE_SCREEN_URL)) return <>{text.slice(0, -PRE_SCREEN_URL.length)}<a href={PRE_SCREEN_URL}>Open questionnaire</a></>;
+  return <>{text}</>;
 }
 
 export function VisitNotice({ text }: { text: string }) {
@@ -628,7 +603,7 @@ export function VisitBooking({
   }
   // The server sends a notice for an empty list. The fallback keeps the page from ever showing nothing.
   const notice =
-    view.notice ?? (view.slots.length ? null : `No test times are open at the moment. Contact BeGifted on LINE: ${LINE_URL}`);
+    view.notice ?? (view.slots.length ? null : `No test times are open at the moment.`);
   const showForm = (!view.visit || moving) && !notice;
   const keep = moving && (
     <button
@@ -646,7 +621,7 @@ export function VisitBooking({
     </button>
   );
   // A "Next steps" link before booking opens: the answers come first.
-  if (view.waiting === "subject" && pickSubject) return <RetestSubject view={view} pick={pickSubject} />;
+  if (view.waiting === "subject" && pickSubject) return <><RetestSubject view={view} pick={pickSubject} /><Help token={token} /></>;
   if (view.waiting)
     return (
       <>
@@ -665,6 +640,7 @@ export function VisitBooking({
             }
           />
         )}
+        <Help token={token} />
       </>
     );
   const short = (value: string) => part(value, { weekday: "short", day: "numeric", month: "short" });
@@ -788,6 +764,7 @@ export function VisitBooking({
                 {view.twoDay ? "Change one or both times. " : ""}Your current times stay booked until you confirm.
               </p>
             )}
+            {(view.twoDay || view.paired) && (!view.visit || moving) && <MockTimes token={token} />}
             {showForm && (
               <Picker
                 id="times-start"
@@ -859,19 +836,6 @@ export function VisitBooking({
                 )}
               />
             )}
-            {/* While a time is still missing: once both are chosen, nothing is blocked. */}
-            {/* While a time is missing: a way out when none works. Once both are chosen, the footer has the link (Sol r17). */}
-            {showForm && (!slot || (view.twoDay && !mock)) && (
-              <p className={c.help}>
-                {!slot ? "No time works? " : "No mock time works? "}
-                <span className={cs.nowrap}>
-                  <a href={LINE_URL} rel="noreferrer">
-                    Contact BeGifted on LINE
-                  </a>
-                  .
-                </span>
-              </p>
-            )}
           </>
         }
         side={
@@ -926,7 +890,7 @@ export function VisitBooking({
         }
       />
       {/* The footer link: when nothing is being chosen, or once every time is chosen (Sol r4–r5, r17). */}
-      {!notice && (!showForm || (!!slot && (!view.twoDay || !!mock))) && <Help />}
+      <Help token={token} />
     </>
   );
 }
@@ -983,7 +947,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
   }
   // The server sends a notice for an empty list. The fallback keeps the page from ever showing nothing.
   const notice =
-    view.notice ?? (view.call || view.slots.length ? null : `There are no open ${appointment} times at the moment. Contact BeGifted on LINE: ${LINE_URL}`);
+    view.notice ?? (view.call || view.slots.length ? null : `There are no open ${appointment} times at the moment.`);
   const showForm = (!view.call || moving) && !notice;
   const keep = moving && (
     <button
@@ -1034,7 +998,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
               </div>
             </div>
           </div>
-          {!view.canMove && !notice && <p className={c.note}>To change this time, contact BeGifted on LINE.</p>}
+          {!view.canMove && !notice && <p className={c.note}>To change this time, send a request below.</p>}
           {view.canMove && !moving && (
             <div className={c.move}>
               <p className={c.note}>You can move this {appointment} once, before it starts.</p>
@@ -1116,7 +1080,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
           />
         </>
       )}
-      {!notice && <Help />}
+      <Help token={token} />
     </>
   );
 }
@@ -1141,7 +1105,7 @@ export function BookingShell({
   bare = false,
   booked = false,
 }: {
-  kind?: "visit" | "mock" | "paper" | "brief" | "call" | "contract" | "staff" | "onboarding" | "paper-check" | "print";
+  kind?: "contact" | "visit" | "mock" | "paper" | "brief" | "call" | "contract" | "staff" | "onboarding" | "paper-check" | "print";
   children: ReactNode;
   bare?: boolean;
   /** Booked: the title says "Your …", not "Book your …". */
@@ -1162,8 +1126,8 @@ export function BookingShell({
         <div className={c.heroInner}>
           <p className={c.brand}>BeGifted Education</p>
           <h1 className={c.title}>
-            {kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
-            <em>{kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "contract" ? "contract signing" : kind === "staff" ? "interview" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
+            {kind === "contact" ? "Contact " : kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
+            <em>{kind === "contact" ? "the hiring team" : kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "contract" ? "contract signing" : kind === "staff" ? "interview" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
           </h1>
         </div>
       </header>}
@@ -1266,7 +1230,7 @@ export function HiringBooking({ token }: { token: string }) {
       {saved && <Saved>Your appointment is confirmed. The details are below. Your confirmation email and calendar invitation will follow.</Saved>}
       {!view ? (
         error ? (
-          !error.includes(LINE_URL) && <VisitNotice text="Contact BeGifted if you need a new booking link." />
+          <VisitNotice text="Use the contact link in your latest email if you need a new booking link." />
         ) : (
           <BookingLoading />
         )
@@ -1294,6 +1258,7 @@ export function HiringBooking({ token }: { token: string }) {
                 : "Allow two hours for each subject. Choose your subjects before you choose a time."}
             </p>
           </div>
+          {view.kind === "mock" && <MockTimes token={token} />}
           <fieldset className={c.step}>
             <legend className={c.stepHead}>
               <span className={c.stepTitle}>Subjects</span>
@@ -1390,7 +1355,7 @@ export function HiringBooking({ token }: { token: string }) {
               />
             </>
           )}
-          <Help />
+          <Help token={token} />
         </>
       )}
     </BookingShell>

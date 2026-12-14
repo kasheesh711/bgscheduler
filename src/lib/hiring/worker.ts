@@ -1,3 +1,5 @@
+import { candidateMail } from "./contact";
+import { localDate, shiftDate } from "./model";
 import {
   and,
   asc,
@@ -623,6 +625,8 @@ export async function deliverOutbox(
       const closing = job.kind === "calendar_cancel" || notice === "cancelled";
       if (
         (candidate.stage === "stopped" && !closing) ||
+        (job.payload.attendance && (!booking || booking.evidence.attendanceConfirmedAt ||
+          localDate(booking.startTime) !== shiftDate(localDate(now), 1) || job.payload.to !== candidate.email)) ||
         // A booking row has no stage of its own. A retried visit email must not reach someone already decided.
         (isDecided(candidate.stage) && !job.payload.workflowStage && !closing) ||
         (job.payload.workflowStage &&
@@ -661,6 +665,8 @@ export async function deliverOutbox(
             })
           : null;
         const fileNote = (value: string) => (forHr && !resume ? value.replaceAll(RESUME_ATTACHED, RESUME_NOT_ATTACHED) : value);
+        const content = payload.to === candidate.email
+          ? candidateMail(candidate.id, payload.text, html) : { text: fileNote(payload.text), html: fileNote(html) };
         submitted = true;
         receipt = await createOutboundEmailSender("primary", {
           strictOutcome: true,
@@ -669,8 +675,7 @@ export async function deliverOutbox(
           to: payload.to,
           cc: testOnly ? [] : payload.cc ?? ["people@begiftededucation.com"],
           subject: payload.subject,
-          text: fileNote(payload.text),
-          html: fileNote(html),
+          ...content,
           idempotencyKey: job.id,
           ...(resume ? { attachments: [resume] } : {}),
         });

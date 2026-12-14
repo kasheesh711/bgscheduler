@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Staff (non-tutor) hiring rules. Design: docs/superpowers/specs/2026-11-30-staff-hiring-design.md (Kevin, 30 Nov 2026). */
 export const STAFF_STAGES = ["new", "invited", "booked", "passed", "not_selected", "no_show", "cancelled"] as const;
 export type StaffStage = (typeof STAFF_STAGES)[number];
-export type StaffMessageKind = "invite" | "confirmed" | "moved" | "cancelled";
+export type StaffMessageKind = "invite" | "confirmed" | "moved" | "cancelled" | "attendance";
 export type StaffAction = "invite" | "newLink" | "rebook" | "cancel" | "result";
 
 export const STAFF_LINK_DAYS = 14;

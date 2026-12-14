@@ -1,3 +1,6 @@
+import { attendance, requestAttendance } from "../attendance";
+import { saveRequest, deliverRequestAlerts, INBOX_OWNER } from "../contact";
+import { retireInactive } from "../retirement";
 import { currentFunnel } from "../current-funnel";
 import {
   beforeAll,
@@ -13,7 +16,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { startTestDb, stopTestDb } from "@/tests/integration/db-helper";
 import { type Database } from "@/lib/db";
 import * as s from "@/lib/db/schema";
-import { configSchema, HiringError, type HiringConfig, type Slot } from "../model";
+import { configSchema, MOCK_REQUEST, HiringError, type HiringConfig, type Slot } from "../model";
 import { bookingToken, readBookingToken } from "../tokens";
 import { resumePath } from "../resume-files";
 import { submitOnboarding, onboardingView, linkOnboardingLine, updateOnboarding } from "../onboarding";
@@ -765,7 +768,7 @@ describe("hiring workflow persistence", () => {
     });
   });
   describe("one-visit booking", () => {
-    const LINE = "https://line.me/R/ti/p/@699fovgg";
+    const HELP = "contact link";
     const LINK = new Date("2026-11-30T00:00:00Z");
     // 11:00 Bangkok: a 10:00 exam puts the mock at 12:15, and no mock touches 12:00-13:00 (85fbf783, 25 Nov 2026).
     const EXAM = "2026-11-02T04:00:00.000Z";
@@ -1118,6 +1121,77 @@ describe("hiring workflow persistence", () => {
       expect(await rejection(two.row.id)).toBeUndefined();
       vi.setSystemTime(now);
     });
+    it("confirms one arrival only on the preceding Bangkok date and invalidates a cancelled link", async () => {
+      const row = await invited();
+      const paper = await bookVisit(link(row), choice(), db);
+      const morning = new Date("2026-11-01T02:00:00Z");
+      vi.setSystemTime(morning);
+      await requestAttendance(db, base);
+      await requestAttendance(db, base);
+      const reminders = (await jobsOf(row.id)).filter(j => j.payload.attendance);
+      expect(reminders).toHaveLength(1);
+      const token = String(reminders[0].payload.text).match(/book\/([\w-]+)\/help/)![1];
+      expect((await attendance(db, token)).confirmed).toBe(false);
+      await attendance(db, token, true);
+      await attendance(db, token, true);
+      expect((await rowsOf(row.id))[0].evidence.attendanceConfirmedAt).toBe(morning.toISOString());
+      expect((await db.select().from(s.hiringAudit)).filter(a => a.action === "attendance-confirmed")).toHaveLength(1);
+      await expect(attendance(db, token, true, new Date("2026-11-01T17:00:00Z"))).rejects.toThrow();
+      await click(row.id, "cancel_visit");
+      await expect(attendance(db, token, true)).rejects.toThrow();
+      expect((await rowsOf(row.id)).find(b => b.id === paper.id)?.status).toBe("cancelled");
+    });
+    it("takes weekday alternatives for the subject head without making a booking", async () => {
+      const row = await invited();
+      const propose = (date: string) => saveRequest(db, link(row), {
+        topic: MOCK_REQUEST, message: "", alternatives: [{ date, time: "14:30" }],
+      });
+      await expect(propose("2026-11-01")).rejects.toMatchObject({ status: 400 });
+      await propose("2026-11-02");
+      expect(await rowsOf(row.id)).toEqual([]);
+      const [request] = await db.select().from(s.hiringRequests);
+      expect(request.message).toContain("2026-11-02 at 14:30");
+      expect(request.candidateId).toBe(row.id);
+    });
+    it("keeps a private request out of shared records and holds retirement until resolved", async () => {
+      const row = await invited();
+      await bookVisit(link(row), choice(), db);
+      await deliverOutbox(db, base);
+      const mail = sendEmail.mock.calls[0][0];
+      const token = mail.text.match(/book\/([\w-]+)\/help/)![1];
+      expect(mail.html).toContain(token);
+      expect(mail.html + mail.text).not.toMatch(/LINE|line\.me|Kevin|kevhsh7/);
+      const request = { topic: "Reschedule", message: "Private details" };
+      await expect(saveRequest(db, bookingToken(row.id, "brief", LINK), request)).rejects.toThrow();
+      await saveRequest(db, token, request);
+      await saveRequest(db, token, request);
+      await deliverRequestAlerts(db);
+      await deliverRequestAlerts(db);
+      expect(sendEmail).toHaveBeenCalledTimes(2);
+      expect(sendEmail.mock.calls[1][0]).toMatchObject({ to: INBOX_OWNER, cc: [], text: expect.stringContaining("/hiring/inbox") });
+      expect(JSON.stringify(sendEmail.mock.calls[1][0])).not.toContain(request.message);
+      expect(JSON.stringify(await dashboard(db))).not.toContain(request.message);
+      const cutoff = new Date("2026-11-04T06:00:00Z");
+      await retireInactive(db, cutoff);
+      expect((await read(row.id)).stage).toBe("onsite_booked");
+      await db.update(s.hiringRequests).set({ resolvedAt: now });
+      await retireInactive(db, new Date(+cutoff - 1));
+      expect((await read(row.id)).stage).toBe("onsite_booked");
+      await retireInactive(db, cutoff);
+      expect((await read(row.id)).stage).toBe("stopped");
+      expect((await rowsOf(row.id))[0].status).toBe("confirmed");
+    });
+    it("keeps a future mock or a paper awaiting marking active after 48 hours", async () => {
+      const row = await invited();
+      const paper = await bookVisit(link(row), choice(), db);
+      const cutoff = new Date("2026-11-04T06:00:00Z");
+      await db.update(s.hiringBookings).set({ startTime: new Date("2026-11-06T06:00Z"), endTime: new Date("2026-11-06T07:00Z") }).where(eq(s.hiringBookings.kind, "mock"));
+      await retireInactive(db, cutoff);
+      expect((await read(row.id)).stage).toBe("onsite_booked");
+      await db.insert(s.hiringPaperResults).values({ candidateId: row.id, bookingId: paper.id, subject: "Mathematics", source: "ai", status: "marking" });
+      await retireInactive(db, new Date("2026-11-08T06:00Z"));
+      expect((await read(row.id)).stage).toBe("onsite_booked");
+    });
     it("sends one email holding both times", async () => {
       const row = await invited();
       await bookVisit(link(row), choice(), db);
@@ -1130,7 +1204,7 @@ describe("hiring workflow persistence", () => {
       expect(text).toContain("Mock teaching, if you pass:");
       expect(text).toContain("3. We grade your test");
       expect(text).toContain("What to bring:");
-      expect(text).toContain(LINE);
+      expect(text).not.toMatch(/LINE|line\.me/);
       // The confirmation repeats what to prepare, with the syllabus links.
       expect(text).toMatch(/prepare one lesson in \w+/);
       expect(text).toContain("https://www.cambridgeinternational.org/");
@@ -1616,7 +1690,7 @@ describe("hiring workflow persistence", () => {
       await bookVisit(link(row), choice(EXAM_TUE, { move: true }), db);
       expect((await rowsOf(row.id)).filter((b) => b.status === "confirmed")).toHaveLength(2);
     });
-    it("refuses a third move and a move inside 24 hours, with the LINE contact", async () => {
+    it("refuses a third move and a move inside 24 hours, with the contact link", async () => {
       const row = await invited();
       await bookVisit(link(row), choice(), db);
       await bookVisit(link(row), choice(EXAM_TUE, { move: true }), db);
@@ -1626,17 +1700,17 @@ describe("hiring workflow persistence", () => {
       const email = String((await jobsOf(row.id)).find((j) => j.key === `booking:${second.id}:email`)!.payload.text);
       expect(email).toContain("cannot move again");
       expect(email).not.toContain("Move your visit");
-      await expect(bookVisit(link(row), choice("2026-11-05T04:00:00.000Z", { move: true }), db)).rejects.toThrow(/already moved twice.*line\.me/);
+      await expect(bookVisit(link(row), choice("2026-11-05T04:00:00.000Z", { move: true }), db)).rejects.toThrow(/already moved twice.*contact link/);
       const view = await visitView(link(row), db);
       expect(view).toMatchObject({ canMove: false, movesLeft: 0 });
-      expect(view.notice).toContain(LINE);
+      expect(view.notice).toContain(HELP);
       expect(view.slots).toEqual([]);
 
       const late = await invited();
       await bookVisit(link(late), choice("2026-11-04T04:00:00.000Z"), db);
       // Tuesday 12:00 Bangkok: 23 hours before Wednesday's exam.
       vi.setSystemTime(new Date("2026-11-03T05:00:00Z"));
-      await expect(bookVisit(link(late), choice("2026-11-05T04:00:00.000Z", { move: true }), db)).rejects.toThrow(LINE);
+      await expect(bookVisit(link(late), choice("2026-11-05T04:00:00.000Z", { move: true }), db)).rejects.toThrow(HELP);
       expect((await visitView(link(late), db)).canMove).toBe(false);
       // At exactly 24 hours the move is still allowed.
       vi.setSystemTime(new Date("2026-11-03T04:00:00Z"));
@@ -1886,13 +1960,13 @@ describe("hiring workflow persistence", () => {
       await bookVisit(link(booked), choice("2026-11-06T04:00:00.000Z"), db);
       const unbooked = await invited({}, new Date("2026-10-24T00:00:00Z"));
       // Seven days after the send: the worker has not run, and the unbooked link is closed all the same.
-      await expect(visitView(link(unbooked), db)).rejects.toThrow(LINE);
-      await expect(bookVisit(link(unbooked), choice(EXAM_TUE), db)).rejects.toThrow(LINE);
+      await expect(visitView(link(unbooked), db)).rejects.toThrow(HELP);
+      await expect(bookVisit(link(unbooked), choice(EXAM_TUE), db)).rejects.toThrow(HELP);
       // Booked: open just before the start, closed at the start.
       vi.setSystemTime(new Date("2026-11-06T03:59:00Z"));
       expect((await visitView(link(booked), db)).visit).not.toBeNull();
       vi.setSystemTime(new Date("2026-11-06T04:00:00Z"));
-      await expect(visitView(link(booked), db)).rejects.toThrow(LINE);
+      await expect(visitView(link(booked), db)).rejects.toThrow(HELP);
     });
     it("offers only times inside the link's 30-day life, so a booked link outlives the wait to the visit", async () => {
       const short = new Date("2026-11-03T00:00:00Z");
@@ -1914,11 +1988,11 @@ describe("hiring workflow persistence", () => {
       const old = link(row);
       await bookVisit(old, choice(), db);
       await click(row.id, "cancel_visit");
-      await expect(visitView(old, db)).rejects.toThrow(LINE);
+      await expect(visitView(old, db)).rejects.toThrow(HELP);
       vi.setSystemTime(new Date(now.getTime() + 3600000));
       await click(row.id, "send_new_link");
-      await expect(visitView(old, db)).rejects.toThrow(LINE);
-      await expect(bookVisit(old, choice(), db)).rejects.toThrow(LINE);
+      await expect(visitView(old, db)).rejects.toThrow(HELP);
+      await expect(bookVisit(old, choice(), db)).rejects.toThrow(HELP);
       const fresh = await newestLink(row.id);
       expect(fresh).not.toBe(old);
       expect((await visitView(fresh, db)).subject).toBe("Mathematics");
@@ -2121,7 +2195,7 @@ describe("hiring workflow persistence", () => {
       await expect(click(other.id, "cancel_visit")).rejects.toThrow(/started/);
       await click(other.id, "mark_no_show", [], "Did not arrive at 11:00");
       expect((await rowsOf(other.id)).map((b) => b.status)).toEqual(["no_show", "no_show"]);
-      expect((await read(other.id)).stage).toBe("no_booking");
+      expect((await read(other.id)).stage).toBe("stopped");
       // Only the mock is still ahead, so only it loses its calendar event.
       const after = await jobsOf(other.id);
       expect(after.filter((j) => j.kind === "calendar_cancel")).toHaveLength(1);
@@ -2273,21 +2347,21 @@ describe("hiring workflow persistence", () => {
       expect(saved.stage).toBe("paper_passed");
       expect((await jobsOf(c.id)).some((j) => j.key.includes(":mock-invite:"))).toBe(true);
     });
-    it("shows a notice and the LINE contact when Wise is stale or no slot fits", async () => {
+    it("shows a notice and the contact link when Wise is stale or no slot fits", async () => {
       const row = await invited();
       vi.mocked(ensureIndex).mockResolvedValueOnce({ snapshotId: "x", syncedAt: new Date(now.getTime() - 86400000), tutorGroups: [] } as never);
       const stale = await visitView(link(row), db);
       expect(stale.slots).toEqual([]);
-      expect(stale.notice).toContain(LINE);
+      expect(stale.notice).toContain(HELP);
       expect(stale.notice).toMatch(/cannot be shown|try again/i);
       await setVisit({ interviewers: [{ ...peat, fallbackWeek: Array(7).fill(null) }] } as never);
       const empty = await visitView(link(row), db);
       expect(empty.slots).toEqual([]);
-      expect(empty.notice).toContain(LINE);
+      expect(empty.notice).toContain(HELP);
       await setVisit({ enabled: false });
       const paused = await visitView(link(row), db);
       expect([paused.enabled, paused.slots]).toEqual([false, []]);
-      expect(paused.notice).toContain(LINE);
+      expect(paused.notice).toContain(HELP);
       await expect(bookVisit(link(row), choice(), db)).rejects.toThrow(HiringError);
     });
     it("lets only one of two candidates take the last exam place, on separate connections", async () => {
