@@ -1,10 +1,15 @@
 // A technical check of the hiring marking route with a made-up handwritten paper. It proves the route reads a scan and
 // measures the cost. It is not an accuracy test. It uses no candidate data and writes nothing to a database.
-// Run: ANTHROPIC_HIRING_API_KEY=... npx tsx scripts/dev/check-hiring-marking.mts (or OPENROUTER_HIRING_API_KEY; the Claude key wins)
+// Run: npx tsx scripts/dev/check-hiring-marking.mts with OPENROUTER_HIRING_API_KEY set. It takes priority over ANTHROPIC_HIRING_API_KEY.
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
-import { callModelForCheck, markingRoute } from "../../src/lib/hiring/marking";
-import { checkPaperMarks, computeSheet, type PaperMarks } from "../../src/lib/hiring/marking-sheet";
+import { createRequire } from "node:module";
+import type { PaperMarks } from "../../src/lib/hiring/marking-sheet";
+
+// On Node 24, tsx loads the app's .ts files as CommonJS from this .mts script.
+const require = createRequire(import.meta.url);
+const { callModelForCheck, markingRoute } = require("../../src/lib/hiring/marking") as typeof import("../../src/lib/hiring/marking");
+const { checkPaperMarks, computeSheet } = require("../../src/lib/hiring/marking-sheet") as typeof import("../../src/lib/hiring/marking-sheet");
 
 const handwritten = (lines: string[]) =>
   sharp(
