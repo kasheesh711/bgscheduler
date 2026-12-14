@@ -23,7 +23,6 @@ import {
   type PreScreen,
   type Stage,
 } from "./model";
-import { queueRecruitmentForm } from "./recruitment";
 import { appInvited, callInviteSentAt, callQueue, formSentAt } from "./queue";
 import { RESUME_MAX_BYTES, sniffResume, storeResume, type ResumeFile } from "./resume-files";
 import { answerKey } from "./scoring";
@@ -40,7 +39,7 @@ const OLD_FLOW_STAGES: Stage[] = ["paper_invited", "paper_booked", "paper_passed
  * them. A separate mock can use an older stage name after an app-booked onsite paper.
  */
 export const isNewFlow = (candidate: { stage: Stage; visitSubject?: string | null }, appFormSent: boolean) =>
-  NEW_FLOW_STAGES.includes(candidate.stage) ||
+  candidate.stage === "mock_invited" || NEW_FLOW_STAGES.includes(candidate.stage) ||
   (!!candidate.visitSubject && OLD_FLOW_STAGES.includes(candidate.stage)) ||
   (appFormSent && !OLD_FLOW_STAGES.includes(candidate.stage));
 
@@ -265,6 +264,8 @@ export async function observeSeekState(
   contacted: boolean,
   db: Database,
 ) {
+  // An Inbox card without a SEEK email cannot change a known candidate or their invitations.
+  if (status === "Inbox" && !contacted) return;
   await withDatabaseTransaction(db, async (tx) => {
     const [candidate] = await tx
       .select()
@@ -510,8 +511,6 @@ export async function syncTracker(db: Database, config: HiringConfig) {
             revision: existing.revision + 1,
           })
           .where(eq(s.hiringCandidates.id, existing.id));
-        if ((answered || repairTimestamp) && sentAt && repliedAt && repliedAt >= sentAt)
-          await queueRecruitmentForm(tx, existing, repliedAt);
         // They answered, so an unsent form or reminder must not follow. An uncertain row may already have left: it stays counted.
         if (answered)
           await tx

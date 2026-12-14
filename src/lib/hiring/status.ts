@@ -2,6 +2,7 @@ import { parseISO } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { profileGate } from "./insights";
 import type { LimitName, QueueHold } from "./limits";
+import type { ListAssessment } from "./list-candidate";
 import { ZONE, type HiringConfig, type PreScreen, type Stage } from "./model";
 import { supportedVisitSubjects, topHiringSubject, visitSubject, type PreScreenAssessment } from "./scoring";
 
@@ -104,6 +105,8 @@ export type CandidateExtras = {
   visitFacts: [string, string][];
   /** In the onsite queue: the Queued filter shows it, and its pill stays Replied. */
   onsiteQueued: boolean;
+  /** A confirmed test or mock teaching still ahead: staff can change its time. */
+  visitAhead?: boolean;
 };
 
 type BookingRow = {
@@ -159,6 +162,7 @@ export function candidateExtras(
           // All rows of the visit, because a finished exam leaves `confirmed` but is still part of it.
           visitFacts: latest?.visitId ? visitFacts(bookings.filter((b) => b.visitId === latest.visitId)) : [],
           onsiteQueued: onsiteQueue.has(c.id),
+          visitAhead: confirmed.some((b) => b.candidateId === c.id && (b.kind === "paper" || b.kind === "mock") && new Date(b.startTime) > now),
         },
       ];
     }),
@@ -186,7 +190,7 @@ function limitText(hold: QueueHold, config: HiringConfig) {
 type HoldCandidate = Parameters<typeof profileGate>[0] & {
   stage: Stage;
   preScreen: PreScreen | null;
-  preScreenAssessment: Pick<PreScreenAssessment, "subjects"> | null;
+  preScreenAssessment: Pick<ListAssessment<PreScreenAssessment>, "subjects"> | null;
 };
 /**
  * Why a candidate has not been sent anything yet, from data the dashboard already has. `short` fits a table cell,

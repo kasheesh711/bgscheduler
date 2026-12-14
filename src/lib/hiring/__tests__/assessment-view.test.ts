@@ -127,24 +127,24 @@ describe("laneOf", () => {
     expect(laneOf(row({ started: false }), [], [], [], false, NOW)).toBe("upcoming");
     expect(laneOf(row(), [], [], [], true, NOW)).toBe("finished");
   });
-  it("still asks for the scan when only a tracker result exists, and asks an old-flow mock only for its rubric", () => {
+  it("still asks for the scan when only a tracker result exists, and leaves an old-flow mock rubric to Mock teaching", () => {
     expect(laneOf(row(), [result("done", "tracker")], [], [], false, NOW)).toBe("late_scan");
-    expect(laneOf(row({ kinds: ["mock"], mockAt: at("2026-11-03T03:00:00Z") }), [], [], [], false, NOW)).toBe("rubric");
+    expect(laneOf(row({ kinds: ["mock"], mockAt: at("2026-11-03T03:00:00Z") }), [], [], [], false, NOW)).toBe("waiting");
   });
   it("puts a result to check or a failed marking first, even before the visit", () => {
     expect(laneOf(row({ started: false }), [result("needs_check")], [], ["needs_check"], false, NOW)).toBe("check");
     expect(laneOf(row(), [result("failed")], [], ["failed"], false, NOW)).toBe("check");
     expect(laneOf(row(), [{ ...result("marking"), stuck: true }], [], ["marking"], false, NOW)).toBe("check");
   });
-  it("waits while a head checks or the AI marks, and sends a not-passed paper to a decision", () => {
+  it("waits while a head checks or the AI marks, and asks for the rejection of a not-passed paper", () => {
     expect(laneOf(row(), [result()], [], ["checking"], false, NOW)).toBe("waiting");
     expect(laneOf(row(), [result("marking")], [], ["marking"], false, NOW)).toBe("waiting");
-    expect(laneOf(row(), [result()], [], ["fail"], false, NOW)).toBe("decide");
+    expect(laneOf(row(), [result()], [], ["fail"], false, NOW)).toBe("reject");
   });
-  it("asks for the rubric after the mock, then offers the decision", () => {
+  it("leaves the rubric and the hire decision to other screens", () => {
     const after = row({ mockAt: at("2026-11-04T04:00:00Z") });
-    expect(laneOf(after, [result()], [], ["pass"], false, NOW)).toBe("rubric");
-    expect(laneOf(after, [result()], [result()], ["pass"], false, NOW)).toBe("decide");
+    expect(laneOf(after, [result()], [], ["pass"], false, NOW)).toBe("waiting");
+    expect(laneOf(after, [result()], [result()], ["pass"], false, NOW)).toBe("waiting");
     expect(laneOf(row({ mockAt: at("2026-11-06T04:00:00Z") }), [result()], [], ["pass"], false, NOW)).toBe("waiting");
   });
   it("never puts tracker history in the work list", () => {
@@ -153,11 +153,17 @@ describe("laneOf", () => {
 });
 
 describe("paperScore", () => {
-  const config = { paperPassRules: [{ subject: "Mathematics" as const, level: "IGCSE / GCSE" as const, percent: 80 }, { subject: "Mathematics" as const, level: "AS / A-Level" as const, percent: 80 }] };
+  // Physics: one passed level is a pass. Mathematics needs KS3 and IGCSE (marking-sheet tests).
+  const config = { paperPassRules: [{ subject: "Physics" as const, level: "IGCSE / GCSE" as const, percent: 80 }, { subject: "Physics" as const, level: "AS / A-Level" as const, percent: 80 }] };
   const q = (level: "IGCSE / GCSE" | "AS / A-Level", marks: number, max: number) => ({ id: level + marks, level, marks, max, reason: "", attempted: true, readable: true });
-  const paper = (questions: ReturnType<typeof q>[], status = "done") => ({ id: "p", subject: "Mathematics", status, marks: { questions }, history: null });
+  const paper = (questions: ReturnType<typeof q>[], status = "done") => ({ id: "p", subject: "Physics", status, marks: { questions }, history: null });
   it("names the best try against its pass mark when nothing passed, as the head's check does", () => {
     expect(paperScore(paper([q("IGCSE / GCSE", 37, 49), q("AS / A-Level", 12, 21)]), config)).toMatchObject({ verdict: "fail", percent: 75.5, passMark: 80, level: "IGCSE / GCSE", scored: 37, max: 49 });
+  });
+  it("shows a Mathematics fail on the failed required level, not the passed one", () => {
+    const maths = { paperPassRules: (["Key Stage 3", "IGCSE / GCSE"] as const).map((level) => ({ subject: "Mathematics" as const, level, percent: 80 })) };
+    const marks = { questions: [{ id: "a", level: "Key Stage 3" as const, marks: 19, max: 21, reason: "", attempted: true, readable: true }, { id: "b", level: "IGCSE / GCSE" as const, marks: 15, max: 49, reason: "", attempted: true, readable: true }] };
+    expect(paperScore({ id: "p", subject: "Mathematics", status: "done", marks, history: null }, maths)).toMatchObject({ verdict: "fail", percent: 30.6, passMark: 80, level: "IGCSE / GCSE" });
   });
   it("names the highest level passed", () => {
     expect(paperScore(paper([q("IGCSE / GCSE", 19, 20), q("AS / A-Level", 17, 20)]), config)).toMatchObject({ verdict: "pass", percent: 85, level: "AS / A-Level" });

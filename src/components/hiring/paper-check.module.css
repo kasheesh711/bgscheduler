@@ -1,183 +1,505 @@
-.questionList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 0.75rem;
+/* The head's paper check. One page that scrolls: the paper stays in view (above the marks on a phone, beside them on a
+   wide screen), the marks move, and the result line with Save marks stays at the bottom. Colours come from .page in
+   booking.module.css; the shell and the header line are the interviewer brief's (brief.module.css). */
+.page {
+  /* The height of the paper's own scroll area. */
+  --paper-h: clamp(180px, 36dvh, 400px);
 }
-.questions {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.question {
-  border: 1px solid var(--border, #e5e2dc);
-  border-radius: 0.75rem;
-  padding: 0.75rem;
-  display: grid;
-  gap: 0.4rem;
+/* A field that takes focus scrolls clear of the bar at the bottom. The page measures the bar (--bar-h). */
+main.page[data-brief] {
+  scroll-padding-block: 16px calc(var(--bar-h, 184px) + 12px);
 }
 
-.head {
+/* The header: the name, then the facts on one line. Smaller on a phone, so the paper starts sooner. */
+.top h1 {
+  font-size: 24px;
+}
+.top p {
+  font-size: 15px;
+}
+/* The facts: each one stays whole when the line breaks. Every fact but the first has its dot in its own left gap; the
+   row starts one gap to the left of the line, and the line cuts what is outside it, so a dot never starts or ends a line. */
+.top .facts {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow: hidden;
+}
+.facts > span {
   display: flex;
-  justify-content: space-between;
-  gap: 0.5rem;
-  align-items: baseline;
+  flex-wrap: wrap;
+  margin-left: -1em;
+}
+.facts > span > span {
+  position: relative;
+  max-width: 100%;
+  padding-left: 1em;
+}
+.dot {
+  position: absolute;
+  left: 0;
+  width: 1em;
+  text-align: center;
+  white-space: pre;
 }
 
-.label {
-  font-weight: 600;
-}
-
-.level,
-.max,
-.reason {
-  color: var(--muted-foreground, #6b6760);
-  font-size: 0.875rem;
-}
-
-.reason {
-  margin: 0;
-}
-
-.markRow {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.mark {
-  width: 6rem;
-  border-color: #948a73;
-  font-variant-numeric: tabular-nums;
-}
-
-.total {
-  margin: 0.75rem 0;
-  font-size: 1.05rem;
-}
-
-/* The paper and the marks. Stacked on a phone; side by side from 1024px, the paper fixed while the marks scroll. */
 .split {
   display: grid;
-  gap: 24px;
+  gap: 12px;
 }
 
 .paper {
   display: grid;
-  gap: 8px;
+  min-width: 0;
+  background: var(--paper);
+}
+.paperBox {
+  position: relative;
+  display: grid;
   min-width: 0;
 }
+.paperBox > div:last-child {
+  height: var(--paper-h);
+  margin: 0;
+}
+/* Only a phone has the small paper that opens large (below). */
+.readPaper,
+.backToMarks {
+  display: none;
+}
+.paperHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 44px;
+  padding-inline: 4px;
+}
+.title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.personal {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
+.fullPaper {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 44px;
+  font-size: 15px;
+}
 
-.marks {
+/* .split .marks: the panel's own padding differs by width; this one is the bar's to undo. */
+.split .marks {
+  --pad: 12px;
+  display: grid;
+  gap: 8px;
   min-width: 0;
+  padding: 12px var(--pad) 0;
+}
+/* "Your marks", with the one rule for a mark beside it. */
+.marksHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+.questionList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* One row for each question: its name and the mark with −½ and +½ on one line, at every width; then the maximum and
+   the level; then the AI's mark and reason. */
+.question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 8px 0 8px 10px;
+  border-top: 1px solid var(--line);
+  border-left: 3px solid transparent;
+}
+/* A mark the head changed from the AI's. */
+.question[data-changed] {
+  border-left-color: var(--accent);
+}
+.label {
+  font-weight: 600;
+}
+.level,
+.reason {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.markRow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.markRow .mark {
+  width: 64px;
+  min-height: 44px;
+  padding: 0 4px;
+  border-color: #948a73;
+  border-radius: 12px;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+}
+/* − and + do the browser arrows' work, at a size a thumb can hit. */
+.markRow .mark::-webkit-inner-spin-button,
+.markRow .mark::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+/* Focus is the dark ink. Red is for a mark that is not valid, and for nothing else. */
+.markRow .mark:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-color: var(--ink);
+}
+.markRow .mark[aria-invalid="true"] {
+  border-color: var(--err);
+  background: var(--err-soft);
+}
+.step {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #948a73;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  /* Two quick taps are two half marks, not a zoom. */
+  touch-action: manipulation;
+}
+.step:disabled {
+  border-color: var(--line);
+  color: #8b8676;
+  cursor: not-allowed;
+}
+.comment {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+
+/* The result line and Save marks: always in view, across the panel's full width. */
+.submit {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: grid;
+  gap: 6px;
+  margin: 0 calc(0px - var(--pad));
+  padding: 8px var(--pad) calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 16px 16px;
+  background: var(--card);
+  box-shadow: 0 -8px 16px -12px rgb(20 33 61 / 0.35);
+}
+.total {
+  display: grid;
+  margin: 0;
+}
+/* On a narrow phone the line breaks before an arrow, never inside a part. */
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.35em;
+  font-size: clamp(15px, 4.5vw, 17px);
+  font-variant-numeric: tabular-nums;
+}
+.flow > span {
+  white-space: nowrap;
+}
+.flow [data-result="pass"],
+.flow [data-result="override"] {
+  color: var(--ok);
+}
+.flow [data-result="fail"] {
+  color: var(--err);
+}
+.effect {
+  color: var(--muted);
+  font-size: 14px;
+}
+/* Pass anyway beside the save; the reason for it opens above both, across the bar. */
+.saveRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 12px;
+}
+.saveRow > .why {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  gap: 4px;
+}
+.saveRow > button:first-child {
+  grid-column: 1 / -1;
+}
+/* A save that sends the rejection email, in the reject colour. */
+.submit .saveFail:not(:disabled),
+.submit .saveFail:hover:not(:disabled) {
+  border-color: var(--err);
+  background: var(--err);
+}
+.kept {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.anyway {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+  min-height: 44px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.anyway input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--ink);
+}
+.fix {
+  margin: 0;
+  color: var(--err);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* After a save, or when the check is done: a compact receipt, not a block as tall as the window. */
+.receipt {
+  align-self: start;
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  max-width: 560px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--ok);
+  border-radius: 12px;
+  background: var(--card);
+}
+/* The closed check's one line is as tall as its words, not as the window. */
+.closed {
+  align-self: start;
+}
+.receipt[data-result="fail"] {
+  border-left-color: var(--err);
+}
+.receipt:focus {
+  outline: 2px solid color-mix(in oklch, var(--ink) 30%, transparent);
+  outline-offset: 2px;
+}
+.receipt p {
+  margin: 0;
+}
+.receipt .receiptHead {
+  font-size: 18px;
+  font-weight: 600;
+}
+/* The one next step after a save, as a button. The page's "← My hiring list" link above would be the same link twice. */
+.receipt .receiptBack {
+  justify-self: start;
+  width: auto;
+  min-height: 48px;
+  margin-top: 6px;
+}
+[data-bare] .receiptBack {
+  display: none;
+}
+main.page:has(.receipt) a[href="/hiring?view=heads"]:not(.receiptBack) {
+  display: none;
+}
+
+/* A short phone (320 x 568): a shorter paper and a shorter bar, so the paper, a question and the save share the screen. */
+@media (max-width: 699px) and (min-height: 480px) and (max-height: 639px) {
+  .page {
+    --paper-h: clamp(120px, 26dvh, 170px);
+  }
+  .submit {
+    gap: 4px;
+    padding-top: 6px;
+  }
+  .submit button {
+    min-height: 44px;
+  }
+}
+
+/* A phone tall enough for both: the paper stays under the top edge while the marks scroll below it. Under 480 high
+   (a phone on its side) nothing is pinned at the top. */
+@media (max-width: 699px) and (min-height: 480px) {
+  .paper {
+    position: sticky;
+    top: 0;
+    /* Over the "My hiring list" link, which is back at the top of the page. */
+    z-index: 6;
+    padding-bottom: 8px;
+  }
+  main.page[data-brief] {
+    scroll-padding-top: calc(var(--paper-h) + 64px);
+  }
+  /* The small paper is one button: a swipe on it moves the page, a tap opens the paper large. */
+  .readPaper {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 10px;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    cursor: zoom-in;
+  }
+  .readPaper span {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 999px;
+    background: var(--ink);
+    color: #fff;
+    font-size: 16px;
+    font-weight: 600;
+    box-shadow: 0 6px 14px -6px rgb(20 33 61 / 0.6);
+  }
+  /* No paper drawn (the file failed): nothing to open. */
+  .paperBox:not(:has(> div)) .readPaper {
+    display: none;
+  }
+  /* The paper open large: it fills the screen down to the result bar, which stays in reach. "Back to marks" closes it. */
+  .split[data-reading] {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 0;
+    background: var(--paper);
+  }
+  .split[data-reading] .paper {
+    position: static;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+    padding: 0;
+  }
+  /* The top bar: Back to marks, the full-paper link, and the personal-data note under them. */
+  .split[data-reading] .paperHead {
+    flex-wrap: wrap;
+    padding: 6px 12px 4px;
+  }
+  .split[data-reading] .paperHead > div {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .split[data-reading] .title {
+    display: none;
+  }
+  .split[data-reading] .backToMarks {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 1px solid var(--ink);
+    border-radius: 999px;
+    background: var(--ink);
+    color: #fff;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .split[data-reading] .paperBox {
+    min-height: 0;
+  }
+  .split[data-reading] .paperBox > div:last-child {
+    height: 100%;
+    border-radius: 0;
+    overscroll-behavior: contain;
+  }
+  .split[data-reading] .readPaper,
+  .split[data-reading] .marks > :not(.submit) {
+    display: none;
+  }
+  .split[data-reading] .marks {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .split[data-reading] .submit {
+    position: static;
+    margin: 0;
+    border-radius: 0;
+  }
+  /* Inside the head's Hiring screen the page has no colour of its own. */
+  [data-bare] .paper {
+    background: var(--card);
+  }
+  /* While the head writes why the candidate passes anyway, the bar is tall: the paper goes back to its place. */
+  .split:has(.anyway input:checked) .paper {
+    position: static;
+  }
 }
 
 /* 700: the check also opens beside the head's list in Hiring, in a pane 740–1,140px wide. */
 @media (min-width: 700px) {
+  .top h1 {
+    font-size: 28px;
+  }
+  .top p {
+    font-size: 16px;
+  }
   .split {
     grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
     align-items: start;
   }
-
+  .split .marks {
+    --pad: 16px;
+  }
   .paper {
     position: sticky;
-    top: 12px;
+    /* Under the "My hiring list" link. */
+    top: 44px;
   }
-
-  /* The page box of PdfPages: as tall as the window allows. */
-  .paper > div {
-    height: calc(100dvh - 80px);
+  /* From under the header to the bottom of the window. */
+  .paperBox > div:last-child {
+    height: calc(100dvh - 188px);
+    min-height: 240px;
   }
-}
-
-.submit {
-  position: sticky;
-  bottom: 0;
-  display: grid;
-  gap: 6px;
-  padding: 10px 0 12px;
-  background: var(--card, #fffdf8);
-  border-top: 1px solid var(--line, #e6decd);
-}
-
-/* A focused mark never hides under the sticky score and submit. */
-.mark {
-  scroll-margin-bottom: 200px;
-}
-
-/* A wide pane: the questions scroll in their own area and the score and Submit sit below it, never over a question. */
-@media (min-width: 700px) {
-  .questions {
-    max-height: calc(100dvh - 400px);
-    min-height: 200px;
-    overflow-y: auto;
-    padding-right: 4px;
-  }
-  .submit {
-    position: static;
-  }
-}
-.more {
-  justify-self: start;
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  margin: 0;
-  color: var(--muted, #5b6478);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-/* Inside the head's Hiring screen: the marks column fills the pane, the questions take the rest of it, and the score,
-   Submit and "Your marks are final." always show below them. */
-@media (min-width: 700px) {
-  [data-bare] .marks {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
-    row-gap: 8px;
-    min-height: 0;
-    height: 100%;
-  }
-  /* The split takes the frame's height left under the facts, so the marks column ends at the bottom of the pane. */
-  [data-bare] .split {
-    flex: 1;
-    min-height: 0;
-    grid-template-rows: minmax(0, 1fr);
-  }
-  /* The paper fills its column and its pages scroll inside the box, so a long paper never moves the marks. */
+  /* Inside the head's Hiring screen there is no link above the header. */
   [data-bare] .paper {
-    position: static;
-    align-self: stretch;
-    grid-template-rows: auto minmax(0, 1fr);
-    min-height: 0;
-    overflow: hidden;
+    top: 8px;
+    background: none;
   }
-  [data-bare] .paper > div {
-    height: auto;
-    min-height: 0;
-  }
-  [data-bare] .questions {
-    max-height: none;
-    min-height: 0;
+  [data-bare] .paperBox > div:last-child {
+    height: calc(100dvh - 128px);
   }
 }
-
-.paperHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.fullPaper { display: inline-flex; align-items: center; min-height: 44px; font-family: var(--sans, inherit); font-size: 15px; font-weight: 600; }
-/* In the head's pane the mark sits to the right of its question, so each card is shorter and more questions fit (Sol review, round 11). */
-[data-bare] .questions { container-type: inline-size; }
-@container (min-width: 320px) {
-  .questionList { gap: 8px; }
-  .question { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: center; padding: 6px 10px; }
-  .question > .head, .question > .reason { grid-column: 1; }
-  .question > .head { justify-content: flex-start; }
-  .question > .markRow { grid-column: 2; grid-row: 1 / span 2; flex-direction: column; align-items: flex-end; gap: 0; }
-  .question .mark { width: 5rem; min-height: 44px; border-radius: 12px; }
-  .question .max { font-size: 12px; text-align: right; }
-}
-[data-bare] .total { margin: 4px 0; }

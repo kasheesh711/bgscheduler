@@ -9,6 +9,7 @@
 import { baseConfigSchema, type Subject } from "./model";
 import { OFFER_LETTERS, type OfferType } from "./offer-letters";
 import type { OfferRow } from "./offer-rows";
+import { listCandidate } from "./list-candidate";
 import { ITEM_MAX, RUBRIC_ITEMS, type MockRubric } from "./marking-sheet";
 
 export const DEMO_ID = "00000000-0000-4000-8000-00000000d001";
@@ -121,7 +122,7 @@ function person(now: Date, id: string, name: string, subject: Subject, patch: Re
     profileAssessment: assessment("Degree and subject match. Three years of IGCSE teaching.", subject),
     universityAssessment: { name: "Chulalongkorn University", country: "Thailand", fraction: 0.9, reason: "On the reference list", sources: [] },
     preScreen: null, preScreenHash: null, preScreenAssessment: null, preScreenRepliedAt: null, preScreenResubmitted: false, preScreenScore: null,
-    preScreenParts: null, preScreenOverride: null, paperPassedSubjects: [], paperPassedAt: null, paperRecordedBy: null, hasSourceText: true,
+    preScreenParts: null, preScreenOverride: null, paperWaiver: null, paperPassedSubjects: [], paperPassedAt: null, paperRecordedBy: null, hasSourceText: true,
     profileScore: 80, queueManual: false, callReview: null, callInvited: false, ...patch,
   };
 }
@@ -303,7 +304,7 @@ export function demoBrief(now = new Date()) {
   const mockStart = new Date(paperStart.getTime() + 2.25 * HOUR);
   return {
     decision: state.step > 5 ? ("hire" as const) : null,
-    name: NAME, subject: SUBJECT, gradedPaper: true,
+    name: NAME, subject: SUBJECT, gradedPaper: true, paperWaived: false,
     exam: `${day}, ${clock(paperStart)}–${clock(new Date(paperStart.getTime() + 2 * HOUR))}`,
     mock: `${day}, ${clock(mockStart)}–${clock(new Date(mockStart.getTime() + HOUR))}`,
     interviewer: HEAD, location: "BeGifted Education", answers: { ...answers, sourceRow: 0, submittedAt: "" }, resume: "pdf" as const,
@@ -369,10 +370,14 @@ export function demoFetch(input: string, init?: { method?: string; body?: unknow
   const mine = body.id === DEMO_ID || body.candidateId === DEMO_ID;
 
   if (path === "/api/hiring" && !post) {
+    // As the server: the one-candidate read has the evidence and notes, the list does not.
+    if (url.searchParams.get("record") === "1")
+      return json({ candidate: demoPayload().candidates.find((c) => c.id === url.searchParams.get("candidateId")) ?? null });
     if (url.searchParams.has("candidateId"))
       return json({ id: url.searchParams.get("candidateId"), profileText: "Demo profile text. The real tool shows the text that the system read from SEEK and the résumé." });
     if (url.searchParams.has("head")) return json({ error: NOT_IN_DEMO }, 503);
-    return json(demoPayload());
+    const payload = demoPayload();
+    return json({ ...payload, candidates: payload.candidates.map((c) => listCandidate(c as unknown as Parameters<typeof listCandidate>[0])) });
   }
   if (path === "/api/hiring") {
     const action = body.action;

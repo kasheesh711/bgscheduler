@@ -5,6 +5,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import { localDate, shiftDate, weekStart, ZONE, type HiringConfig } from "@/lib/hiring/model";
 import type { HeadBlock, HeadWeek } from "@/lib/hiring/head-schedule";
 import css from "./dashboard.module.css";
+import a from "./assessment.module.css";
 
 // The calendar runs 09:00 to 19:00 at 56 px an hour.
 const FIRST = 9 * 60;
@@ -56,7 +57,7 @@ export function HeadCalendar({ week, onOpen }: { week: HeadWeek; onOpen: (candid
           ))}
         </div>
       )}
-      <div className={css.calScroll}>
+      <div className={css.calScroll} role="region" aria-label="Monday to Friday, Bangkok time" tabIndex={0}>
         <div className={css.cal}>
           <div />
           {week.days.map((d) => (
@@ -64,7 +65,7 @@ export function HeadCalendar({ week, onOpen }: { week: HeadWeek; onOpen: (candid
               {dayLabel(d.date)} {!d.office && <span className={css.calDayTag}>Not in office</span>}
             </div>
           ))}
-          <div className={css.calHours} aria-hidden="true">
+          <div className={`${css.calHours} ${a.hourScale}`} aria-hidden="true">
             {HOURS.map((h) => (
               <span key={h} className={css.hourLabel} style={{ top: y(h * 60) }}>
                 {String(h).padStart(2, "0")}:00
@@ -139,15 +140,20 @@ type Booking = { kind: string; status: string; interviewerKey: string | null; st
 export function HeadSchedules({
   heads,
   bookings,
+  firstClash,
   onOpenCandidate,
 }: {
   heads: HiringConfig["interviewers"];
   bookings: Booking[];
+  firstClash?: Booking;
   onOpenCandidate: (candidateId: string) => void;
 }) {
   const current = weekStart(localDate(new Date()));
-  const [key, setKey] = useState(heads[0]?.canonicalKey ?? "");
-  const [start, setStart] = useState(current);
+  const [key, setKey] = useState(firstClash?.interviewerKey ?? heads[0]?.canonicalKey ?? "");
+  const [start, setStart] = useState(() => {
+    const week = firstClash ? weekStart(localDate(new Date(String(firstClash.startTime)))) : current;
+    return week < current ? current : week;
+  });
   // The result carries the head and week it answers, so a slow answer for an old choice never shows.
   const [result, setResult] = useState<{ key: string; start: string; week: HeadWeek | null; error: string } | null>(null);
   useEffect(() => {
@@ -180,7 +186,7 @@ export function HeadSchedules({
     ).length;
 
   return (
-    <div className={css.heads}>
+    <div className={`${css.heads} ${a.calendar}`}>
       <section className={css.headsMain} aria-label="Head schedule">
         <div className={css.headsBar}>
           <div className={css.headTabs} role="group" aria-label="Choose a head of department">
@@ -196,7 +202,7 @@ export function HeadSchedules({
               </button>
             ))}
           </div>
-          <div className={css.weekNav}>
+          <div className={`${css.weekNav} ${a.weekControls}`}>
             {/* Wise omits past sessions, so the first week is the current one. */}
             <button type="button" className={css.navButton} disabled={start <= current} onClick={() => setStart(shiftDate(start, -7))}>
               Previous
@@ -207,6 +213,7 @@ export function HeadSchedules({
             </button>
           </div>
         </div>
+        <p className={css.headNote}>Monday to Friday · Bangkok time</p>
         {answer?.error && (
           <p role="alert" className={css.alert}>
             {answer.error}

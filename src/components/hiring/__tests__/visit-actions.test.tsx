@@ -3,11 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { CandidateExtras } from "@/lib/hiring/status";
 import { VisitBooking, VisitConfirm } from "../booking";
 import { CandidateInspector } from "../candidate-inspector";
-import type { HiringCandidate } from "../dashboard";
+import type { HiringRecord } from "../dashboard";
+
+// The panel draws its list row and its one-candidate read; here both are the same object.
+const both = (c: unknown) => ({ candidate: c as HiringRecord, record: c as HiringRecord });
 
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 
-const LINE = "https://line.me/R/ti/p/@699fovgg";
+const HELP = "/hiring/book/t/help";
 const slot = {
   date: "2026-11-03",
   examStart: "2026-11-03T03:00:00.000Z",
@@ -30,10 +33,12 @@ const view = (patch = {}) => ({
   checkedAt: null as string | null,
   twoDay: false,
   mockSlots: [] as { date: string; start: string; end: string }[],
-  waiting: null as "answers" | null,
+  waiting: null as "answers" | "subject" | null,
+  retestSubjects: [] as ("Mathematics" | "Physics")[],
   portfolioPath: null as string | null,
   knownDegree: null as { degree: "Bachelor's" | "Master's" | "PhD"; field: string } | null,
   testSubjects: [] as "Mathematics"[],
+  movesLeft: 2,
   timeRuleMet: false,
   liveDates: ["2026-11-03"] as string[],
   ...patch,
@@ -65,6 +70,21 @@ describe("VisitBooking", () => {
     expect(html).not.toContain("Psychology");
     expect(html).toContain("Show 17 more subjects");
   });
+  it("a retest link asks for one subject first, then shows its times with a way back to the list", () => {
+    const pick = async () => {};
+    const choose = renderToStaticMarkup(
+      <VisitBooking token="t" view={view({ waiting: "subject", subject: "", slots: [], twoDay: true, retestSubjects: ["Mathematics", "Physics"] })} reload={pick} pickSubject={pick} />,
+    );
+    expect(choose).toContain("Choose one subject for your retest");
+    expect(choose).toContain("Physics");
+    expect(choose).toContain('type="radio"');
+    expect(choose).not.toContain("Test time");
+    const times = renderToStaticMarkup(
+      <VisitBooking token="t" view={view({ twoDay: true, retestSubjects: ["Mathematics", "Physics"] })} reload={pick} pickSubject={pick} />,
+    );
+    expect(times).toContain("Change subject");
+    expect(times).toContain("Test time");
+  });
   it("a two-day link asks for the test time first and says the mock teaching is on the same day or a later day", () => {
     const html = page({ twoDay: true, mockSlots: [{ date: "2026-11-03", start: "2026-11-03T04:00:00.000Z", end: "2026-11-03T05:00:00.000Z" }] });
     expect(html).toContain("Test time");
@@ -89,26 +109,26 @@ describe("VisitBooking", () => {
     // A day outside the live read never says "checked live".
     expect(page({ checkedAt: "2026-11-02T02:05:00.000Z", liveDates: ["2026-11-04"] })).not.toContain("Checked at");
   });
-  it("shows the notice and the LINE contact, and no form, for an empty list or a stale snapshot", () => {
-    const html = page({ slots: [], notice: `Times cannot be shown. Contact BeGifted on LINE: ${LINE}` });
+  it("shows the notice and the request link, and no form, for an empty list or a stale snapshot", () => {
+    const html = page({ slots: [], notice: `Times cannot be shown.` });
     expect(html).toContain("Times cannot be shown");
-    expect(html).toContain(`href="${LINE}"`);
+    expect(html).toContain(`href="${HELP}"`);
     expect(html).not.toContain("I can attend at this address");
     expect(html).not.toContain("Confirm visit");
   });
-  it("makes the address in a notice a real link, with no second link in the footer, and renders no HTML from the text", () => {
-    const html = page({ slots: [], notice: `<b>Closed</b>. Contact BeGifted on LINE: ${LINE}` });
-    expect(html.match(/href="https:\/\/line\.me\/R\/ti\/p\/@699fovgg"/g)).toHaveLength(1);
-    expect(html).toContain(">Contact BeGifted on LINE</a>");
+  it("shows one request link after a notice, and renders no HTML from the text", () => {
+    const html = page({ slots: [], notice: `<b>Closed</b>.` });
+    expect(html).not.toMatch(/LINE|line\.me/);
+    expect(html).toContain(">Contact the hiring team</a>");
     expect(html).toContain("&lt;b&gt;Closed&lt;/b&gt;");
-    expect(html.match(/Contact BeGifted on LINE/g)).toHaveLength(1);
+    expect(html.match(/Contact the hiring team/g)).toHaveLength(1);
     // With no notice, the footer stays.
-    expect(page({ visit: { examStart: slot.examStart, examEnd: slot.examEnd, mockStart: slot.mockStart, mockEnd: slot.mockEnd, head: "Peat" } })).toContain("Contact BeGifted on LINE");
+    expect(page({ visit: { examStart: slot.examStart, examEnd: slot.examEnd, mockStart: slot.mockStart, mockEnd: slot.mockEnd, head: "Peat" } })).toContain("Contact the hiring team");
   });
   it("shows a fallback and the link for an empty list with no notice, never a blank page", () => {
     const html = page({ slots: [], notice: null });
     expect(html).toContain("No test times are open");
-    expect(html).toContain(`href="${LINE}"`);
+    expect(html).toContain(`href="${HELP}"`);
     expect(html).not.toContain("Confirm visit");
   });
   it("puts the error directly above the confirm button", () => {
@@ -138,14 +158,14 @@ describe("VisitBooking", () => {
     expect(html).toMatch(/disabled[^>]*>Move this visit<\/button><p[^>]*>You cannot move it now/);
   });
   it("gives the reason beside a disabled Move button", () => {
-    const html = page({ visit: booked, canMove: true, slots: [], notice: `Try again later. Contact BeGifted on LINE: ${LINE}` });
+    const html = page({ visit: booked, canMove: true, slots: [], notice: `Try again later.` });
     expect(html).toMatch(/disabled[^>]*>Move this visit<\/button><p[^>]*>You cannot move it now/);
   });
   it("shows no Move button when the move is used", () => {
-    const html = page({ visit: booked, slots: [], canMove: false, notice: `Contact BeGifted on LINE: ${LINE}` });
+    const html = page({ visit: booked, slots: [], canMove: false, notice: `Use the contact link.` });
     expect(html).toContain("Your booked visit");
     expect(html).not.toContain("Move this visit");
-    expect(html).toContain(LINE);
+    expect(html).toContain(HELP);
   });
 });
 
@@ -160,7 +180,7 @@ describe("CandidateInspector visit details", () => {
   const render = (extras: Partial<CandidateExtras>) =>
     renderToStaticMarkup(
       <CandidateInspector
-        candidate={{ id: "a", name: "A", stage: "onsite_booked", subjects: [], sourceIds: [], paperPassedSubjects: [], preScreen: null } as unknown as HiringCandidate}
+        {...both({ id: "a", name: "A", stage: "onsite_booked", subjects: [], sourceIds: [], paperPassedSubjects: [], preScreen: null })}
         extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit: null, visitFacts: [], onsiteQueued: false, ...extras }}
         seekJobId="1"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
@@ -188,7 +208,7 @@ describe("CandidateInspector actions", () => {
   const panel = (extra: Record<string, unknown>, visit: CandidateExtras["visit"] = null) =>
     renderToStaticMarkup(
       <CandidateInspector
-        candidate={
+        {...both(
           {
             id: "a",
             name: "A",
@@ -203,9 +223,8 @@ describe("CandidateInspector actions", () => {
             preScreenAssessment: null,
             universityAssessment: null,
             ...extra,
-          } as unknown as HiringCandidate
-        }
-        extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit, visitFacts: [], onsiteQueued: false }}
+          })}
+        extras={{ pre: { status: "Replied", sentAt: null, remindedAt: null, repliedAt: null }, visit, visitFacts: [], onsiteQueued: false, visitAhead: !!visit && new Date(visit.startTime) > new Date() }}
         seekJobId="94844236"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
         busy={false}
@@ -228,15 +247,21 @@ describe("CandidateInspector actions", () => {
     ["no reply", { stage: "no_reply" }, null, ["Stop processing"]],
     ["late reply", { stage: "no_reply", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],
     ["invited", { stage: "onsite_invited", preScreen: pre }, null, ["Send new link", "Stop processing"]],
-    ["booked, ahead", { stage: "onsite_booked", preScreen: pre }, ahead, ["Cancel visit"]],
+    ["booked, ahead", { stage: "onsite_booked", preScreen: pre }, ahead, ["Change time", "Cancel visit"]],
     ["booked, started", { stage: "onsite_booked", preScreen: pre }, started, ["Mark no-show", "Stop processing"]],
     ["booked, ended", { stage: "onsite_booked", preScreen: pre }, null, ["Mark no-show", "Stop processing"]],
     ["no booking", { stage: "no_booking", preScreen: pre }, null, ["Send new link", "Stop processing"]],
     ["stopped, response", { stage: "stopped", preScreen: pre }, null, ["Invite to onsite visit", "Stop processing"]],
     ["stopped, no response", { stage: "stopped" }, null, ["Stop processing"]],
-    ["old paper", { stage: "paper_booked" }, { kind: "paper", startTime: "2099-01-01T03:00:00Z" }, ["Record paper pass and invite to mock", "Stop processing"]],
+    // The server decides whether the fail counts and whether a retest was already sent.
+    ["rejected", { stage: "rejected", preScreen: pre }, null, ["Send retest link", "Withdraw retest link"]],
+    ["old paper", { stage: "paper_booked" }, { kind: "paper", startTime: "2099-01-01T03:00:00Z" }, ["Change time", "Record paper pass and invite to mock", "Stop processing"]],
   ])("%s", (_name, candidate, visit, expected) => {
     expect(buttons(panel(candidate, visit))).toEqual(expected);
+  });
+  it("hides Change time for a stopped or decided candidate, though a booking is still ahead", () => {
+    for (const stage of ["stopped", "rejected", "hired"]) expect(buttons(panel({ stage, preScreen: pre }, ahead))).not.toContain("Change time");
+    expect(buttons(panel({ stage: "onsite_booked", preScreen: pre }, ahead))).toContain("Change time");
   });
   it("tells staff to clear SEEK before inviting a stopped candidate", () => {
     const hint = "Move this candidate out of Not Suitable in SEEK first.";

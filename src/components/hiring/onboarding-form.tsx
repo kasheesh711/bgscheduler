@@ -62,6 +62,12 @@ export function OnboardingForm({ token, submitted, linked, locked, lineIssue }: 
             type={field.type} autoComplete={field.autoComplete} maxLength={field.max}
             defaultValue={lastSubmission?.get(field.name)?.toString()} />
         </label>)}
+        <label className="grid gap-1 text-sm font-medium">
+          Test scores, awards or teaching experience for your BeGifted profile (optional)
+          <textarea className="min-h-24 rounded-md border px-3 py-2 text-base" name="profileFacts" maxLength={1000}
+            defaultValue={lastSubmission?.get("profileFacts")?.toString()} />
+          <span className="text-xs font-normal text-muted-foreground">BeGifted shows these on your tutor profile. Write only facts you can prove.</span>
+        </label>
         <button className={cn(buttonVariants(), "w-fit")} disabled={pending} type="submit">
           {pending ? "Saving…" : "Save details"}
         </button>

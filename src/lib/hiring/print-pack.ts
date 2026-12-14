@@ -5,11 +5,8 @@ import { and, asc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { formatInTimeZone } from "date-fns-tz";
 import { z } from "zod";
 import type { Database } from "@/lib/db";
-import { withDatabaseTransaction } from "@/lib/db/transaction";
-import { hiringAssessmentFiles as files, hiringBookings as bookings, hiringCandidates as candidates, hiringRecruitmentDeliveries as deliveries, tutorContacts } from "@/lib/db/schema";
-import { HiringError, localDate, runtimeWritesAllowed, shiftDate, ZONE } from "./model";
-import { enqueueRecruitmentLine } from "./recruitment";
-import { settings } from "./service";
+import { hiringAssessmentFiles as files, hiringBookings as bookings, hiringCandidates as candidates, tutorContacts } from "@/lib/db/schema";
+import { HiringError, shiftDate, ZONE } from "./model";
 
 /** One printed paper test: a cover page, then the subject's question paper. */
 export type PrintItem = {
@@ -64,7 +61,7 @@ export const printPackUrl = (date: string, candidateId: string | null = null) =>
  * The paper tests of the day that have not started yet, in time order. Cancelled and no-show tests are left out,
  * as on the Hiring page's Coming up list.
  */
-export async function printItems(db: Database, date: string, candidateId: string | null = null, now = new Date()): Promise<PrintItem[]> {
+export async function printItems(db: Database, date: string, candidateId: string | null = null, now = new Date()): Promise<(PrintItem & { bookingId: string })[]> {
   const start = dayStart(date);
   const end = dayStart(shiftDate(date, 1));
   const rows = await db.select({ booking: bookings, name: candidates.name }).from(bookings)
@@ -88,7 +85,7 @@ export async function printItems(db: Database, date: string, candidateId: string
     const key = b.interviewerKey ?? mock?.interviewerKey ?? null;
     const head = key ? contacts.find((c) => c.key === key)?.name ?? key : null;
     const subject = b.subjects[0] ?? "";
-    return { candidateId: b.candidateId, name, subject, start: b.startTime, end: b.endTime, head: head && nick(head),
+    return { bookingId: b.id, candidateId: b.candidateId, name, subject, start: b.startTime, end: b.endTime, head: head && nick(head),
       mockAt: mock?.startTime ?? null, fileId: papers.find((p) => p.subject === subject)?.id ?? null };
   });
 }
@@ -172,30 +169,4 @@ export async function renderCovers(items: PrintItem[]) {
   } finally {
     await browser.close().catch(() => undefined);
   }
-}
-
-/**
- * The morning print message in the recruitment group: today's paper tests and one link to print them all.
- * `{person}` is replaced at sending by a LINE tag of the person saved with "@Thea print setup" (deliverRecruitment).
- */
-export async function queuePrintPack(db: Database, now = new Date()) {
-  if (!runtimeWritesAllowed()) return false;
-  const date = localDate(now);
-  const minute = (now.getTime() - dayStart(date).getTime()) / 60000;
-  // The cron fires at 08:29 Bangkok; later hiring delivery ticks retry a missed send until 09:50.
-  if (minute < 8 * 60 + 29 || minute >= 9 * 60 + 50) return false;
-  return withDatabaseTransaction(db, async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('hiring-print-pack'))`);
-    const { config } = await settings(tx);
-    if (!config.enabled || !config.deliveryEnabled || !config.recruitmentLineGroupId) return false;
-    const key = `print-pack:${date}`;
-    const [exists] = await tx.select({ id: deliveries.id }).from(deliveries).where(eq(deliveries.key, `${key}:0000`));
-    if (exists) return false;
-    const items = await printItems(tx, date, null, now);
-    if (!items.length) return false;
-    const lines = items.map((i) => `${hm(i.start)} ${i.name} · ${i.subject}${i.fileId ? "" : " (no paper in the library)"}`);
-    await enqueueRecruitmentLine(tx, key, config.recruitmentLineGroupId,
-      `{person} 🖨️ Papers to print today (${items.length})\n${lines.join("\n")}\n\nAll covers and papers in one file:\n${printPackUrl(date)}`, null, "print-pack");
-    return true;
-  });
 }

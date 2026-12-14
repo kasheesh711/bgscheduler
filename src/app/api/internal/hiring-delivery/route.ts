@@ -1,3 +1,6 @@
+import { requestAttendance } from "@/lib/hiring/attendance";
+import { deliverRequestAlerts } from "@/lib/hiring/contact";
+import { retireInactive } from "@/lib/hiring/retirement";
 import { NextResponse, type NextRequest } from "next/server";
 import { getDb } from "@/lib/db";
 import { withCronInvocationAudit } from "@/lib/data-health/cron-audit";
@@ -9,8 +12,7 @@ import {
   deliveryRequestSchema,
   verifyDeliveryAuthorization,
 } from "@/lib/hiring/dispatch";
-import { deliverRecruitment, queueRecruitmentDailyCalls, queueRecruitmentMockClashes } from "@/lib/hiring/recruitment";
-import { queuePrintPack } from "@/lib/hiring/print-pack";
+import { deliverRecruitment } from "@/lib/hiring/recruitment";
 import { deliverOutbox } from "@/lib/hiring/worker";
 import { audit, settings, type Candidate } from "@/lib/hiring/service";
 import { deliverCalendar } from "@/lib/hiring/google";
@@ -20,7 +22,7 @@ import type { hiringBookings } from "@/lib/db/schema";
 
 export const maxDuration = 120;
 /**
- * Queues the morning HR call digest and mock clash warning, and retries booking and final review messages. Invitations still wait for the Mac worker’s SEEK check.
+ * Retries booking, final review and recruitment group messages. Invitations still wait for the Mac worker’s SEEK check.
  */
 export async function GET(request: NextRequest) {
   const rejected = rejectInvalidCronSecret(request);
@@ -35,21 +37,19 @@ export async function GET(request: NextRequest) {
             .catch(() => { console.error("Experts alert processing failed"); })
           : undefined;
         const { config } = await settings(db);
+        const ready = await requestAttendance(db, config).catch(error => {
+          console.error("Hiring reminder processing failed", error instanceof Error ? error.name : "UnknownError");
+          return false;
+        });
         const sent = await deliverOutbox(db, config, 20, true);
-        let recruitmentSent: number;
-        let callsQueued: boolean;
-        try {
-          callsQueued = await queueRecruitmentDailyCalls(db);
-          // A failed clash check must not stop the print-message recovery or delivery below.
-          await queueRecruitmentMockClashes(db).catch((error) =>
-            console.error("Mock clash warning failed", error instanceof Error ? error.name : "UnknownError"));
-          // Recovery for the 08:29 print message: the 08:35 to 09:48 ticks queue it if that run missed it.
-          await queuePrintPack(db);
-        } finally {
-          recruitmentSent = await deliverRecruitment(db);
-        }
+        const recruitmentSent = await deliverRecruitment(db);
         await expertsDelivery;
-        return NextResponse.json({ sent, recruitmentSent, callsQueued });
+        if (config.enabled) {
+          await deliverRequestAlerts(db);
+          await retireInactive(db);
+        }
+        if (ready === false) throw new HiringError(503, "Hiring reminders need review.");
+        return NextResponse.json({ sent, recruitmentSent });
       } catch (error) {
         return hiringError(error);
       }

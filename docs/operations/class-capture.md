@@ -4,7 +4,7 @@ Status: the initial owner pilot rollout was authorized on 2026-10-01 for an Octo
 
 Production preflight on October 1 confirmed the existing Blob store is private, active, and within quota; the designated owner has an active full-access admin record and a matching signed-in access version. Existing Soniox `stt-async-v5` and OpenRouter `openai/gpt-6.1-sol` via Azure had successful production operations that day, inspected as metadata only. This does not verify the new private-file speech upload or extractive draft end to end. Migration 0108 was applied in an isolated transaction and verified against its SHA-256, with both new tables empty. Initial production flags keep capture and paid processing off while enabling retention for the first checked deployment. No new account, credential, subscription, OAuth grant, or security setting was created.
 
-The [design](../superpowers/specs/2026-10-01-onsite-class-evidence-design.md) and [implementation plan](../../.planning/quick/261001-r5j-mobile-onsite-class-evidence-and-reviewe/PLAN.md) describe the MVP. `/class-capture` prepares a draft; the tutor copies reviewed text and opens the existing Wise session form to submit it. It does not submit feedback, message parents, or change payroll, billing, or the online autowriter's submission rules.
+`/class-capture` prepares a draft; the tutor copies reviewed text and opens the existing Wise session form to submit it. It does not submit feedback, message parents, or change payroll, billing, or the online autowriter's submission rules.
 
 ## Activation gates
 

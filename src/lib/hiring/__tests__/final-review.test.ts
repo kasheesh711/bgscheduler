@@ -4,7 +4,7 @@ import type { Database } from "@/lib/db";
 import { hiringMockResults, hiringPaperResults } from "@/lib/db/schema";
 import { headRecommendation } from "../decisions";
 import { reviewPacketValid, type ReviewPacket } from "../final-review";
-import { computeSheet, passRulesFor } from "../marking-sheet";
+import { sheetFor } from "../marking-sheet";
 import { configSchema, HiringError } from "../model";
 import { candidateById, settings } from "../service";
 // The weights a packet stored before the high-school part (24 Nov 2026). Such a packet must stay valid while the school weight is 0.
@@ -36,7 +36,7 @@ function reviewFixture() {
   const legacyEvidence: ReviewPacket["evidence"] = {
     name: candidate.name, email: candidate.email, subject: "Mathematics", resumeSha256: candidate.resumeSha256,
     ats: { score: 20, criteria },
-    paper: { id: paper.id, fileId: paper.fileId, updatedAt: paper.updatedAt.toISOString(), ...computeSheet(marks, passRulesFor(config, "Mathematics")) },
+    paper: { id: paper.id, fileId: paper.fileId, updatedAt: paper.updatedAt.toISOString(), ...sheetFor(marks, config, "Mathematics") },
     mock: { id: mock.id, rubric, total: 80 },
     recommendation: { id: recommendation.id, head: recommendation.detail.head, reason: recommendation.detail.reason },
     call: null,

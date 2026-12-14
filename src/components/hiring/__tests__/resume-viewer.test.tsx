@@ -3,8 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RESUME_TYPES } from "@/lib/hiring/model";
 import { CandidateInspector, checkResume, ResumeBody } from "../candidate-inspector";
 import { CandidateTable } from "../candidate-table";
-import type { HiringCandidate } from "../dashboard";
+import type { HiringCandidate, HiringRecord } from "../dashboard";
 import { NO_FILTER } from "../dashboard";
+
+// The panel draws its list row and its one-candidate read; here both are the same object.
+const both = (c: unknown) => ({ candidate: c as HiringRecord, record: c as HiringRecord });
 
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 
@@ -61,7 +64,7 @@ describe("the candidate panel", () => {
   const panel = (extra: Record<string, unknown>, open = false) =>
     renderToStaticMarkup(
       <CandidateInspector
-        candidate={
+        {...both(
           {
             id: ID,
             name: "Invented",
@@ -77,8 +80,7 @@ describe("the candidate panel", () => {
             preScreenAssessment: null,
             universityAssessment: null,
             ...extra,
-          } as unknown as HiringCandidate
-        }
+          })}
         seekJobId="94844236"
         weights={{ degree: 20, subject: 20, curriculum: 20, teaching: 20, english: 20, prestige: 0, school: 0 }}
         busy={false}
@@ -86,7 +88,7 @@ describe("the candidate panel", () => {
         notice=""
         command={async () => true}
         onClose={() => {}}
-        resumeOpen={open}
+        initialTab={open ? "resume" : "profile"}
         retentionMonths={12}
       />,
     );
@@ -98,9 +100,9 @@ describe("the candidate panel", () => {
   });
   it("opens the viewer from the row's Résumé button, with the text still under its own heading", () => {
     const html = panel({ resumeState: "available", resumeType: RESUME_TYPES.pdf }, true);
-    expect(html).toMatch(/<details[^>]* open/);
+    expect(html).toContain('aria-label="Résumé"');
     expect(html).toContain("Opening the file");
-    expect(html).toContain("Extracted profile and résumé");
+    expect(html).toContain("Extracted text from profile and résumé");
   });
   it("shows No source text only for a person with none, beside a plain review note", () => {
     const note = "Added from the tracker. No SEEK application is linked yet.";
@@ -179,6 +181,6 @@ describe("CandidateTable", () => {
       />,
     );
     expect(html).toContain('aria-label="Résumé for Invented Person"');
-    expect(html).toContain(">Résumé</button>");
+    expect(html).toMatch(/aria-label="Résumé for Invented Person"[^>]*>.*?Résumé<\/span><\/button>/);
   });
 });

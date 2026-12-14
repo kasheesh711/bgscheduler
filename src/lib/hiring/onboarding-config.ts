@@ -36,3 +36,14 @@ export function tutorGroupTemplate() {
 export function tutorGroupName(preferredName: string) {
   return `Kru ${preferredName} x BeGifted`;
 }
+
+export type CardRunConfig = { starterDesignId: string; folderId: string; alertLineId: string; toolPrefix: string };
+
+/** The profile card run's settings, or null when it is off or an id is missing. */
+export function cardRunConfig(env: Record<string, string | undefined> = process.env): CardRunConfig | null {
+  const starterDesignId = env.HIRING_CARD_STARTER_DESIGN_ID?.trim();
+  const folderId = env.HIRING_CARD_FOLDER_ID?.trim();
+  const alertLineId = env.HIRING_CARD_ALERT_LINE_ID?.trim();
+  if (env.HIRING_CARD_ENABLED !== "true" || !starterDesignId || !folderId || !alertLineId || !lineUserIdPattern.test(alertLineId)) return null;
+  return { starterDesignId, folderId, alertLineId, toolPrefix: env.HIRING_CARD_TOOL_PREFIX?.trim() || "mcp__claude_ai_Canva__" };
+}

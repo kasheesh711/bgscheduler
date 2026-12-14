@@ -5,6 +5,7 @@ import { localDate, shiftDate, ZONE } from "@/lib/hiring/model";
 
 export interface RunSheetBooking {
   id: string;
+  evidence?: Record<string, unknown>;
   candidateId: string;
   kind: string;
   subjects: string[];
@@ -35,6 +36,7 @@ export interface RunSheetHead {
   source: "booked" | "roster";
 }
 export interface RunSheetRow {
+  attendanceConfirmed?: boolean;
   visitId: string;
   /** Bangkok yyyy-MM-dd of the first booking in the visit. */
   date: string;
@@ -141,6 +143,7 @@ export function buildRunSheet({ bookings, candidates, config, library, tutors }:
     rows.push({
       visitId,
       date: localDate(at(first.startTime)),
+      attendanceConfirmed: !!first.evidence?.attendanceConfirmedAt,
       paperStart: paperRow ? time(paperRow.startTime) : null,
       mockStart: mockRow ? time(mockRow.startTime) : null,
       candidateId: first.candidateId,

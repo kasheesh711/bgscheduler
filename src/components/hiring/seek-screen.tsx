@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useKeptState } from "./kept-state";
 import { formatInTimeZone } from "date-fns-tz";
 import { SUBJECTS, ZONE, type Subject } from "@/lib/hiring/model";
 import {
@@ -18,7 +19,7 @@ import {
   type SeekFilter,
 } from "@/lib/hiring/seek-view";
 import { preScreenNote, type CandidateExtras } from "@/lib/hiring/status";
-import { PhoneLink, ProfileScoreBreakdown, ResumePeek, SeekLinks } from "./candidate-inspector";
+import { PhoneLink, RecordBreakdown, ResumePeek, SeekLinks } from "./candidate-inspector";
 import type { Command, HiringCandidate, HiringData } from "./dashboard";
 import { PILL_CLASS } from "./pipeline-charts";
 import css from "./dashboard.module.css";
@@ -86,7 +87,7 @@ function PickList({
   picked: string[];
   setPicked: (value: string[]) => void;
 }) {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useKeptState(`seek.pick.${label}`, "");
   const needle = search.trim().toLowerCase();
   return (
     <details className={css.pick}>
@@ -205,7 +206,7 @@ export function SeekPanel({
             <ResumePeek candidate={candidate} months={data.config.resumeRetentionMonths} />
           </section>
           <div>
-            <ProfileScoreBreakdown candidate={candidate} weights={data.config.profileWeights} />
+            <RecordBreakdown candidate={candidate} weights={data.config.profileWeights} />
           </div>
         </div>
       </div>
@@ -230,9 +231,9 @@ export function SeekScreen({
   busy: boolean;
   now?: Date;
 }) {
-  const [filter, setFilter] = useState<SeekFilter>(NO_SEEK_FILTER);
-  const [mode, setMode] = useState<"all" | "queue">("all");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useKeptState<SeekFilter>("seek.filter", NO_SEEK_FILTER);
+  const [mode, setMode] = useKeptState<"all" | "queue">("seek.mode", "all");
+  const [selected, setSelected] = useKeptState<string | null>("seek.selected", null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);

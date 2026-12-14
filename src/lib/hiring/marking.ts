@@ -5,7 +5,7 @@ import * as s from "@/lib/db/schema";
 import { callOpenRouter, isCreditExhausted, type OpenRouterCallResult } from "@/lib/feedback-autowriter/openrouter";
 import { readAssessmentBytes } from "./assessment-files";
 import { callClaude } from "./claude";
-import { checkPaperMarks, checkRubric, computeSheet, passRulesFor, LEGACY_RUBRIC_ITEMS, paperNeedsCheck, RUBRIC, RUBRIC_ITEMS, rubricNeedsCheck, type MockRubric, type PaperMarks, type StressTicks } from "./marking-sheet";
+import { checkPaperMarks, checkRubric, sheetFor, LEGACY_RUBRIC_ITEMS, paperNeedsCheck, RUBRIC, RUBRIC_ITEMS, rubricNeedsCheck, type MockRubric, type PaperMarks, type StressTicks } from "./marking-sheet";
 import { HiringError, OVERRIDE_REASON_MIN, PAPER_LEVELS, runtimeWritesAllowed, type Subject } from "./model";
 import { afterPaperCounted, afterPaperCountedQuietly, overrideRefusal, paperCheckView } from "./paper-check";
 import { audit, MARKING_STUCK_AFTER_MS, settings } from "./service";
@@ -242,8 +242,8 @@ async function runResult<T>(table: typeof p, spec: Spec<T>, id: string, actor: s
 
 /**
  * Marks one uploaded paper. The result counts at once. It changes no stage and writes no old-flow paper pass, so an AI
- * "Passed" can never start the old flow's mock invitation. A counted fail goes to `afterPaperCounted`: a near miss goes to
- * the subject's head for a check, and a clear fail cancels the mock and queues the rejection email.
+ * "Passed" can never start the old flow's mock invitation. A counted fail goes to `afterPaperCounted`, which cancels the
+ * mock and queues the rejection email (no near-miss check since 1 Dec 2026).
  */
 export const markPaper = (id: string, actor: string, db: Database, callModel?: CallModel, now = new Date()) =>
   runResult(
@@ -361,7 +361,7 @@ export async function changePaperMarks(id: string, input: { updatedAt: string; m
 }
 
 /**
- * The head's check of a near-miss paper, from the LINE link. Every question needs a mark. The head's marks replace the
+ * The head's check of a near-miss paper requested before 1 Dec 2026, from the LINE link. Every question needs a mark. The head's marks replace the
  * AI's (the AI's first answer stays), then `afterPaperCounted` sends the candidate on to the mock or rejects.
  */
 export async function submitPaperCheck(token: string, input: { updatedAt: string; marks: Record<string, number>; comment: string; override?: string }, db: Database, now = new Date()) {
@@ -378,7 +378,7 @@ export async function submitPaperCheck(token: string, input: { updatedAt: string
     const [row] = await db.select().from(s.hiringPaperResults).where(eq(s.hiringPaperResults.id, view.id));
     const { config } = await settings(db);
     const marks = { ...row.marks!, questions: withPersonMarks(row.marks!, input.marks) };
-    const refused = overrideRefusal(computeSheet(marks, passRulesFor(config, row.subject)));
+    const refused = overrideRefusal(sheetFor(marks, config, row.subject));
     if (refused) throw new HiringError(400, refused);
   }
   const head = view.head ?? "admin";

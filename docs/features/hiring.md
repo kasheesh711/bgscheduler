@@ -2,22 +2,37 @@
 
 Status: visit automation is live with sending off (2 Nov 2026). The three-stage revamp is complete in code on stacked pull requests #246 to #254. Local checks passed. Migrations `0120` and `0121` are applied to production. Merge, deployment, live use and acceptance are separate steps, listed in [Go-live for the revamp](#go-live-for-the-revamp).
 
-The Hiring page has seven tabs. Each opens by address (`/hiring?view=seek`).
+## Candidate requests and attendance
 
-- **Overview** (`view=overview`): the analytics board (see *Overview analytics*), the candidate table and the score, evidence and subject charts. The send-limit meters and the worker, delivery and activity panel are on Rules and setup.
-- **Capacity** (`view=capacity`): which subject to hire for first and why, from new students in the last 90 days and tutor hours in the next 4 weeks. See [Capacity](#capacity).
-- **SEEK intake** (`view=seek`): see [Seek intake](#seek-intake).
-- **HR calls** (`view=calls`): see [HR calls](#hr-calls).
-- **Pre-screen form** (`view=prescreen`): see [Pre-screen screen](#pre-screen-screen).
-- **Paper test** (`view=assessment`): see [Mock and paper](#mock-and-paper), including the calendar of heads.
-- **Mock teaching** (`view=mock`): find the assigned tutor’s candidates, open their papers and résumés, and enter the rubric and recommendation.
-- **Final review** (`view=review`): HR adds the call assessment and offer terms. Gift reviews the packet and signs off.
-- **Offer & signing** (`view=offer`): check whether an approved offer email went out and whether the candidate booked a signing.
-- **Hiring tools**: Overview, Capacity, Visit schedule, Rules and setup, and the HR, Admin and Heads staff views.
+Apply migration `0139_hiring_requests.sql` before you release this change. Update the app and the separate Hiring worker together. Check existing cases before the first run. The rules below also apply to older eligible records.
 
-The Hiring workspace follows a candidate from a SEEK application through paper grading, mock teaching, final review and contract booking. See [Paper, tutor recommendation and final review](#paper-tutor-recommendation-and-final-review). The one-visit rules below describe the earlier combined visit.
+- Candidate emails include a **Contact the hiring team** link. The link lasts 30 days. The candidate sees no personal recipient name. A request leaves the current booking in place.
+- Ask candidates to choose a time that their subject head offers. Teachers have classes all weekend. Mock teaching is available Monday to Friday only. Paper tests can still take place at weekends. If no time works, the candidate can suggest up to three weekday dates and start times in Bangkok time. Exclude holidays.
+- Only the owner can open the [Candidate inbox](/hiring/inbox). Select **Mock times** to see proposed times. The email alert links to the request and omits the message and candidate details. Update the candidate record before you mark a request resolved. You can reopen a request.
+- With automation and delivery on, the Hiring delivery job starts to request confirmation at 09:00 Bangkok time on the day before each visit. The candidate must select the confirmation button. Opening the link has no effect. A missed confirmation does not cancel a booking or record a no-show.
+- With automation on, Hiring moves a recorded visit no-show to **Stopped** immediately. The delivery job also checks for missing paper updates 48 hours after the scheduled end of the latest test. It records a separate reason for a missing update. It keeps the history and sends no rejection.
+- An open request, a current or future booking, or a draft or sent decision blocks retirement. For a missing update, Hiring also checks for paper evidence, a waiver, a pass or mock results. The job checks eligibility again on later runs.
 
-Open a candidate to read the full extracted profile and résumé text. The text is loaded separately from the candidate list and keeps the extraction's personal-detail redactions. Text unavailable in the source is shown as unavailable. The same panel opens the original résumé file (see [Résumé files](#résumé-files)).
+## Find a candidate
+
+Open [Hiring](/hiring). Select **Find a candidate** or press **⌘ K** or **Ctrl K**. Search by name or email. Search includes older applications outside the current list.
+
+- Select a name or press Enter to open the full profile at `/hiring/candidates/{candidateId}`. A candidate link requires hiring access.
+- Select **Résumé**, **Paper** or **Mock** beside the name to open that part of the record. Use the up and down arrows to change the candidate. Use the left and right arrows to change the section.
+- **Résumé** shows the original PDF when available. Word files have a download link. Extracted text keeps the existing redactions. See [Résumé files](#résumé-files).
+- **Paper test** shows marked papers, scans and results by level. A head can change the outcome. Check the decision as well as the marks.
+- **Mock teaching** shows the assessment and rubric. **Activity** shows bookings, decisions, messages and offers available to the viewer. The dashboard limits some history.
+- Use **Actions** to record a decision. Use the back arrow to return to the list. Switching sections updates the link without adding a browser history entry for each section. A link opened in a new tab has no saved list filters.
+
+## Hiring workspace
+
+- **Overview** shows the current pipeline. Select a stage to see the longest waits. Select an overdue count to filter the list.
+- **Candidates** opens the directory. Use **All fields** for the full table. **Visit schedule** groups bookings by Bangkok date. **Capacity** compares new demand with tutor hours. See [Capacity](#capacity).
+- **Hiring steps** covers [Pre-screen](#pre-screen-screen), [Paper test](#mock-and-paper), Mock teaching, Final review and Offer & signing. In Mock teaching, full-access staff can open a candidate by name or select a head to open that head’s list.
+- **Reports** opens the current funnel, paper analytics and ATS outcomes. The return link restores the previous view.
+- **More tools** contains Rules and setup and staff views. The earlier [SEEK intake](#seek-intake) and [HR calls](#hr-calls) links still work.
+
+See [Paper, tutor recommendation and final review](#paper-tutor-recommendation-and-final-review). The one-visit rules below describe the earlier combined visit.
 
 The live worker asks for one continuous source passage in each evidence field. If validation fails, it retries twice with the error and the previous answer. Each failed attempt is stored in `hiring_audit` as `assessment-validation-failed`, with the source hash, attempt, error and returned assessment. After three failed attempts, the candidate stays on Review; unsupported evidence never receives a score. The score-only review command retains its own retry controls below.
 
@@ -83,7 +98,7 @@ Each row shows the subject, the university and a **View on SEEK** button. The su
 - **Release order.** Apply migration `0123` to production before the merge, because the dashboard reads every candidate column. Only the Mac worker releases forms, so update the Mac checkout to the merged code before Automation is on: an older worker does not know the call step and would send the form to uncalled candidates. An older worker also refuses a settings row saved with `callThreshold`, which stops it safely. For the same reason, a rollback after a settings save needs the `callThreshold` key removed from the stored config first. Drizzle skips a migration whose journal time is older than the newest applied one: `0122_hiring_campaigns` (on `feat/hiring-campaigns`) must be applied before `0123`, or its journal time raised above `0123`'s.
 - **Release order for R1 and Next steps (migration `0133`, 22 Nov 2026).** Apply `0133_hiring_r1_thirty_minutes` to production before the merge: a 30-minute call row fails the old `hiring_call_window` check. Kevin adds the form question "Which subject do you want to be tested on at your onsite visit?" (exact text) to the pre-screening Google Form; until then the visit subject comes from the ranking, as before. The candidate emails load nine images from `/brand/email/hiring/v1/` (BeGifted's own photos and the step icons); `isTeacherEmailAsset` makes exactly those paths public, as it does the logo. Update the Mac worker after the deploy, because it sends the R1 invitation and the "Next steps" email.
 - **Release order for call booking (migration `0129`).** Apply `0129_hiring_call_booking` to production before the merge (additive: the `phone` column, booking kind `call`, the `hiring_call_window` check). After the deploy, connect Google again and wait for Readable. Update the Mac checkout last: only an updated worker sends call links, and an older worker would not know the SEEK rule for a sent link. Do not roll the Mac back while call rows exist: older code counts a past call as a booked visit and titles its calendar event as a paper assessment.
-- The data is `hiring_candidates.call_review` (migration `0123`), `hiring_candidates.phone` and `hiring_bookings` rows of kind `call` (migration `0129`). Design: `docs/superpowers/specs/2026-11-04-hiring-call-queue-design.md`.
+- The data is `hiring_candidates.call_review` (migration `0123`), `hiring_candidates.phone` and `hiring_bookings` rows of kind `call` (migration `0129`).
 
 ## Pre-screen screen
 
@@ -400,7 +415,7 @@ A person with Hiring access can click **Invite to onsite visit** on a candidate 
 - A click cannot pass a hard stop. A click cannot pass a full limit: it is refused with a message that names the limit. To send more, raise the number.
 - A click cannot invite for a subject that is not hiring, or for a subject that has no head.
 - A click counts toward the limits. It does not change the queue order for other candidates.
-- **Send new link** is a click that works after a cancel, a no-show or No booking. It is the one permitted repeat invitation. It obeys the limits and resets the move-once count.
+- **Send new link** is a click that works after a cancellation or while the candidate is in No booking. It is the one permitted repeat invitation. It obeys the limits and resets the move-once count.
 
 ### Tracker rule
 
@@ -426,11 +441,12 @@ A signed, expiring link at `/hiring/book/{token}` offers the visit.
 - A database transaction inserts both rows (one `paper` row with no interviewer, one `mock` row with the head, joined by `visit_id`). The overlap triggers and the sit-in protection stay in place.
 - **What to prepare.** The invitation, its reminder and the confirmation tell the candidate to prepare one lesson in the visit subject from an international school syllabus (IGCSE, A Level or IB), and list syllabus links: one or two for the subject, then four general ones. The text and links are `mockPrep` in `src/lib/hiring/email.ts`; `SUBJECT_LINKS` needs an entry for every subject. Emails already queued keep their old text.
 - One email holds both times. Two private Google Calendar events are created: the exam for the candidate, and the mock for the candidate and the head. The head's registered LINE group gets a notice. A booked or moved notice ends with a **candidate page** link for the interviewer (see [Interviewer candidate page](#interviewer-candidate-page)).
-- **Move once.** The candidate can move the visit once through the link, up to 24 hours before it starts. A move cancels the old rows and inserts new rows linked by `reschedule_of`. Later changes go through staff on LINE.
-- **Staff actions.** Staff can click **Cancel visit** (before it starts) or **Mark no-show** (after it starts). Each needs a reason and writes an audit row. Each moves the candidate to No booking (a stopped candidate stays stopped), cancels unsent messages and cancels future calendar events. **Stop** refuses while the candidate has a future appointment.
+- **Move twice.** The candidate can move the visit two times through the link (`CANDIDATE_MOVES`; Kevin, 10 Dec 2026, was one time), up to 24 hours before it starts. A move cancels the old rows and inserts new rows linked by `reschedule_of`; the length of that chain behind the test is the count. Each confirmation email holds the move button while a move is left. Later changes go through staff.
+- **Staff change a time.** The candidate panel on the Hiring page has **Change time** (`ChangeTime`, `src/components/hiring/change-time.tsx`). It lists days, then the open times of a day, for the test and for the mock teaching. `staffVisitTimes` builds the lists with `availableSlots`, the same function as the candidate's link, so every rule holds: test office hours and room, the head's saved office days and hours (a work-from-home day gives no time), Wise classes and leave, lunch, sit-ins, other hiring bookings and the head's weekly limit. `moveVisitByStaff` reads the lists again inside the lock, does the live Wise check on the head's hour, and refuses a mock that does not follow the test. Only a row whose time changes is replaced; the changed visit gets a new `visit_id`, and a kept row moves to it, so a visit's rows keep one status. When the mock goes to another head, the kept test's calendar event is brought up to date in place (title and color name the head), with no cancel and no new invitation. The button shows only while a confirmed test or mock teaching is ahead, and not for a stopped or decided candidate. When the booked head is not in the office at the booked hour and another head is free, staff can give that same hour to the other head. A test-only change reads no Wise data, so a stale Wise copy does not stop it. An unsent first confirmation is cancelled. The candidate's move count and the 24-hour rule do not apply, and a staff change of the test starts the candidate's count again. After the test starts, only the mock teaching can change. The candidate gets one email, the calendar events change, and the head gets a LINE notice when the mock moves. The audit action is `visit-move-staff` with the reason. It refuses while booking is paused in Hiring settings.
+- **Staff actions.** Staff can click **Cancel visit** (before it starts) or **Mark no-show** (after it starts). Each needs a reason and writes an audit row. Each closes the visit and cancels its unsent messages and future calendar events. The candidate moves to No booking unless already stopped or decided. The retirement rules above then apply. **Stop** refuses while the candidate has a future appointment.
 - **A Wise change after booking does not move a visit.** The calendar and the candidate row show the clash, and staff act.
 - A SEEK stop on a candidate with a future visit keeps the visit and writes a note that tells staff to cancel it. The stop applies after staff cancel.
-- If no times exist, the page shows the LINE contact.
+- If no times exist, the page offers a link to contact the hiring team.
 
 ## Head schedules
 
@@ -558,11 +574,22 @@ A stored setting that breaks a rule stops the worker with a message. The page st
 - **Open decision: links inside a PDF.** A crafted link in an applicant's PDF can replace the whole browser tab with another site after one click. Script does not run. The panel shows a warning line for now. The other options are to open a PDF in a new tab, or to render PDFs with pdf.js (a new dependency). Kevin has not decided. He must decide before go-live.
 - The files hold phone numbers, birth dates and photos. Access control, `no-store` and retention are the controls.
 
+## Hiring navigation
+
+The full dashboard has a sidebar. On a narrow screen, select the current page name to open the same menu.
+
+- **Overview** shows the pipeline above the candidate list. Select a stage to see the longest waits. Select the open, overdue or undated count to filter the list.
+- **Candidates** (`/hiring?view=candidates`) opens the same list without the charts. Use **All fields** to show additional columns. The list keeps its search, filters and sort order when you switch views.
+- **Visit schedule** shows arrivals and papers to print. **Capacity** ranks subjects for recruitment.
+- **Hiring steps** lists the five work areas in order from Pre-screen form to Offer & signing.
+- **Reports** links to Current funnel, Paper analytics and ATS outcomes. The return link goes back to the previous hiring view.
+- **More tools** contains Rules and setup, Admin, Heads or My list, the report tab preference and Practice demo. Access to Staff hiring and Onboarding depends on the account.
+
 ## Overview analytics
 
-Kevin asked on 25 November 2026 for an Overview with dense charts and little text. `src/components/hiring/overview-analytics.tsx`:
+The dashboard uses `src/components/hiring/overview-analytics.tsx` and `overview-priorities.tsx`.
 
-- **Where they are now.** One bar per current stage, split into within limit and stuck (stuck limits from `STUCK_RULES` in `funnel.ts`). Onsite booked splits into `Visit ahead` and `Decision due` at the visit time.
+- **Candidate pipeline.** The chart separates overdue and undated cases from other open cases. Each stage displays its count. Band thickness uses a square root scale so small groups stay visible. The limits come from `STUCK_RULES` in `funnel.ts`. Booked visits appear under Visit ahead, Decision due or Visit undated.
 - **Offer outlook by subject.** `src/lib/hiring/forecast.ts`: each open candidate first seen in the funnel window counts as the chance to reach Offer from their step, at the same-people step rates (`atLeast`). Range = 10th–90th percentile of the exact count; chance = at least the Capacity tab's hire-now need. Offers, not signed hires; few offers make it rough.
 - **Next emails.** `src/lib/hiring/next-emails.ts`: queue rows from `holds` (worker order), written outbox rows (sending, retrying, needs a look), and reminders on the `runFollowUps` clock. Time = last worker run + 15 minutes (the worker's sleep).
 - **Funnel.** Per step, 100% = people at the step before: moved on, still waiting, left. Never above 100%.
@@ -574,7 +601,7 @@ Kevin asked on 25 November 2026 for an Overview with dense charts and little tex
 Kevin asked for both on 23 November 2026, to present the process to the heads, Gift and admin.
 
 - **Pipeline board.** Removed on 25 November 2026; the Overview analytics board replaced it (see *Overview analytics*).
-- **Demo mode.** `/hiring?demo=1` (the `Demo` button in the tools row) shows one made-up candidate, `Demo – Nicha Suwan`, and made-up `Sample` candidates. The bar at the top gives eight steps, what to say and what to select. Back, Next and the step buttons move the candidate; Good call, the head's Yes and Gift's Approve move it too. `Exit demo` reloads the real page.
+- **Demo mode.** `/hiring?demo=1` (**Practice demo** in **More tools**) shows one made-up candidate, `Demo – Nicha Suwan`, and made-up `Sample` candidates. The bar at the top gives eight steps, what to say and what to select. Back, Next and the step buttons move the candidate; Good call, the head's Yes and Gift's Approve move it too. `Exit demo` reloads the real page.
 - **Nothing is saved or sent.** `installDemoFetch` (`src/lib/hiring/demo.ts`) answers every `/api/hiring` request in the browser. Two read-only requests go to the server: the Capacity tab and the PDF viewer's script files. The upload button marks the demo paper and opens no file dialog. A file link opens a demo PDF. The head's candidate page opens over the screen with the real score form.
 - **Not in the demo.** The candidate's own pages (call booking, the form, visit booking, signing booking), emails, LINE notices, Rules and setup saves, and head schedules.
 - **Check.** `node scripts/dev/verify-hiring-demo.mjs [folder]` (Node 24) runs all eight steps in Chrome with no server data and fails if a hiring request leaves the browser.
@@ -591,7 +618,7 @@ Kevin's decision, 18 November 2026: the full dashboard stays for the owner. HR, 
 | `/hiring?view=admin` | Admin | One card for each visit, by day: time, candidate, subject, head, Print the paper, Upload the completed paper. Past visits with no uploaded paper show first. |
 | `/hiring?view=heads` | Heads with an account | The head picks their name once. One card for each of their visits: time, candidate, résumé, and a link to the candidate page for the scores and the decision. |
 
-- A role screen hides the tabs and the owner alerts. The Admin and Heads screens keep the visit clash alert. `Full dashboard` leads back.
+- A role screen hides the hiring menu and owner alerts. The Admin and Heads screens keep the visit clash alert. Heads with full access can select **Full dashboard** to return.
 - The browser remembers the last role screen (`localStorage`), so `/hiring` opens on it. `Full dashboard` clears this.
 - The screens add no access rule. A person needs a sign-in with Hiring access, as for the full dashboard.
 - Each button sends the same command as the full dashboard (`call_result`, `stop`, the paper upload).
@@ -693,7 +720,7 @@ Where the work stands: local checks passed on the five pull requests. Merge, mig
    - Merge PR B only after the migration is applied. The new code selects the new columns.
    - **Rollback warning.** After the first settings save on the new code, the old code's strict check rejects the new settings keys. To go back, remove these keys from `hiring_settings.config`: `preScreenLimits`, `onsiteLimits`, `preScreenFollowUp`, `onsiteFollowUp`, `preScreenThreshold`, `preScreenWeights`, `acceptedWorkRights`, `seenWorkRights`, `subjectPriority`, `visitStartMinute`, `visitEndMinute`, `resumeRetentionMonths`. The exact SQL is in the description of PR B (#242). The Codex task `CW-20261101-hiring-university-seed` must rebase after PR B merges, for the same reason.
 3. **Merge PR C (#243) and PR D (#244) in that order.** Who: Claude merges after Kevin approves each. Vercel deploys each merge. Automation and Messages stay off. PR C holds the queue and the visit. PR D holds the screens.
-4. **Save Gift's hours on the Rules page, straight after PR D deploys.** Who: Kevin, or Claude with Kevin watching, in Rules and setup under Head office days. Tick Monday to Friday for Gift and save. A day you add gets 10:00 to 16:00. Do this before any pass and before Automation. Gift is the only head for 11 subjects, and Gift is not enrolled in Tutor Attendance, so these saved hours are the only source of Gift's hours. Until they are saved, an old-flow mock link for a Gift-only subject shows no times and gives the LINE contact. Today one candidate is at `paper_passed`. If Gift is missing under Mock interviewers, add Gift, save the rules, then set the days.
+4. **Save Gift's hours on the Rules page, straight after PR D deploys.** Who: Kevin, or Claude with Kevin watching, in Rules and setup under Head office days. Tick Monday to Friday for Gift and save. A day you add gets 10:00 to 16:00. Do this before any pass and before Automation. Gift is the only head for 11 subjects, and Gift is not enrolled in Tutor Attendance, so these saved hours are the only source of Gift's hours. Until they are saved, an old-flow mock link for a Gift-only subject shows no times and offers the contact form. Today one candidate is at `paper_passed`. If Gift is missing under Mock interviewers, add Gift, save the rules, then set the days.
 5. **Merge PR E (#245).** Who: Claude merges after Kevin approves. Vercel deploys it. PR E holds the résumés, the passes and this page. The résumé upload route lives here, so deploy PR E before the SEEK pass.
 6. **Install Node 24.** Who: Kevin approves the install, then Claude runs `brew install node@24`. Then `PATH=/opt/homebrew/opt/node@24/bin:$PATH npm run hiring:worker` must print the usage text. The worker refuses to run below Node 24, so this must be done before switching on, and before step 7 can use `--connect-seek`. Run every command below with this `PATH`.
 7. **Test the SEEK pass on 5 candidates.** Who: Claude runs it on the Mac after Kevin approves.
@@ -703,7 +730,7 @@ Where the work stands: local checks passed on the five pull requests. Merge, mig
    - Stop any paused `--watch` worker first. It holds the worker lock, and the pass cannot start while it runs.
    - Run `HIRING_WRITES_ENABLED=true HIRING_BACKFILL_UNTIL=<ISO time> npm run hiring:backfill -- --seek --limit 5`.
    - Check the counts: `read` is 5, `filesStored` is near 5, and `readFailed` is 0.
-   - Check those 5 rows in the Hiring panel. The table row has a **Résumé** button. The panel section **Original résumé** must not say "(no file yet)". A PDF must show in the frame, and a Word file must show **Download**.
+   - Open **Résumé** for each of those 5 candidates. The heading **Original résumé** must not say "(no file yet)". A PDF must show in the frame, and a Word file must show **Download**.
    - Read the real labels on the SEEK page. The pass looks for a button or tab named "Resumé" (one accent, SEEK's spelling) and a button named "Download document". If `read` is 5 but `filesStored` is 0, SEEK may use different labels. Stop and tell Claude.
 8. **Run the full SEEK pass.** Who: Claude runs it after Kevin approves. Use a stop time about 5 hours ahead. Expect 3 to 4 hours. The pass is finished only when the process exits with code 0 **and** the summary says `stoppedEarly: false`. If it stopped early, or the SEEK list changed while it ran, run the same command again. It skips candidates that are already read. Read the summary: `newWorkRightsAnswers` lists how many new answers appeared. Each new answer shows in Rules as not accepted.
 9. **Run the tracker report.** Who: Claude runs `npm run hiring:backfill -- --tracker-report`. The report writes nothing. The `Hiring Automation` tab holds at most 2,000 candidates. If the current number of candidates (654 on 1 November 2026) plus the `sourcing` and `scheduling` counts is over 2,000, stop and tell Kevin. Run `HIRING_WRITES_ENABLED=true npm run hiring:backfill -- --tracker-import` only if Kevin approves the counts. The import refuses to run without that setting.
@@ -785,7 +812,7 @@ These are explicit operating limits, not completed acceptance checks.
 
 - The Mac must stay awake and signed in to SEEK and to Claude. When it stops, intake, scoring and new invitations stop. Booking links, booking messages and the retention job keep working.
 - "Native" counts as C2 on the candidate's own claim. The exam and the mock are the next check.
-- Visits take 3 hours. Wise classes, leave and caps can leave few times, especially for Chemistry, which has one head. The booking page shows the LINE contact when it has no times.
+- Visits take 3 hours. Wise classes, leave and caps can leave few times, especially for Chemistry, which has one head. The booking page offers a link to contact the hiring team when it has no times.
 - A later Wise change does not move a confirmed visit. The clash shows, and staff act.
 - Changing a head's days in Hiring changes Tutor Attendance for an enrolled head.
 - The Data Health manual **Run** button for booking delivery reports `sent: 0` when an error occurs inside the run. The cron retries.
@@ -798,18 +825,20 @@ All candidate hiring emails copy `people@begiftededucation.com`. Mock calendar e
 
 In **BeGifted Recruitment**, a LINE schedule-bot admin can send `@Thea recruitment setup`. The signed tutor-channel webhook verifies the group name and saves its ID in Hiring settings. This does not change Thea's other group bindings. No candidate data goes to an unregistered group.
 
-At 08:29 Bangkok on each day with paper tests, the `hiring-print-pack` cron posts the day's paper tests and one print link to BeGifted Recruitment, and tags the print person. That person sends `@Thea print setup` once in the group to be tagged; until then the message names "@Aya" as plain text. No paper tests that day means no message. Hiring messages must be on.
+Until 1 December 2026, the 08:29 `hiring-print-pack` cron posted the day's paper tests and a print link to BeGifted Recruitment. Kevin stopped that message; the iMac worker below prints the papers.
 
-Thea posts when a mock is booked, moved or cancelled, and when a candidate books or moves an HR pre-screen call. A call notice links the stored résumé file (`/api/hiring/brief/<token>/resume`); the link opens only while that call is confirmed and the candidate is not stopped or decided, and ends 7 days after the call. A call that HR ends (good call, Stop, hand invite or No answer) gets no notice. On Mondays at 09:00 Bangkok, starting 16 November 2026, Thea lists initial pre-screen emails recorded as sent in the previous Monday–Sunday and confirmed mocks in the current Monday–Sunday. Reminders and failed or uncertain sends are excluded. Empty sections say “None”. Long reports have numbered parts.
+On the office iMac, the LaunchDaemon `com.begifted.hiring-autoprint` (runs as the installing user, no login needed) checks at 08:29 Bangkok and every five minutes thereafter while the Mac is on. With FileVault on, a restart waits at the unlock screen until someone logs in once. The Mac reads the day's paper tests from `GET /api/internal/hiring-print-items` with `Bearer HIRING_PRINT_DEVICE_SECRET`. Its config file holds only that key, `RICOH_USER_CODE` and `PRINT_QUEUE` (the CUPS queue name), never `DATABASE_URL` or `AUTH_SECRET`. Each item has a print token that opens only that candidate's cover and paper and ends at Bangkok midnight. The key must be at least 32 random bytes (`openssl rand -hex 32`), and the config file must be `chmod 600` under a macOS user that staff do not share. Anyone with the key can download every paper of the day before its test starts. Changing the key in Vercel and redeploying stops new reads, but tokens already sent stay valid until Bangkok midnight; an urgent revoke also needs `AUTH_SECRET` rotated, which signs everyone out. A booking moved after it printed is not printed again. To install or update the worker on a Mac, run `curl -fsSL https://raw.githubusercontent.com/kasheesh711/bgscheduler/main/scripts/hiring-autoprint-install.sh | bash`. It finds the Mac's Ricoh queue, gets the user code, downloads a checksum-pinned private Node.js 24, creates the key once and shows it, asks for the admin password to install the LaunchDaemon and set `pmset sleep 0 autorestart 1`, then waits and checks until the key works in Vercel. A "Check hiring printing" dry-run file goes on the Desktop. It prints one cover and the active question paper for each upcoming confirmed booking on the Ricoh IM C300, in monochrome on A4. The worker needs a print queue for this Ricoh (by IP or Bonjour name) that uses the Ricoh PostScript driver; AirPrint queues ignore the user code and the Ricoh refuses the job. The user code is `RICOH_USER_CODE` in the config file; the installer takes it from a saved “Ricoh Default” preset or asks for it once. A changed or cancelled booking is checked again before submission. A missing paper stays eligible for the next scan.
 
-Thea posts the day’s confirmed HR calls to **BeGifted Recruitment** from 08:59 Bangkok. The digest contains names, times and one link to the HR screen. Thea skips days with no calls. The Hiring Booking Messages cron queues it once per Bangkok date. Its early recovery runs can pick up a missed morning run.
+The log and the SQLite receipt ledger are in `~/.bgscheduler-hiring/assessment-print/`. The ledger claims the booking before sending the job to CUPS. If a claim has no receipt, check the Ricoh queue for `BG-paper-<booking ID>` before any manual reprint. Keep the ledger when restarting the worker. To pause printing on the iMac, use `sudo launchctl bootout system/com.begifted.hiring-autoprint`; to resume, `sudo launchctl bootstrap system /Library/LaunchDaemons/com.begifted.hiring-autoprint.plist`. Kevin's laptop still runs the older user LaunchAgent until it is removed.
 
-The `hiring_recruitment_deliveries` ledger stores each part, its retry key, status and receipt. The Monday `/api/internal/hiring-recruitment` cron queues the summary; the existing hiring-delivery cron retries notices. Both hiring switches and the production write gate must be on to send. Unknown outcomes keep the same LINE retry key; after 23 hours they need review. A changed group or cancelled booking suppresses old notices. Migration: `0127_hiring_recruitment.sql`.
+**Recruitment group notices (Kevin, 1 December 2026).** Teachers said there were too many hiring notices. Thea now posts only two kinds to **BeGifted Recruitment**:
 
+- **Paper PASSED**: once for each paper result, when it first counts as a pass (`noticePass` in `src/lib/hiring/paper-check.ts`, key `paper-passed:<result id>`, notice `paper_passed`). It gives the score, the candidate and subject, and the mock time or "not booked yet".
+- **Mock teaching booked, moved or cancelled** (`queueRecruitmentMock`). The head's own group also gets these from the outbox `line` job.
 
-Thea also posts a short notice when a completed pre-screen response is imported after a confirmed form send, and when a mock/onsite invitation email is accepted by Gmail. Each completed form is announced once per candidate; each invitation is announced once per sent email. Changed answers, unchanged imports, reminders and failed or uncertain sends do not create another notice. Booking notices remain separate. These notices use the same recruitment delivery ledger and retry cron.
+Thea does not post HR calls, completed forms, sent invitations, head decisions, the Monday summary, the morning call list, the mock clash warning or the 08:30 print list. The Mac prints the papers (see above). The `hiring-recruitment` and `hiring-print-pack` crons still run, but only to retry queued notices.
 
-**Contact lines.** Each notice about one candidate prints `Email: …` and `Phone: …` on their own lines, or `not recorded`. The phone number exists only after the candidate books the HR call: the head's group notice, and the recruitment group's call, mock, form and invitation notices (`contactLines` in `src/lib/hiring/recruitment.ts`). The Monday summary does not. Notices already queued keep their old text. Form notices wait for the response sync; they do not wait for scoring.
+The `hiring_recruitment_deliveries` ledger stores each part, its retry key, status and receipt. The hiring-delivery cron retries notices. Both hiring switches and the production write gate must be on to send. Unknown outcomes keep the same LINE retry key; after 23 hours they need review. A changed group or cancelled booking suppresses old notices. Migration: `0127_hiring_recruitment.sql`.
 
 ## Paper, tutor recommendation and final review
 
@@ -821,11 +850,21 @@ From 22 November 2026 (Kevin's decision), a new onsite invitation books one visi
 
 Kevin's decision: a counted paper fail no longer waits for a person. `afterPaperCounted` (`src/lib/hiring/paper-check.ts`) runs where `cancelMockAfterFail` ran before (after AI marking, a person's mark change, and a cleared check):
 
-- **Best level 70% to below the pass mark** (`PAPER_CHECK_FROM_PERCENT`): the subject's head checks the paper first. The head comes from Rules → Paper checks (`paperCheckers`; until saved, Tito for EFL/ESL, English Language, English Literature and IELTS), else the first mock interviewer of the subject. Audit `paper-check-requested`; a LINE notice with a 14-day link (`/hiring/paper-check/<token>`, token kind `paper-check`) goes to the head's own tutor group through `hiring_recruitment_deliveries` (notice `paper_check`). The mock stays booked. The head gives a mark for every question; the marks replace the AI's (the AI's first answer stays), audit `paper-check-done`, and the recruitment group hears the outcome. A pass goes on to the mock (no email). A fail is treated as below.
-- **Below 70%, or after the head's check**: the mock of the visit is cancelled (as before) and a styled rejection email (`paperResultEmail`) is queued with `queueFinalResult` and delivered at once. The stage becomes `rejected`.
+- **No near-miss band (Kevin, 1 December 2026).** Below the pass mark is a fail: the mock of the visit is cancelled and a styled rejection email (`paperResultEmail`) is queued with `queueFinalResult` and delivered at once. The stage becomes `rejected`. No head check is requested. From 24 November to 1 December 2026, a best level from 70% (`PAPER_CHECK_FROM_PERCENT`) went to the subject's head first (audit `paper-check-requested`, a 14-day `/hiring/paper-check/<token>` link). A check requested in that time still finishes through its link: the head's marks decide, and a head may still pass it with a written reason (override).
 - **Held for a person** (audit `paper-reject-held`, no email): another subject's paper is not a clear counted fail (waiting for a check, passed, blank or not counted), a mock has started or a head has recorded a recommendation, the candidate has no email, or a later visit is still booked.
-- The dashboard shows the check on the paper sheet and the table cell; the Heads screen lists "Papers to check" first, and a head who gives no mocks (Tito) is in the name picker.
-- Saving the Paper checks editor writes the optional `paperCheckers` key. Update the Mac worker first: older code cannot read the strict config with that key.
+- The dashboard shows an old check on the paper sheet and the table cell. Rules no longer shows the Paper checks editor; the saved `paperCheckers` key stays (the Heads screen name picker reads it).
+
+### Retest in another subject (30 November 2026)
+
+Kevin's decision: a candidate whose paper failed can get **one** retest in a different subject. Staff click **Send retest link** in the candidate panel. Nothing sends it by itself.
+
+- **Who.** Stage `rejected`, the sent Reject decision's email has left (`hiring_outbox` status `sent`), and the result of the `visit_subject` paper is a counted fail (`countedFail`: status `done`, a question tried, below the pass mark, no head override). The candidate has no appointment ahead and Messages is on. One retest per candidate ever: the outbox key `{candidateId}:retest-invite` is the record, so a second click is refused, also after a second Reject.
+- **Email** (`retestEmail`, `src/lib/hiring/retest.ts`; from admin@, copy people@, the BeGifted shell). It names the failed subject, the score as marks and percent, the pass mark read from the saved pass rules (one figure, or one per level when they differ), the subjects the candidate can choose, and the link. The link is the `retest` kind and lives `VISIT_LINK_DAYS` (30 days). The stage stays `rejected` until the candidate books; the worker drops the email if the stage moves before it leaves.
+- **Link page.** The candidate first picks one subject: the subjects ticked on the pre-screen form that are open for hiring and have a head (`retestSubjects`), never one with a paper already sat. The candidate can go back and change the subject before booking. Then it is the normal two-day booking for that subject: the test and the mock together, move once up to 24 hours before the test, Cancel, No-show, and a counted fail cancels the mock. A cancelled or no-show retest visit goes to `no_booking` like any other; **Send new link** then sends a two-day link for the new subject.
+- **Booking** sets `visit_subject` to the new subject and the stage to `onsite_booked`, and marks the old Reject decision `replaced`, so a new result can be sent. The old paper booking and its result stay as history. `visitRows` counts only bookings made after the retest link (the outbox row's time), so the old sat paper never counts as the new visit. The audit row is `send_retest_link` (failed subject, score, choices); the booking's `visit-booking` row has `retest: true`.
+- **Withdraw.** **Withdraw retest link** ends a link sent by mistake, before it books: `inviteExpiresAt` goes to null, so the page shows "no longer active", and an email that has not left is cancelled (one the worker holds right now refuses: try again in a minute). An `uncertain` email is cancelled too, so nobody resends a dead link, but it may have left. The candidate gets no message about the withdraw. The key row stays, so the one retest stays used. After a booking, Cancel visit does this instead. Audit `withdraw_retest_link` records `emailCancelled` and `emailMayHaveLeft`.
+- **"A sent decision stands"** still holds everywhere else: a retest link before booking is the only link that opens for a `rejected` candidate. The second Reject clears `inviteExpiresAt`, so the retest link then ends.
+- **Not covered.** The onsite invitation limits do not apply to the retest (the head's weekly mock limit still does, through the slot list). There is no reminder and no "No booking" expiry for an unused retest link: it closes after 30 days and the candidate stays `rejected`. No migration: the link kind is a short-token index and the stage is unchanged.
 
 For a paper-only booking: in **Admin**, upload the candidate’s scan after the assessment. In **Paper test**, check the marks and select **Confirm pass and invite to mock teaching**. The grade must meet a saved pass mark and the candidate must have an original résumé on file. The candidate waits for the mock invitation.
 
@@ -861,3 +900,29 @@ The approved offer can include a private, 14-day tutor onboarding link and a sep
 - Staff create `Kru <preferred name> x BeGifted` in LINE and add the tutor, every admin on the approved list, and Thea. Save the tutor key after both Wise accounts match the tutor's active contact. An authorized LINE bot admin sends `/progress setup <tutor key>` in the new group. Check Thea's reply and any subject group invites. The final HR check enables Progress Check. Other tutor groups keep their current credential routing.
 - Experts opens a case for a signed join event or a message from an unknown account. An event without an account ID opens a roster check. An Official Account departure opens a case to restore it. Alerts go to the configured HR inbox. HR can compare the current roster, look up available profiles, remove unapproved accounts in LINE and close cases. An alert with an uncertain delivery result stays in review. LINE does not let the bot remove people, create groups or invite people through its Messaging API.
 - For the live pilot, verify the actual offer receipt, LINE sign-in, signing approval, manual invitations, confirmed Experts membership, private unknown-member alert and visible Progress Check setup reply. Check that other groups receive no new alerts. Keep records if you turn either switch off.
+
+## Profile cards
+
+When HR records the signed contract in **Tutor onboarding and Experts access**, Hiring adds one `pending` row to `hiring_profile_cards`. The card job then makes the tutor's BeGifted profile card in Canva: it copies the right page of the starter design, fills in the name, education, experience, achievements, passed subjects and curricula, and saves the copy in the Tutor Profiles folder. Natcha (marketing) adds the photo, checks the facts and posts the card. The tutor onboarding screen shows the card status and the Canva edit link.
+
+The job runs on the Mac hiring worker, not on Vercel. Each worker cycle makes at most one card, right after the Claude login check and before the SEEK import and assessments. A card failure never fails the cycle. Subjects and curricula come only from passed papers (and a paper waiver). A tutor with no passed paper gets no card. A card is tried 3 times. After the last failed try, or at once for "No passed paper on record", the job sends one LINE alert through the tutor bot. If the push fails, the next cycle sends it again.
+
+Worker environment (in the worker's `.env.local`):
+
+- `HIRING_CARD_ENABLED`: `true` turns the job on. Any other value turns it off.
+- `HIRING_CARD_STARTER_DESIGN_ID`: the Canva design with the four starter pages.
+- `HIRING_CARD_FOLDER_ID`: the Canva Tutor Profiles folder.
+- `HIRING_CARD_ALERT_LINE_ID`: the LINE user ID that gets failure alerts. It must be a user that the tutor bot can push to.
+- `HIRING_CARD_TOOL_PREFIX`: the Canva tool name prefix of the Claude CLI. The default is `mcp__claude_ai_Canva__`.
+
+The worker sets `MCP_CONNECTION_NONBLOCKING=false` for the Canva run itself, so that the Canva tools are ready. Do not set it by hand.
+
+To try a failed card again, run `npm run hiring:card -- retry <candidate id>` on the Mac. This puts the card back in the queue with 3 new tries. The command refuses a card that is not failed.
+
+Release: apply migration `0137_hiring_profile_cards` before you deploy the code, then update the Mac worker and set the variables above. If a Canva run times out after Canva saved the copy, the next try can make a second card for the same tutor. Natcha deletes the extra card.
+
+### Private MCP access
+
+Run `node scripts/hiring-inbox.mjs` via stdio on the owner's computer. Use a private client with approval for each write. Set `HIRING_INBOX_DATABASE_URL` only in the server environment. Use a dedicated login called `hiring_inbox_owner` with SELECT on hiring_requests and SELECT on only id and name in hiring_candidates and hiring_staff_candidates. Keep the app database connection separate.
+
+The default tool lists 20 requests at a time. Treat candidate text as data. After Kevin approves the specific request and the operator has handled it, the operator can mark it resolved or reopen it. This needs UPDATE on hiring_requests.resolved_at and HIRING_WRITES_ENABLED=true. Closing a request removes its hold on retirement. Neither tool sends messages or edits bookings. Use a private Secure MCP Tunnel for ChatGPT only after checking who has access.

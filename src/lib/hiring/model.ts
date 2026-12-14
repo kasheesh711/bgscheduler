@@ -5,6 +5,8 @@ import { UNIVERSITY_CATALOG, THAI_UNIVERSITIES } from "./university-catalog";
 import { BANGKOK_INTERNATIONAL_SCHOOLS, TOP_THAI_SCHOOLS } from "./high-school-catalog";
 import { weekHoursSchema, weekHoursText } from "./week-hours";
 
+export const MOCK_TIMES = "Please make every effort to choose a time when your subject head is available. We offer mock teaching Monday to Friday only because our teachers are in class all weekend.";
+export const MOCK_REQUEST = "Mock teaching times";
 export const ZONE = "Asia/Bangkok";
 export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/spreadsheets",
@@ -101,7 +103,8 @@ export type InterviewKind = "paper" | "mock";
 // `two-day` (Kevin, 24 Nov 2026) books the test (Monday to Sunday) and the final-round mock teaching on the same day or a later day
 // (Monday to Friday) together. `visit` (both on one day) and `paper-visit` (test only) are links sent before that.
 // Append only: a short link stores the index of its kind (src/lib/hiring/tokens.ts).
-export const tokenKindSchema = z.enum(["paper", "mock", "visit", "paper-visit", "two-day", "brief", "call", "contract", "onboarding", "paper-check"]);
+// `retest` (Kevin, 30 Nov 2026) is a two-day link that first asks for one new subject, after a counted fail and a sent Reject.
+export const tokenKindSchema = z.enum(["paper", "mock", "visit", "paper-visit", "two-day", "brief", "call", "contract", "onboarding", "paper-check", "retest", "staff-interview", "contact", "staff-contact", "attendance", "staff-attendance"]);
 /** A booking of the visit flows. A row of kind `call` belongs to the HR call list only. */
 export const isVisitBooking = <T extends { kind: string }>(row: T): row is T & { kind: InterviewKind } =>
   row.kind === "paper" || row.kind === "mock";
@@ -112,6 +115,7 @@ export const stageSchema = z.enum([
   "paper_invited",
   "paper_booked",
   "paper_passed",
+  "mock_invited",
   "mock_booked",
   "onsite_invited",
   "onsite_booked",
@@ -380,8 +384,8 @@ export const baseConfigSchema = z
     visitEndMinute: z.number().int().min(1).max(1440).default(960),
     resumeRetentionMonths: z.number().int().min(1).max(120).default(12),
     /**
-     * The head who checks a near-miss paper (PAPER_CHECK_FROM_PERCENT up to the pass mark) in each subject. A subject
-     * with no row goes to its first mock interviewer. Optional with no default, for the same reason as
+     * The head who checked a near-miss paper in each subject until 1 Dec 2026. Now only the Heads screen name picker
+     * reads it. Optional with no default, for the same reason as
      * `workRightsPenalties`; `DEFAULT_PAPER_CHECKERS` applies until a person saves a change.
      */
     paperCheckers: z
@@ -409,10 +413,6 @@ export const OVERRIDE_REASON_MIN = 20;
 /** Kevin, 24 Nov 2026: Tito checks the English papers. Other subjects go to their mock interviewer. */
 export const DEFAULT_PAPER_CHECKERS: NonNullable<HiringConfig["paperCheckers"]> = (["EFL/ESL", "English Language", "English Literature", "IELTS"] as const)
   .map((subject) => ({ subject, canonicalKey: "Tito" }));
-/** The head who checks a near-miss paper in this subject, or null when nobody covers it. */
-export const paperCheckerFor = (config: Pick<HiringConfig, "paperCheckers" | "interviewers">, subject: Subject) =>
-  (config.paperCheckers ?? DEFAULT_PAPER_CHECKERS).find((row) => row.subject === subject)?.canonicalKey
-  ?? config.interviewers.find((head) => head.subjects.includes(subject))?.canonicalKey ?? null;
 
 /** Rules that link two settings. Plain English, because Kevin reads them on the Rules screen. */
 export function configRuleErrors(

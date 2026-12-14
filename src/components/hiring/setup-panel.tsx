@@ -1,7 +1,7 @@
 "use client";
 
 import { startTransition, useEffect, useState } from "react";
-import { DEFAULT_PAPER_CHECKERS, HR_CALENDAR, localDate, PAPER_CHECK_FROM_PERCENT, SUBJECTS, type HiringConfig } from "@/lib/hiring/model";
+import { HR_CALENDAR, localDate, SUBJECTS, type HiringConfig } from "@/lib/hiring/model";
 import {
   daysOf,
   fullPriority,
@@ -27,6 +27,7 @@ import {
 import type { Command, HiringData } from "./dashboard";
 import { PaperLibrary, PassRules } from "./assessment-setup";
 import css from "./dashboard.module.css";
+import styles from "./setup-panel.module.css";
 
 /** What the owner must do for each state of the live read of HR's calendar. */
 export const CALL_CALENDAR_TEXT: Record<HiringData["google"]["callCalendar"], string> = {
@@ -125,8 +126,49 @@ export function SetupPanel({
     });
 
   return (
-    <div className={css.setup}>
+    <div className={styles.setup}>
       <div className={css.setupBar}>
+        <select aria-label="Jump to a setting" value="" onChange={event => {
+          const target = document.getElementById(event.target.value);
+          if (!target) return;
+          target.focus({ preventScroll: true });
+          const bar = event.currentTarget.parentElement!;
+          const workspace = bar.closest("[data-workspace]");
+          if (workspace) workspace.scrollBy({ top: target.getBoundingClientRect().top - workspace.getBoundingClientRect().top - bar.offsetHeight - 20 });
+        }}>
+          <option value="" disabled>Jump to…</option>
+          <optgroup label="Screening and automation">
+            <option value="setup-screening-rules">Screening rules</option>
+            <option value="setup-automation">Automation</option>
+            <option value="setup-connections">Connections</option>
+            <option value="setup-seek-campaigns">SEEK campaigns</option>
+          </optgroup>
+          <optgroup label="Invitations and scoring">
+            <option value="setup-pre-screen-email-rules">Pre-screen email rules</option>
+            <option value="setup-onsite-invitation-rules">Onsite invitation rules</option>
+            <option value="setup-pre-screen-score-weights">Pre-screen score weights</option>
+            <option value="setup-hard-stops">Hard stops</option>
+          </optgroup>
+          <optgroup label="Subjects and heads">
+            <option value="setup-subject-priority">Subject priority</option>
+            <option value="setup-head-office-days">Head office days</option>
+            <option value="setup-mock-interviewers">Mock interviewers</option>
+          </optgroup>
+          <optgroup label="Reference lists">
+            <option value="setup-university-prestige-rules-and-reference-data">University prestige rules and reference data</option>
+            <option value="setup-high-school-list">High school list</option>
+          </optgroup>
+          <optgroup label="Assessments">
+            <option value="setup-paper-pass-marks">Paper pass marks</option>
+            <option value="setup-paper-library">Paper library</option>
+          </optgroup>
+          <optgroup label="Operations">
+            <option value="setup-system">System status</option>
+            <option value="setup-appointments">Appointments</option>
+            <option value="messages">Messages</option>
+            <option value="setup-activity">Recent activity</option>
+          </optgroup>
+        </select>
         <div>
           <p className={total === 100 ? css.railMeta : css.errorText}>
             Weight total: {total}/100. Current invitation threshold: {config.profileThreshold}/100.
@@ -168,7 +210,7 @@ export function SetupPanel({
       </div>
       <div className={css.setupGrid}>
         <section className={css.setupSection}>
-          <h2 className={css.panelTitle}>Screening rules</h2>
+          <h2 className={css.panelTitle} id="setup-screening-rules" tabIndex={-1}>Screening rules</h2>
           <p className={css.panelLede}>
             Weights must total 100. A candidate needs this score, an accepted work-rights answer and a hiring subject to get the form. A candidate who misses only these waits at New, and a change here takes effect on the next cycle. A degree marked not met, no supported subject, no email or earlier contact go to review.
           </p>
@@ -236,7 +278,7 @@ export function SetupPanel({
         </section>
 
         <section className={css.setupSection}>
-          <h2 className={css.panelTitle}>Automation</h2>
+          <h2 className={css.panelTitle} id="setup-automation" tabIndex={-1}>Automation</h2>
           <p className={css.panelLede}>
             Weekend and weekday-after-15:00 teaching availability are required.
           </p>
@@ -272,7 +314,7 @@ export function SetupPanel({
             </p>
           )}
           {!data.writeGate && <p className={css.warnWord}>Production write gate is off.</p>}
-          <h2 className={css.panelTitle}>Connections</h2>
+          <h2 className={css.panelTitle} id="setup-connections" tabIndex={-1}>Connections</h2>
           <p className={css.statusRow}>
             <span>Google</span>
             <span className={data.google.connected ? css.goodWord : css.warnWord}>
@@ -297,7 +339,7 @@ export function SetupPanel({
               onChange={(e) => setConfig({ ...config, connectedEmail: e.target.value })}
             />
           </Field>
-          <h3 className={css.panelTitle}>SEEK campaigns</h3>
+          <h3 className={css.panelTitle} id="setup-seek-campaigns" tabIndex={-1}>SEEK campaigns</h3>
           <p className={css.panelLede}>
             The worker reads each active job ad. An inactive one keeps its candidates and is not read. The job ID is the
             number after <code>jobid=</code> in the SEEK candidates address.
@@ -371,7 +413,7 @@ export function SetupPanel({
         </section>
 
         <section className={css.setupSection}>
-          <h2 className={css.panelTitle}>Pre-screen email rules</h2>
+          <h2 className={css.panelTitle} id="setup-pre-screen-email-rules" tabIndex={-1}>Pre-screen email rules</h2>
           <p className={css.panelLede}>
             Change a number here and the meters on Pipeline change. The profile score a candidate needs to get the form is the invitation threshold under Screening rules.
           </p>
@@ -380,7 +422,7 @@ export function SetupPanel({
         </section>
 
         <section className={css.setupSection}>
-          <h2 className={css.panelTitle}>Onsite invitation rules</h2>
+          <h2 className={css.panelTitle} id="setup-onsite-invitation-rules" tabIndex={-1}>Onsite invitation rules</h2>
           {config.preScreenThreshold === null ? (
             <p className={css.warnWord}>No pass score is set. Automatic onsite invitations cannot run until you set one.</p>
           ) : (
@@ -428,12 +470,12 @@ export function SetupPanel({
             Cancel and no-show free the open places. They do not free the weekly count, because the email has already gone. To send more this week, raise the number.
           </p>
           <p className={css.railMeta}>
-            The booking link lasts 30 days, so the link can expire after 30 days at most. Candidates can move a booking once, up to 24 hours before the visit. Later changes go through staff.
+            The booking link lasts 30 days, so the link can expire after 30 days at most. Candidates can move a visit two times, up to 24 hours before the test. Later changes go through staff (Change time in the candidate panel).
           </p>
         </section>
 
         <section className={css.setupSection}>
-          <h2 className={css.panelTitle}>Pre-screen score weights</h2>
+          <h2 className={css.panelTitle} id="setup-pre-screen-score-weights" tabIndex={-1}>Pre-screen score weights</h2>
           <p className={css.panelLede}>Separate from the profile weights. The total must be 100.</p>
           {(Object.keys(PRE_SCREEN_WEIGHT_LABELS) as Array<keyof typeof PRE_SCREEN_WEIGHT_LABELS>).map((key) => (
             <label key={key} className={css.weightRow}>
@@ -457,7 +499,7 @@ export function SetupPanel({
         </section>
 
         <section className={css.setupSection}>
-          <h2 className={css.panelTitle}>Hard stops</h2>
+          <h2 className={css.panelTitle} id="setup-hard-stops" tabIndex={-1}>Hard stops</h2>
           <p className={css.panelLede}>A candidate who fails one goes to review, even with a high score. No rejection is sent.</p>
           <div className={css.checkList}>
             {[
@@ -507,7 +549,7 @@ export function SetupPanel({
         </section>
 
         <section className={css.setupSection}>
-          <h2 className={css.panelTitle}>Subject priority</h2>
+          <h2 className={css.panelTitle} id="setup-subject-priority" tabIndex={-1}>Subject priority</h2>
           <p className={css.panelLede}>Top subjects go first in both queues. Untick a subject to stop hiring for it.</p>
           {priority.map((row, i) => (
             <div key={row.subject} className={css.priorityRow}>
@@ -545,12 +587,9 @@ export function SetupPanel({
         </section>
 
         <section className={css.setupSection}>
-          <h2 className={css.panelTitle}>Head office days</h2>
+          <h2 className={css.panelTitle} id="setup-head-office-days" tabIndex={-1}>Head office days</h2>
           <p className={css.panelLede}>
             Visits need a head who is in the office for the mock hour. Tick the days, then save that head.
-          </p>
-          <p className={css.warnWord}>
-            This also changes Tutor Attendance. For a head enrolled there, a saved change starts tomorrow.
           </p>
           {config.interviewers
             .filter((head) => head.canonicalKey)
@@ -573,6 +612,7 @@ export function SetupPanel({
                       {state?.state === "enrolled" || ended ? "Tutor Attendance schedule" : fromWise ? "Wise working hours" : "Hiring settings only"}
                     </span>
                   </div>
+                  {state?.state === "enrolled" && <p className={css.warnWord}>This also changes Tutor Attendance. A saved change starts tomorrow.</p>}
                   {fromWise ? (
                     <p className={css.railMeta}>
                       {HEAD_DAYS.flatMap((day, i) => {
@@ -639,7 +679,7 @@ export function SetupPanel({
         </section>
 
         <section className={`${css.setupSection} ${css.setupWide}`}>
-          <h2 className={css.panelTitle}>Mock interviewers</h2>
+          <h2 className={css.panelTitle} id="setup-mock-interviewers" tabIndex={-1}>Mock interviewers</h2>
           <p className={css.panelLede}>
             Give Peat and Ek both Mathematics and Physics. Only a registered, enabled tutor LINE group can receive a booking.
           </p>
@@ -683,7 +723,8 @@ export function SetupPanel({
               <label>
                 <input
                   type="checkbox"
-                  checked={!!interviewer.hoursFromWise}
+                  disabled={interviewer.canonicalKey === "Tito"}
+                  checked={!!interviewer.hoursFromWise && interviewer.canonicalKey !== "Tito"}
                   onChange={(e) => setInterviewer(i, { hoursFromWise: e.target.checked || undefined })}
                 />{" "}
                 Hours from Wise (heads not in Tutor Attendance)
@@ -722,46 +763,8 @@ export function SetupPanel({
           </button>
         </section>
 
-        <section className={`${css.setupSection} ${css.setupWide}`}>
-          <h2 className={css.panelTitle}>Paper checks</h2>
-          <p className={css.panelLede}>
-            A failed paper at {PAPER_CHECK_FROM_PERCENT}% or more goes to this head for a check before the candidate gets a result. The head gets a link in their own LINE group.
-          </p>
-          <div className={css.subjectChecks}>
-            {SUBJECTS.map((subject) => {
-              const rows = config.paperCheckers ?? DEFAULT_PAPER_CHECKERS;
-              return (
-                <label key={subject}>
-                  {subject}{" "}
-                  <select
-                    className={css.input}
-                    value={rows.find((row) => row.subject === subject)?.canonicalKey ?? ""}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        paperCheckers: [
-                          ...rows.filter((row) => row.subject !== subject),
-                          ...(e.target.value ? [{ subject, canonicalKey: e.target.value }] : []),
-                        ],
-                      })
-                    }
-                  >
-                    <option value="">Mock interviewer</option>
-                    {data.tutors.map((tutor) => (
-                      <option key={tutor.canonicalKey} value={tutor.canonicalKey}>
-                        {tutor.name}
-                        {tutor.lineReady ? "" : " — LINE needs setup"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              );
-            })}
-          </div>
-        </section>
-
         <section className={`${css.setupSection} ${css.setupFull}`}>
-          <h2 className={css.panelTitle}>University prestige rules and reference data</h2>
+          <h2 className={css.panelTitle} id="setup-university-prestige-rules-and-reference-data" tabIndex={-1}>University prestige rules and reference data</h2>
           <p className={css.panelLede}>
             US/UK universities receive 40% of this category before ranking points. Global ranks 1–10 add 60%; 11–50 add 50%; 51–100 add 40%; 101–200 add 30%; 201–500 add 20%; 501–1000 add 10%. Chulalongkorn, Thammasat, and Mahidol receive 60%. Use overall US News Best Global Universities ranks from the stated edition. An unverified rank receives no ranking points.
           </p>
@@ -881,7 +884,7 @@ export function SetupPanel({
           </button>
         </section>
         <section className={`${css.setupSection} ${css.setupFull}`}>
-          <h2 className={css.panelTitle}>High school list</h2>
+          <h2 className={css.panelTitle} id="setup-high-school-list" tabIndex={-1}>High school list</h2>
           <p className={css.panelLede}>
             The candidate&apos;s own high school earns the High school weight. A top-tier school gets all the points. A listed school gets half. A school that is not in this list gets none. The name on the CV must be the school name or one of its other names.
           </p>

@@ -1,4 +1,4 @@
-import { chromium, type Page } from "playwright-core";
+import { chromium, errors, type Page } from "playwright-core";
 import { lstat, mkdtemp, readFile, rm, mkdir } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import os from "node:os";
@@ -537,7 +537,7 @@ export async function importSeek(
   const onWebsite = new Map<string, number>();
   const count = (status: string) => onWebsite.set(status, (onWebsite.get(status) ?? 0) + 1);
   try {
-    const { scanned, folders } = await walkSeek(browser, jobId, async ({ page, cards, index, id, status }) => {
+    const scan = () => walkSeek(browser, jobId, async ({ page, cards, index, id, status }) => {
       if (knownIds.has(id)) {
         count(status);
         const contacted =
@@ -562,6 +562,16 @@ export async function importSeek(
         imported++;
         count(status);
       }
+    });
+    const { scanned, folders } = await scan().catch(async (error) => {
+      if (!(error instanceof errors.TimeoutError)) throw error;
+      // Retry once in a clean tab. Keep saved IDs and the import budget, but recount the live folders.
+      const previous = browser.pages()[0];
+      await browser.newPage();
+      await previous?.close();
+      remaining = 0;
+      onWebsite.clear();
+      return scan();
     });
     return {
       scanned,

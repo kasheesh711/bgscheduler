@@ -2,7 +2,7 @@
 
 Kevin remains the BGScheduler owner: website identity `kevhsh7@gmail.com`, GitHub owner `kasheesh711`, and existing Vercel project/team owner. Aoeng develops as GitHub `aoengnatchasmith-spec` and signs into the website and protected preview as `aoengnatchasmith@gmail.com`.
 
-This page describes operating the new controls. Deployment, invitation, and first-login evidence belongs in the [setup execution record](../../.planning/quick/260907-qg5-implement-aoeng-editing-access-owner-con/260907-qg5-SUMMARY.md); a documented procedure is not proof that an external setup step has completed. Aoeng's instructions are in the [Windows guide](./aoeng-windows-setup.md).
+This page describes operating the new controls. A documented procedure is not proof that an external setup step has completed. Aoeng's instructions are in the [Windows guide](./aoeng-windows-setup.md).
 
 ## Three independent permissions
 

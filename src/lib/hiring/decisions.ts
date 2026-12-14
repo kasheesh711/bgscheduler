@@ -8,7 +8,6 @@ import { OFFER_LETTERS, type OfferType } from "./offer-letters";
 import { hiringEmailHtmlFromText } from "./email";
 import { bookingToken } from "./tokens";
 import { hiringOrigin, onboardingEnabled } from "./onboarding-config";
-import { queueRecruitmentHeadDecision } from "./recruitment";
 import { audit, briefMock, callCalendarState, candidateById, completedBriefResult, endVisit, enqueue, settings } from "./service";
 
 export type Decision = "hire" | "reject";
@@ -21,7 +20,7 @@ export function resultEmail(decision: Decision, name: string, subject: string | 
   if (decision === "hire")
     return {
       subject: "Your BeGifted tutor application: good news",
-      body: `Dear ${name},\n\nThank you for visiting BeGifted for your assessment. We are pleased to offer you ${what}.\n\nOur team will contact you soon with the next steps. If you have a question, reply to this email.\n\nBeGifted Education`,
+      body: `Dear ${name},\n\nThank you for visiting BeGifted for your assessment. We are pleased to offer you ${what}.\n\nOur team will contact you soon with the next steps. If you have a question, use the contact link below.\n\nBeGifted Education`,
     };
   return {
     subject: "Your BeGifted tutor application",
@@ -49,7 +48,7 @@ async function assertAllowed(tx: Database, candidate: Awaited<ReturnType<typeof 
   if (decision === "reject" && reason.trim().length < 5) throw new HiringError(400, "Write a reason of at least 5 characters.");
   if (decision === "hire") {
     const { papers, mocks } = await resultsOf(tx, candidate.id);
-    const blockers = hireBlockers(papers, mocks);
+    const blockers = hireBlockers(papers, mocks, !!candidate.paperWaiver && candidate.paperWaiver.subject === candidate.visitSubject);
     if (blockers.length) throw new HiringError(409, blockers.join(" "));
   }
   // Only a visit: an old-flow booking has no Cancel action, so Send ends it instead of stranding the candidate.
@@ -180,14 +179,15 @@ export async function saveBriefDecision(token: string, input: { decision: Decisi
     if (await callCalendarState(db, config, now) !== "readable")
       throw new HiringError(409, "Connect the signing calendar before sending an offer.");
     calendar = config.connectedEmail;
-  } else if (input.decision === "hire" && gift.key && gift.key === booking.interviewerKey)
-    // A tab from before 25 Nov 2026 would send her own Hire into the packet loop she no longer needs.
-    throw new HiringError(409, "This is your own mock. Reload the page, choose the offer letter, then use Hire, send offer.");
+  }
   return withDatabaseTransaction(db, async (tx) => {
     await tx.execute(sql`select id from hiring_candidates where id=${booking.candidateId} for update`);
     const mock = await briefMock(token, tx, now);
     if (now < mock.endTime) throw new HiringError(409, "Send your recommendation after the mock lesson ends.");
     const candidate = await candidateById(tx, mock.candidateId);
+    if(owner && candidate.paperWaiver) throw new HiringError(409, "Send this recommendation to final review after a paper waiver.");
+    if(!owner && !candidate.paperWaiver && input.decision === "hire" && gift.key === mock.interviewerKey)
+      throw new HiringError(409, "This is your own mock. Reload the page, choose the offer letter, then use Hire, send offer.");
     const result = await completedBriefResult(tx, mock);
     if (!result)
       throw new HiringError(409, "Send the completed rubric for this mock first.");
@@ -207,13 +207,11 @@ export async function saveBriefDecision(token: string, input: { decision: Decisi
       const offer = OFFER_LETTERS[owner.offerType].text(candidate.name, candidate.visitSubject ?? candidate.subjects[0]);
       queued = await queueFinalResult(tx, candidate, "hire", reason, owner.actor, offer, now);
     }
-    const [row] = await tx.insert(s.hiringAudit).values({ actor, action: HEAD_DECISION, candidateId: candidate.id,
+    await tx.insert(s.hiringAudit).values({ actor, action: HEAD_DECISION, candidateId: candidate.id,
       detail: { decision: input.decision, reason, head, bookingId: mock.id, mockResultId: result.id,
         ...(owner && queued ? { offer: owner.offerType, decisionId: queued.split(":").at(-1) } : {}) },
-    }).returning({ id: s.hiringAudit.id });
+    });
     if (input.decision === "reject") queued = await queueFinalResult(tx, candidate, "reject", reason, actor, null, now);
-    await queueRecruitmentHeadDecision(tx, candidate, { decision: input.decision, reason, head,
-      subject: mock.subjects[0] ?? null, key: row.id, offerSent: !!owner });
     return { queued };
   });
 }

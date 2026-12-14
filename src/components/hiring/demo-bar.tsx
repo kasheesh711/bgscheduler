@@ -15,12 +15,13 @@ export const useDemoState = () => useSyncExternalStore(subscribeDemo, demoState,
  * A file link opens a demo PDF, and the head's candidate page opens over the screen, because both are links that
  * `demoFetch` cannot answer.
  */
-export function DemoBar({ onStep, briefOpen, setBriefOpen }: { onStep: (view: DemoView) => void; briefOpen: boolean; setBriefOpen: (open: boolean) => void }) {
+export function DemoBar({ record, onStep, briefOpen, setBriefOpen }: { record?: boolean; onStep: (view: DemoView) => void; briefOpen: boolean; setBriefOpen: (open: boolean) => void }) {
   const state = useDemoState();
   const step = DEMO_STEPS[state.step];
   const last = state.step === DEMO_STEPS.length - 1;
   // The screen follows the step: a button on a screen can move the step too (Good call, Yes, Approve).
-  const shown = useRef(-1);
+  // A direct candidate link must stay on the record until the presenter changes steps.
+  const shown = useRef(record ? state.step : -1);
   useEffect(() => {
     if (shown.current === state.step) return;
     shown.current = state.step;
@@ -53,13 +54,15 @@ export function DemoBar({ onStep, briefOpen, setBriefOpen }: { onStep: (view: De
   return (
     <>
       <aside className={css.bar} aria-label="Demo mode">
-        <div className={css.top}>
+        <div className={css.top} data-record={record || undefined}>
           <p className={css.flag}><strong>Demo</strong> Made-up candidate. Nothing is saved or sent.</p>
           <div className={css.tools}>
+            {record && <button type="button" disabled={last} onClick={() => setDemoStep(state.step + 1)}>Next</button>}
             <button type="button" onClick={resetDemo}>Restart</button>
             <a href="/hiring">Exit demo</a>
           </div>
         </div>
+        {!record && <>
         <ol className={css.steps}>
           {DEMO_STEPS.map((item, index) => (
             <li key={item.key}>
@@ -78,7 +81,7 @@ export function DemoBar({ onStep, briefOpen, setBriefOpen }: { onStep: (view: De
             ) : (
               <>
                 <p>{step.say}</p>
-                <p className={css.act}>{state.step === 6 && state.packet ? "This is Gift’s screen now. Read the packet, then select Approve and send offer." : step.act}</p>
+                <p className={css.act}>{state.step === 6 && state.packet ? "This is Gift’s screen now. Read the packet, then select Hire." : step.act}</p>
               </>
             )}
           </div>
@@ -87,6 +90,7 @@ export function DemoBar({ onStep, briefOpen, setBriefOpen }: { onStep: (view: De
             <button type="button" data-primary="" disabled={last} onClick={() => setDemoStep(state.step + 1)}>Next</button>
           </div>
         </div>
+        </>}
       </aside>
       {briefOpen && (
         <div className={css.brief} role="dialog" aria-modal="true" aria-label="The head’s candidate page">

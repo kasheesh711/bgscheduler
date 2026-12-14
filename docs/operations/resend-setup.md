@@ -13,7 +13,7 @@ Staff routing and its flags are unchanged. Repair Resend if tutor delivery fails
 The Sunday 18 October schedules have already been sent. Do not resend them or
 change that day's locked allocation as part of sender configuration work.
 
-Owner: Kevin. Pairs with the engineering plan [`docs/superpowers/plans/2026-10-07-resend-email-transport.md`](../superpowers/plans/2026-10-07-resend-email-transport.md).
+Owner: Kevin.
 
 The code ships in two PRs. **PR1** is the transport, staff routing, sign-in codes, Admissions and the digest switches (no migration). **PR2** is the delivery webhook plus migration 0111.
 

@@ -4,7 +4,7 @@ import { BookingShell, CallBooking } from "../booking";
 
 vi.mock("next/font/google", () => ({ Instrument_Serif: () => ({ variable: "" }) }));
 
-const LINE = "https://line.me/R/ti/p/@699fovgg";
+const HELP = "/hiring/book/t/help";
 // Thursday 5 November 2026, 09:00 and 09:15 in Bangkok, and Friday 09:00. R1 lasts 30 minutes.
 const slots = [
   { date: "2026-11-05", start: "2026-11-05T02:00:00.000Z", end: "2026-11-05T02:30:00.000Z" },
@@ -36,7 +36,7 @@ describe("CallBooking", () => {
     expect(html).toMatch(/<input[^>]*type="tel"[^>]*required/);
     expect(html).toContain("Your phone number");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Confirm R1 interview<\/button>/);
-    expect(html).toContain("Contact BeGifted on LINE");
+    expect(html).toContain("Contact the hiring team");
   });
 
   it("shows a booked R1 interview with one move, and no form until the candidate asks to move", () => {
@@ -45,15 +45,15 @@ describe("CallBooking", () => {
     expect(booked).toContain("09:00–09:30");
     expect(booked).toContain("Move this R1 interview");
     expect(booked).not.toContain('type="tel"');
-    const fixed = page({ call: { start: slots[0].start, end: slots[0].end }, canMove: false, slots: [], notice: `This call has already moved once. Contact BeGifted on LINE: ${LINE}` });
+    const fixed = page({ call: { start: slots[0].start, end: slots[0].end }, canMove: false, slots: [], notice: `This call has already moved once.` });
     expect(fixed).not.toContain("Move this R1 interview");
     expect(fixed).toContain("already moved once");
   });
 
   it("shows the server's notice in place of the times when the calendar cannot be read", () => {
-    const closed = page({ slots: [], notice: `Call times cannot be shown at the moment. Please try again later. Contact BeGifted on LINE: ${LINE}` });
+    const closed = page({ slots: [], notice: `Call times cannot be shown at the moment. Please try again later.` });
     expect(closed).toContain("Call times cannot be shown at the moment.");
-    expect(closed).toContain(`href="${LINE}"`);
+    expect(closed).toContain(`href="${HELP}"`);
     expect(closed).not.toContain('type="tel"');
     expect(closed).not.toContain("Confirm R1 interview");
     // An empty list with no notice still says something.

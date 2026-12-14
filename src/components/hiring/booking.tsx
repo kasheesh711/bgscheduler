@@ -2,20 +2,22 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpen, Check, CircleCheck, FileSignature, Info, MapPin, Video } from "lucide-react";
-import { mockCanFollow, phoneSchema, type Subject, type Slot } from "@/lib/hiring/model";
+import { MOCK_TIMES, PRE_SCREEN_URL, mockCanFollow, phoneSchema, type Subject, type Slot } from "@/lib/hiring/model";
 import type { bookingView, callView, contractView, visitView } from "@/lib/hiring/service";
+import type { staffView } from "@/lib/hiring/staff/booking";
 import { PreScreenQuestions } from "./questions";
 import c from "./booking.module.css";
+import brief from "./brief.module.css";
 import cs from "./candidate.module.css";
+import paperCheck from "./paper-check.module.css";
 type View = Awaited<ReturnType<typeof bookingView>>;
 type VisitView = Awaited<ReturnType<typeof visitView>>;
-type CallView = Awaited<ReturnType<typeof callView> | ReturnType<typeof contractView>>;
-const LINE_URL = "https://line.me/R/ti/p/@699fovgg";
+type CallView = Awaited<ReturnType<typeof callView> | ReturnType<typeof contractView> | ReturnType<typeof staffView>>;
 /** A refusal the server explained; its words are shown as they are. */
 export class ApiError extends Error {}
-/** Network failures, non-JSON replies and empty refusals get one plain sentence with the LINE way out (Opus r30). */
+/** Network failures, non-JSON replies and empty refusals get one plain sentence. */
 export const failure = (e: unknown, what: string) =>
-  e instanceof ApiError && e.message ? e.message : `${what} Try again. Contact BeGifted on LINE: ${LINE_URL}`;
+  e instanceof ApiError && e.message ? e.message : `${what} Try again.`;
 const ZONE = { timeZone: "Asia/Bangkok" } as const;
 const time = (value: string) =>
   new Date(value).toLocaleTimeString("en-GB", { ...ZONE, hour: "2-digit", minute: "2-digit" });
@@ -23,43 +25,20 @@ const day = (value: string) =>
   new Date(value).toLocaleDateString("en-GB", { ...ZONE, weekday: "long", day: "numeric", month: "long" });
 const part = (value: string | Date, options: Intl.DateTimeFormatOptions) =>
   new Date(value).toLocaleDateString("en-GB", { ...ZONE, ...options });
-const Help = () => (
-  <p className={c.help}>
-    <span className={cs.nowrap}>
-      <a href={LINE_URL} rel="noreferrer">
-        Contact BeGifted on LINE
-      </a>
-      .
-    </span>
-  </p>
+const Help = ({ token }: { token: string }) => (
+  <p className={c.help}><a href={`/hiring/book/${token}/help`}>Contact the hiring team</a></p>
 );
 
-/** Server text is plain text. Only the known LINE address becomes a link, so no HTML comes through. */
+function MockTimes({ token }: { token: string }) {
+  return <div className={c.notice}>
+    <Info aria-hidden />
+    <p>{MOCK_TIMES} <a href={`/hiring/book/${token}/help?topic=mock`}>None of these times work</a></p>
+  </div>;
+}
+
 function Linked({ text }: { text: string }) {
-  // "Contact BeGifted on LINE: <address>" reads better as one link with those words (Fable r1).
-  const named = "Contact BeGifted on LINE: " + LINE_URL;
-  const i = text.indexOf(named);
-  if (i >= 0)
-    return (
-      <>
-        {text.slice(0, i)}
-        <a href={LINE_URL} rel="noreferrer">
-          Contact BeGifted on LINE
-        </a>
-        {text.slice(i + named.length) || "."}
-      </>
-    );
-  const at = text.indexOf(LINE_URL);
-  if (at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <a href={LINE_URL} rel="noreferrer">
-        {LINE_URL}
-      </a>
-      {text.slice(at + LINE_URL.length)}
-    </>
-  );
+  if (text.endsWith(PRE_SCREEN_URL)) return <>{text.slice(0, -PRE_SCREEN_URL.length)}<a href={PRE_SCREEN_URL}>Open questionnaire</a></>;
+  return <>{text}</>;
 }
 
 export function VisitNotice({ text }: { text: string }) {
@@ -449,10 +428,10 @@ const VisitPlan = ({ place }: { place?: string }) => (
 );
 
 /** Questions → Times → Booked, so a candidate always sees where they are. */
-function Steps({ at, booked = false }: { at: 0 | 1 | 2 | 3; booked?: boolean }) {
+function Steps({ at, booked = false, first = "Questions" }: { at: 0 | 1 | 2 | 3; booked?: boolean; first?: string }) {
   return (
     <ol className={cs.steps} aria-label="Steps">
-      {["Questions", "Times", "Booked"].map((name, i) => (
+      {[first, "Times", "Booked"].map((name, i) => (
         <li key={name} data-state={i < at || (booked && i === 2) ? "done" : i === at ? "now" : undefined} aria-current={i === at ? "step" : undefined}>
           {(i < at || (booked && i === 2)) && <Check aria-hidden size={14} />}
           {name}
@@ -501,15 +480,72 @@ function Checks({
   );
 }
 
+/** A retest link's first step (Kevin, 30 Nov 2026): one new subject, then the test and mock teaching times for it. */
+function RetestSubject({ view, pick }: { view: VisitView; pick: (subject: Subject) => Promise<void> }) {
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  return (
+    <Layout
+      top={
+        <>
+          <Steps at={0} first="Subject" />
+          <VisitPlan place={view.location} />
+        </>
+      }
+      main={
+        <fieldset className={c.step}>
+          <legend className={c.stepHead}>
+            <span className={c.stepTitle}>Choose one subject for your retest</span>
+          </legend>
+          <p className={c.note}>You can take one retest. Choose a subject, then choose your test time and your mock teaching time.</p>
+          <div className={c.pills}>
+            {view.retestSubjects.map((subject) => (
+              <label key={subject} className={c.pill}>
+                <input
+                  className={c.hidden}
+                  type="radio"
+                  name="retest-subject"
+                  disabled={busy}
+                  // onClick, not onChange: after a failed load the same subject can be tried again.
+                  onClick={async () => {
+                    setBusy(true);
+                    setError("");
+                    try {
+                      await pick(subject);
+                    } catch (e) {
+                      setError(failure(e, "Could not load times."));
+                      setBusy(false);
+                    }
+                  }}
+                />
+                {subject}
+              </label>
+            ))}
+          </div>
+          {error && (
+            <p role="alert" className={c.alert}>
+              <Linked text={error} />
+            </p>
+          )}
+        </fieldset>
+      }
+      side={null}
+    />
+  );
+}
+
 /** One subject and one visit. The server assigns the head, so a time appears once and names no one. */
 export function VisitBooking({
   token,
   view,
   reload,
+  pickSubject,
 }: {
   token: string;
   view: VisitView;
   reload: () => Promise<void>;
+  /** A retest link: load the times of a subject, or (null) go back to the subject list. */
+  pickSubject?: (subject: Subject | null) => Promise<void>;
 }) {
   const [moving, setMoving] = useState(false),
     [chosen, setStart] = useState(""),
@@ -567,7 +603,7 @@ export function VisitBooking({
   }
   // The server sends a notice for an empty list. The fallback keeps the page from ever showing nothing.
   const notice =
-    view.notice ?? (view.slots.length ? null : `No test times are open at the moment. Contact BeGifted on LINE: ${LINE_URL}`);
+    view.notice ?? (view.slots.length ? null : `No test times are open at the moment.`);
   const showForm = (!view.visit || moving) && !notice;
   const keep = moving && (
     <button
@@ -585,6 +621,7 @@ export function VisitBooking({
     </button>
   );
   // A "Next steps" link before booking opens: the answers come first.
+  if (view.waiting === "subject" && pickSubject) return <><RetestSubject view={view} pick={pickSubject} /><Help token={token} /></>;
   if (view.waiting)
     return (
       <>
@@ -603,6 +640,7 @@ export function VisitBooking({
             }
           />
         )}
+        <Help token={token} />
       </>
     );
   const short = (value: string) => part(value, { weekday: "short", day: "numeric", month: "short" });
@@ -619,11 +657,17 @@ export function VisitBooking({
           <>
             {/* While moving, the candidate is choosing times again (Opus r10). */}
             {/* While moving, Times is the step in hand and the visit stays booked (Opus r16). */}
-            {view.twoDay && <Steps at={view.visit && !moving ? 3 : 1} booked={!!view.visit} />}
+            {view.twoDay && <Steps at={view.visit && !moving ? 3 : 1} booked={!!view.visit} first={view.retestSubjects.length ? "Subject" : undefined} />}
             {saved && <Saved>{saved}</Saved>}
             <div className={c.facts}>
               <Fact icon={<BookOpen aria-hidden />} label="Subject">
                 <span className={c.subject}>{view.subject}</span>
+                {/* A retest link before it books: the candidate can still choose another subject. */}
+                {!view.visit && view.retestSubjects.length > 1 && pickSubject && (
+                  <button type="button" className={c.ghost} disabled={busy} onClick={() => pickSubject(null).catch((e) => setError(failure(e, "Could not load the subjects.")))}>
+                    Change subject
+                  </button>
+                )}
               </Fact>
               {/* While choosing times the address sits in the attendance box instead (Sol r22). */}
               {!showForm && (
@@ -684,7 +728,7 @@ export function VisitBooking({
                 {showForm && keep}
                 {view.canMove && !moving && (
                   <div className={c.move}>
-                    <p className={c.note}>You can move this visit once, up to 24 hours before your test.</p>
+                    <p className={c.note}>You can move this visit {view.movesLeft === 1 ? "one more time" : `${view.movesLeft} times`}, up to 24 hours before your test.</p>
                     <button
                       id="move-visit"
                       type="button"
@@ -720,6 +764,7 @@ export function VisitBooking({
                 {view.twoDay ? "Change one or both times. " : ""}Your current times stay booked until you confirm.
               </p>
             )}
+            {(view.twoDay || view.paired) && (!view.visit || moving) && <MockTimes token={token} />}
             {showForm && (
               <Picker
                 id="times-start"
@@ -791,19 +836,6 @@ export function VisitBooking({
                 )}
               />
             )}
-            {/* While a time is still missing: once both are chosen, nothing is blocked. */}
-            {/* While a time is missing: a way out when none works. Once both are chosen, the footer has the link (Sol r17). */}
-            {showForm && (!slot || (view.twoDay && !mock)) && (
-              <p className={c.help}>
-                {!slot ? "No time works? " : "No mock time works? "}
-                <span className={cs.nowrap}>
-                  <a href={LINE_URL} rel="noreferrer">
-                    Contact BeGifted on LINE
-                  </a>
-                  .
-                </span>
-              </p>
-            )}
           </>
         }
         side={
@@ -858,7 +890,7 @@ export function VisitBooking({
         }
       />
       {/* The footer link: when nothing is being chosen, or once every time is chosen (Sol r4–r5, r17). */}
-      {!notice && (!showForm || (!!slot && (!view.twoDay || !!mock))) && <Help />}
+      <Help token={token} />
     </>
   );
 }
@@ -872,12 +904,16 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
     [error, setError] = useState(""),
     [saved, setSaved] = useState("");
   const contract = view.kind === "contract";
-  const appointment = contract ? "contract signing" : "R1 interview";
+  // A staff (office) interview: no phone field, Google Meet or the office.
+  const staff = view.kind === "staff" ? view : null;
+  const noPhone = contract || !!staff;
+  const onsite = contract || staff?.mode === "onsite";
+  const appointment = contract ? "contract signing" : staff ? "interview" : "R1 interview";
   // The list reloads on its own, so a chosen time that has gone is no longer chosen.
   const slot = view.slots.find((s) => s.start === chosen);
   const start = slot?.start ?? "";
   // The server checks the number again; this only keeps the button off until it can pass.
-  const phoneOk = contract || phoneSchema.safeParse(phone).success;
+  const phoneOk = noPhone || phoneSchema.safeParse(phone).success;
   async function book() {
     setBusy(true);
     setError("");
@@ -886,13 +922,15 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
       const r = await fetch(`/api/hiring/book/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(contract ? { start } : { start, phone, ...(view.call ? { move: true } : {}) }),
+        body: JSON.stringify(contract ? { start } : staff ? { start, ...(view.call ? { move: true } : {}) } : { start, phone, ...(view.call ? { move: true } : {}) }),
       });
       const body = await r.json();
       if (!r.ok) throw new ApiError(body.error);
       await reload();
       setSaved(
-        view.call
+        staff
+          ? `Your interview ${view.call ? "has moved" : "is confirmed"}. A confirmation email with the details will follow.`
+          : view.call
           ? "Your R1 interview has moved. The new time is below. A confirmation email and a calendar invitation with the Google Meet link will follow."
           : `Your ${appointment} is confirmed. A confirmation email and a calendar invitation${contract ? "" : " with the Google Meet link"} will follow.`,
       );
@@ -909,7 +947,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
   }
   // The server sends a notice for an empty list. The fallback keeps the page from ever showing nothing.
   const notice =
-    view.notice ?? (view.call || view.slots.length ? null : `There are no open ${appointment} times at the moment. Contact BeGifted on LINE: ${LINE_URL}`);
+    view.notice ?? (view.call || view.slots.length ? null : `There are no open ${appointment} times at the moment.`);
   const showForm = (!view.call || moving) && !notice;
   const keep = moving && (
     <button
@@ -930,10 +968,11 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
     <>
       {saved && <Saved>{saved}</Saved>}
       <div className={c.facts}>
-        <Fact icon={contract ? <FileSignature aria-hidden /> : <Video aria-hidden />} label={contract ? "Signing" : "Video call"}>
-          {view.minutes} minutes {contract ? "with our team" : "on Google Meet with our HR team"}
+        <Fact icon={contract ? <FileSignature aria-hidden /> : onsite ? <MapPin aria-hidden /> : <Video aria-hidden />} label={contract ? "Signing" : staff ? `${staff.role} interview` : "Video call"}>
+          {view.minutes} minutes {contract ? "with our team" : staff ? (onsite ? "at the BeGifted office" : "on Google Meet with the BeGifted team") : "on Google Meet with our HR team"}
         </Fact>
-        {view.kind === "contract" ? <Fact icon={<MapPin aria-hidden />} label="Where">{view.location}</Fact> : <p className={c.note}>Google Calendar sends you the Google Meet link.</p>}
+        {view.kind === "contract" || (staff && onsite) ? <Fact icon={<MapPin aria-hidden />} label="Where">{"location" in view ? view.location : null}</Fact>
+          : <p className={c.note}>{staff ? "Your confirmation email has the Google Meet link." : "Google Calendar sends you the Google Meet link."}</p>}
       </div>
       {view.call && (
         <section>
@@ -952,14 +991,14 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
             <div className={c.ticketBody}>
               <span>{day(view.call.start)}</span>
               <div className={c.ticketRow}>
-                <span>{contract ? "Onsite" : "Google Meet"}</span>
+                <span>{onsite ? "Onsite" : "Google Meet"}</span>
                 <strong>
                   {time(view.call.start)}–{time(view.call.end)}
                 </strong>
               </div>
             </div>
           </div>
-          {!view.canMove && !notice && <p className={c.note}>To change this time, contact BeGifted on LINE.</p>}
+          {!view.canMove && !notice && <p className={c.note}>To change this time, send a request below.</p>}
           {view.canMove && !moving && (
             <div className={c.move}>
               <p className={c.note}>You can move this {appointment} once, before it starts.</p>
@@ -1003,7 +1042,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
             onSelect={(s) => setStart(s.start)}
             tile={(s) => <b>{time(s.start)}</b>}
           />
-          {!contract && <label className={c.field}>
+          {!noPhone && <label className={c.field}>
             <span className={c.stepTitle}>Your phone number</span>
             <input
               id="call-phone"
@@ -1041,7 +1080,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
           />
         </>
       )}
-      {!notice && <Help />}
+      <Help token={token} />
     </>
   );
 }
@@ -1066,21 +1105,29 @@ export function BookingShell({
   bare = false,
   booked = false,
 }: {
-  kind?: "visit" | "mock" | "paper" | "brief" | "call" | "contract" | "onboarding" | "paper-check" | "print";
+  kind?: "contact" | "visit" | "mock" | "paper" | "brief" | "call" | "contract" | "staff" | "onboarding" | "paper-check" | "print";
   children: ReactNode;
   bare?: boolean;
   /** Booked: the title says "Your …", not "Book your …". */
   booked?: boolean;
 }) {
+  // The head's paper check has the plain shell of the interviewer brief (BriefShell): no banner, and the page's own
+  // header line. The head opens it from LINE on a phone, and the paper must be on the first screen.
+  if (kind === "paper-check")
+    return (
+      <main className={`${c.page} ${brief.shell} ${paperCheck.page}`} data-brief="" data-bare={bare ? "" : undefined}>
+        <div className={brief.wrap}>{children}</div>
+      </main>
+    );
   return (
-    <main className={c.page} data-brief={kind === "brief" || kind === "paper-check" ? "" : undefined} data-bare={bare ? "" : undefined}>
+    <main className={c.page} data-brief={kind === "brief" ? "" : undefined} data-bare={bare ? "" : undefined}>
       {/* `bare`: the page is open inside the head's Hiring screen, which has its own header. */}
-      {!bare && <header className={c.hero} data-brief={kind === "brief" || kind === "paper-check" ? "" : undefined} data-wide={kind === "paper-check" ? "" : undefined}>
+      {!bare && <header className={c.hero} data-brief={kind === "brief" ? "" : undefined}>
         <div className={c.heroInner}>
           <p className={c.brand}>BeGifted Education</p>
           <h1 className={c.title}>
-            {kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "paper-check" ? "Re-mark " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
-            <em>{kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "paper-check" ? "paper" : kind === "contract" ? "contract signing" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
+            {kind === "contact" ? "Contact " : kind === "onboarding" ? "Tutor " : kind === "brief" ? "Interview " : kind === "print" ? "Print " : kind && !booked ? "Book your " : "Your "}
+            <em>{kind === "contact" ? "the hiring team" : kind === "print" ? "papers" : kind === "onboarding" ? "onboarding" : kind === "brief" ? "brief" : kind === "contract" ? "contract signing" : kind === "staff" ? "interview" : kind === "call" ? "R1: HR Interview" : kind === "visit" ? "onsite visit" : kind === "mock" ? "mock teaching session" : kind === "paper" ? "paper assessment" : "booking"}</em>
           </h1>
         </div>
       </header>}
@@ -1118,11 +1165,13 @@ export function HiringBooking({ token }: { token: string }) {
   }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
   // A page left open shows old times, so the list reloads when the candidate comes back to the tab.
   // One list with no subject choice: the visit and the HR call.
-  const visit = view?.kind === "visit" || view?.kind === "call" || view?.kind === "contract";
+  const visit = view?.kind === "visit" || view?.kind === "call" || view?.kind === "contract" || view?.kind === "staff";
+  // A retest link names its chosen subject on each load, so a reload keeps the candidate on that subject's times.
+  const retestPick = view?.kind === "visit" && view.retestSubjects.length && view.subject ? [view.subject as Subject] : undefined;
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState !== "visible" || !view || (!visit && !subjects.length)) return;
-      load(visit ? undefined : subjects).catch(() => {});
+      load(visit ? retestPick : subjects).catch(() => {});
     };
     document.addEventListener("visibilitychange", refresh);
     return () => document.removeEventListener("visibilitychange", refresh);
@@ -1166,7 +1215,7 @@ export function HiringBooking({ token }: { token: string }) {
       setBusy(false);
     }
   }
-  const old = view && view.kind !== "visit" && view.kind !== "call" && view.kind !== "contract" ? view : null;
+  const old = view && view.kind !== "visit" && view.kind !== "call" && view.kind !== "contract" && view.kind !== "staff" ? view : null;
   const selectionBooked =
     !!old && subjects.some((subject) => old.bookings.some((booking) => booking.kind === old.kind && booking.subjects.includes(subject)));
   const form = !!old && old.enabled && !selectionBooked;
@@ -1181,14 +1230,20 @@ export function HiringBooking({ token }: { token: string }) {
       {saved && <Saved>Your appointment is confirmed. The details are below. Your confirmation email and calendar invitation will follow.</Saved>}
       {!view ? (
         error ? (
-          !error.includes(LINE_URL) && <VisitNotice text="Contact BeGifted if you need a new booking link." />
+          <VisitNotice text="Use the contact link in your latest email if you need a new booking link." />
         ) : (
           <BookingLoading />
         )
       ) : view.kind === "visit" ? (
         // A new key when the questions give way to the times, so the times start from the fresh view (code review r4).
-        <VisitBooking key={view.waiting ?? "times"} token={token} view={view} reload={() => load()} />
-      ) : (view.kind === "call" || view.kind === "contract") ? (
+        <VisitBooking
+          key={view.waiting ?? "times"}
+          token={token}
+          view={view}
+          reload={() => load(retestPick)}
+          pickSubject={(subject) => load(subject ? [subject] : undefined)}
+        />
+      ) : (view.kind === "call" || view.kind === "contract" || view.kind === "staff") ? (
         <CallBooking token={token} view={view} reload={() => load()} />
       ) : (
         <>
@@ -1203,6 +1258,7 @@ export function HiringBooking({ token }: { token: string }) {
                 : "Allow two hours for each subject. Choose your subjects before you choose a time."}
             </p>
           </div>
+          {view.kind === "mock" && <MockTimes token={token} />}
           <fieldset className={c.step}>
             <legend className={c.stepHead}>
               <span className={c.stepTitle}>Subjects</span>
@@ -1299,7 +1355,7 @@ export function HiringBooking({ token }: { token: string }) {
               />
             </>
           )}
-          <Help />
+          <Help token={token} />
         </>
       )}
     </BookingShell>

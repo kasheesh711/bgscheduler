@@ -174,14 +174,6 @@ Public routes are exactly the middleware allowlist (`src/middleware.ts:10-26`): 
 
 ### Frontend
 
-#### Design system
-- **Palette**: sky-blue primary (OKLCH hue 230) + amber accent, cream backgrounds; semantic tokens `--available` / `--blocked` / `--conflict` / `--free-slot` (`src/app/globals.css:18-21`, `:94-97`)
-- **Layout**: side-by-side search/compare split on `/search`; viewport-height with internal panel scrolling; full-width operational pages elsewhere. Persistent `AppNav` top bar in the `(app)` route group with an `AppNavSkeleton` Suspense fallback that avoids `usePathname()` (required by `cacheComponents` on dynamic segments).
-- **Navigation**: **22 tools** grouped into 6 sections — Scheduling & Tutors (9), Student Lifecycle (6), Finance & Revenue (3), Market Intelligence (1), Research & Reference (1), Data & Audit (2) — declared once in `src/lib/navigation/tools.ts`. **Seven** tools carry live count badges (`NavBadgeKey`, `tools.ts:32-39`: `leaveRequests`, `lineReviews`, `progressTests`, `creditControl`, `payroll`, `wiseReconciliation`, `dataHealth`) fed by `/api/home/summary` → `getHomeSummaryPayload`; **four** are pinned as shortcuts (Scheduler, Search, Class Assignments, Data Health).
-- **Fonts**: Inter + JetBrains Mono via `next/font/google`; dark mode supported.
-- **Session blocks**: shared `session-colors.ts` (RGBA fills, solid 3px left borders); free-gap green tint via `computeFreeGaps()`; D/M date format throughout compare.
-- **Tutor colors**: `TUTOR_COLORS = ["#3b82f6", "#e67e22", "#7c3aed"]` (`src/components/compare/session-colors.ts:51`).
-
 #### Pages (31 `page.tsx` files — 26 in the `(app)` group)
 
 26 routable pages live under `src/app/(app)/`; 5 more sit outside it — three shell-free A4 print surfaces in `src/app/(print)/`, the `/login` page, and the public token-gated `/schedule/[token]` parent page. Nav labels and section order come from `src/lib/navigation/tools.ts`.

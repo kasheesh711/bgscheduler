@@ -1,4 +1,4 @@
-import { computeSheet, passRulesFor, rubricTotals, type MockRubric, type PaperMarks } from "./marking-sheet";
+import { sheetFor, rubricTotals, type MockRubric, type PaperMarks } from "./marking-sheet";
 import type { HiringConfig, Subject } from "./model";
 
 type Booking = {
@@ -92,10 +92,10 @@ export function assessmentRows(bookings: Booking[], papers: TrackerRow[], mocks:
  * What stops the Hire button: one mock result, and every uploaded paper finished. A person must clear a result that needs a
  * check. A "pass mark missing" sheet counts, because its marks exist. Reject has its own rule.
  */
-export function hireBlockers(papers: Result[], mocks: Result[]) {
+export function hireBlockers(papers: Result[], mocks: Result[], paperWaived = false) {
   const blockers: string[] = [];
   // A past result from the tracker is not a result of this visit, and it may say Not Passed.
-  if (!papers.some((p) => p.source !== "tracker")) blockers.push("No paper result yet.");
+  if (!paperWaived && !papers.some((p) => p.source !== "tracker")) blockers.push("No paper result yet.");
   if (!mocks.some((m) => m.source !== "tracker")) blockers.push("No mock result yet.");
   if ([...papers, ...mocks].some((r) => r.status === "needs_check")) blockers.push("A result needs a person to check it.");
   if (papers.some((p) => p.status !== "done" && p.status !== "needs_check")) blockers.push("A paper is not finished.");
@@ -123,12 +123,14 @@ export function paperScore(paper: PaperLike, config: Pick<HiringConfig, "paperPa
   if (paper.history) return { ...empty, verdict: "recorded", note: paper.history.outcome || null };
   if (paper.status === "marking" || paper.status === "uploaded") return { ...empty, verdict: "marking" };
   if (paper.status === "failed" || !paper.marks) return { ...empty, verdict: "failed" };
-  const sheet = computeSheet(paper.marks, passRulesFor(config, paper.subject as Subject));
+  const sheet = sheetFor(paper.marks, config, paper.subject as Subject);
   const tried = sheet.levels.filter((l) => l.result !== "not_done" && l.max > 0);
   // A pass names the level it allows; anything else names the best try, which is what a head checks.
-  const passed = PASS_ORDER.map((level) => tried.find((l) => l.level === level && l.result === "passed")).find(Boolean);
-  const best = passed ?? [...tried].sort((a, b) => b.scored / b.max - a.scored / a.max)[0];
-  const base = { ...empty, percent: best ? Math.round((best.scored / best.max) * 1000) / 10 : 0, passMark: best?.passPercent ?? null, level: best?.level ?? null, scored: best?.scored ?? 0, max: best?.max ?? 0 };
+  const passed = sheet.result === "passed" ? PASS_ORDER.map((level) => tried.find((l) => l.level === level && l.result === "passed")).find(Boolean) : undefined;
+  // A failed required level decides the result, so it is the figure shown.
+  const required = sheet.levels.find((l) => l.level === sheet.failedRequired);
+  const best = passed ?? required ?? [...tried].sort((a, b) => b.scored / b.max - a.scored / a.max)[0];
+  const base = { ...empty, percent: best?.max ? Math.round((best.scored / best.max) * 1000) / 10 : 0, passMark: best?.passPercent ?? null, level: best?.level ?? null, scored: best?.scored ?? 0, max: best?.max ?? 0 };
   if (paper.status === "needs_check") return { ...base, verdict: "needs_check" };
   // A pass keeps the passed level's own percent, so the number and the level agree.
   if (check?.done && !paperCheckIsStale(paper, check)) return { ...base, verdict: check.done.passed ? "pass" : "fail", percent: check.done.passed ? base.percent : check.done.percent, head: check.done.head, note: check.done.override ? `Head override: ${check.done.override}` : null };
@@ -143,10 +145,10 @@ export function mockScore(rubric: MockRubric) {
 }
 
 /** Where a visit sits in the work list. The order of LANES is the order of urgency. */
-export const LANES = ["late_scan", "check", "rubric", "scan", "decide", "waiting", "upcoming", "finished"] as const;
+export const LANES = ["late_scan", "check", "reject", "scan", "waiting", "upcoming", "finished"] as const;
 export type Lane = (typeof LANES)[number];
 
-export function laneOf(row: AssessmentRow, papers: Result[], mocks: Result[], verdicts: Verdict[], decided: boolean, now = new Date()): Lane {
+export function laneOf(row: AssessmentRow, papers: Result[], mocks: Result[], verdicts: Verdict[], decided: boolean, now = new Date(), paperWaived = false): Lane {
   if (row.history || decided || row.status === "cancelled" || row.status === "no_show") return "finished";
   const own = (r: Result) => r.source !== "tracker";
   const results = [...papers, ...mocks].filter(own);
@@ -154,12 +156,10 @@ export function laneOf(row: AssessmentRow, papers: Result[], mocks: Result[], ve
   if (results.some((r) => r.status === "needs_check" || r.status === "failed" || r.stuck)) return "check";
   if (!row.started) return "upcoming";
   // A scan before the mock still helps the head; after the mock (or with none booked) it is late.
-  if (row.kinds.includes("paper") && !papers.some(own)) return row.mockAt && row.mockAt > now ? "scan" : "late_scan";
-  if (verdicts.includes("checking") || results.some((r) => r.status === "marking" || r.status === "uploaded")) return "waiting";
-  // A paper that did not pass is final: a person sends the rejection without waiting for the mock.
-  if (verdicts.includes("fail") && !verdicts.includes("pass")) return "decide";
-  if (row.mockAt && row.mockAt <= now && !mocks.some(own)) return "rubric";
-  if (!hireBlockers(papers, mocks).length) return "decide";
+  if (!paperWaived && row.kinds.includes("paper") && !papers.some(own)) return row.mockAt && row.mockAt > now ? "scan" : "late_scan";
+  // A paper that did not pass is final, and only this screen sends that rejection email.
+  if (verdicts.includes("fail") && !verdicts.includes("pass")) return "reject";
+  // The mock rubric belongs to Mock teaching and the hire decision to Gift's screen (Kevin, 1 Dec 2026).
   return "waiting";
 }
 

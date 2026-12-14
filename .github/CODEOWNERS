@@ -80,7 +80,7 @@ SKILL.md @kasheesh711
 
 # Feedback autowriter: the Wise write path, billing, model routes, retention, roster and routes.
 # The operating loop's agents may only auto-merge data-only fixes elsewhere in the domain; these
-# always need the owner (plan .planning/quick/260929-lop-autowriter-operating-loop/).
+# always need the owner.
 /src/lib/feedback-autowriter/submit.ts @kasheesh711
 /src/lib/feedback-autowriter/billing.ts @kasheesh711
 /src/lib/feedback-autowriter/store.ts @kasheesh711

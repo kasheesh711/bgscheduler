@@ -10,7 +10,7 @@ import { hiringEmailAssetUrl, teacherEmailLogoUrl, type HIRING_EMAIL_ASSET_FILES
 import { teacherEmailPublicBaseUrl } from "@/lib/teacher-emails/config";
 import type { Subject } from "./model";
 
-export const HIRING_LINE_URL = "https://line.me/R/ti/p/@699fovgg";
+export const CONTACT_NOTE = "Questions about your application? Contact the hiring team.";
 
 const CAMBRIDGE = "https://www.cambridgeinternational.org/programmes-and-qualifications/";
 const syllabus = (title: string, slug: string): EmailResource => ({
@@ -163,6 +163,8 @@ export type HiringHero = keyof typeof HEROES;
 /** One candidate email. The plain-text and HTML parts come from these same fields. */
 export interface HiringEmail {
   subject: string;
+  /** The line above the title. Tutor emails keep "Tutor hiring"; staff (office) emails say "Careers". */
+  category?: string;
   /** Hidden inbox preview line. */
   preheader: string;
   title: string;
@@ -190,17 +192,14 @@ export interface HiringEmail {
 
 const SIGN_OFF = "BeGifted Education";
 const PROCESS_HEADING = "How our process works";
-const FOOTER = {
-  note: "Questions? Reply to this email, or message us on LINE.",
-  preferences: { label: "Message us on LINE", url: HIRING_LINE_URL },
-};
+const FOOTER = { note: CONTACT_NOTE };
 
 function render(email: HiringEmail, blocks: CompanyBlock[]): string {
   return renderCompanyEmail({
     subject: email.subject,
     preheader: email.preheader,
     title: email.title,
-    category: "Tutor hiring",
+    category: email.category ?? "Tutor hiring",
     tone: email.tone === "ink" ? "navy" : "white",
     logoUrl: teacherEmailLogoUrl(teacherEmailPublicBaseUrl()),
     ...(email.hero ? { hero: { url: asset(HEROES[email.hero].file), alt: HEROES[email.hero].alt } } : {}),
@@ -236,7 +235,7 @@ export function hiringEmail(email: HiringEmail): { subject: string; text: string
     ...(email.after ?? []),
     ...(email.links ?? []).map((link) => `${link.title}:\n${link.url}`),
     process && [PROCESS_HEADING, ...process.map((step, n) => [`${n + 1}. ${step.heading}${step.state === "current" ? " (You are here)" : step.state === "done" ? " (Done)" : ""}`, ...(step.paragraphs ?? [])].join("\n"))].join("\n\n"),
-    `${FOOTER.note} ${HIRING_LINE_URL}`,
+    CONTACT_NOTE,
     SIGN_OFF,
   ].filter(Boolean).join("\n\n");
   return { subject: email.subject, text, html: render(email, blocks) };

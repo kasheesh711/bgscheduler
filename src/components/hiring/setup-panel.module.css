@@ -1,0 +1,50 @@
+.setup { display: contents; font-size: 14px; }
+.setup > div:first-child {
+  flex-shrink: 0;
+  background: var(--tint);
+  border-top: 1px solid var(--line);
+}
+.setup > div:first-child select { color: var(--accent-text); font-weight: 580; }
+.setup > div:first-child button { background: #3538c8; color: #fff; }
+.setup > div:first-child button:hover:not(:disabled) { background: #2629a6; }
+.setup section { padding: 20px; gap: 10px; }
+.setup section :is(h2, h3)[id] { font-size: 18px; letter-spacing: -.02em; }
+.setup section :is(h2, h3)[id]:not(:first-child) { margin-top: 12px; }
+.setup section :is(input:not([type="file"], [type="checkbox"]), select) {
+  min-height: 36px;
+  border-color: var(--stone);
+  background: var(--paper);
+  color: var(--ink);
+}
+.setup input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--accent-text); }
+.setup section button { min-height: 36px; border-radius: 8px; }
+.setup section fieldset { min-width: 0; padding-block: 12px; gap: 10px; }
+.setup section > table { min-width: 0; table-layout: fixed; }
+.setup section > table :is(th, td) { overflow-wrap: anywhere; vertical-align: middle; }
+.setup section > table td:first-child { font-weight: 600; }
+.setup section > table label { display: inline-flex; align-items: center; min-height: 36px; }
+.setup section > table label:focus-within { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+@media (max-width: 719px) {
+  .setup section { padding-inline: 16px; }
+  .setup > div:first-child > div { font-size: 12px; }
+  .setup section :is(input:not([type="file"], [type="checkbox"]), select) { min-height: 44px; font-size: 16px; }
+  .setup section :is(button, label) { min-height: 44px; }
+  .setup section > table { font-size: 13px; }
+  .setup section > table label { display: flex; min-height: 44px; }
+}
+
+/* The send limits and logs share one workspace below the rules. */
+.setup + div:has(> .operations) { flex-direction: column; }
+.operations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 1px;
+  background: var(--line);
+  overflow-wrap: anywhere;
+}
+.operations section { min-width: 0; background: var(--paper); padding: 18px; border: none; }
+.operations h2 { font-size: 17px; font-weight: 660; }
+.operations :is(h2, .log):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
+.log { max-height: min(360px, 48dvh); overflow: auto; scrollbar-gutter: stable; }
+.log li { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.log li button { min-height: 44px; }
