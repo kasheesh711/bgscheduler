@@ -59,6 +59,7 @@ export function PassRules({ config, setConfig }: { config: HiringConfig; setConf
     <section className={`${css.setupSection} ${css.setupFull}`}>
       <h2 className={css.panelTitle} id="setup-paper-pass-marks" tabIndex={-1}>Paper pass marks</h2>
       <p className={css.panelLede}>The percentage a candidate needs to pass each level. A blank level shows the marks and says the pass mark is missing. Save with the button above.</p>
+      <p className={css.panelLede}>For English Language and English Literature, a score from 65% to below 70% goes to the subject head for review. The mock stays booked until the head decides.</p>
       <div className={css.universityScroll}>
         <table className={css.sheetTable}>
           <thead>
