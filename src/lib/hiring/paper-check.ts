@@ -11,7 +11,7 @@ import { audit, cancelFailedMock, candidateById, countedFail, lockCandidate, set
 import { bookingToken, readBookingToken } from "./tokens";
 import { deliverOutbox } from "./worker";
 
-// English Language and Literature use the Heads queue. The same two audit events also serve older check links.
+// All three English tracks use the Heads queue. The same two audit events also serve older check links.
 export const PAPER_CHECK_REQUESTED = "paper-check-requested";
 export const PAPER_CHECK_DONE = "paper-check-done";
 const LINK_DAYS = 14;
@@ -42,7 +42,7 @@ export const overrideStands = (done: AuditRow | undefined, result: { updatedAt: 
 export async function headOverride(db: Database, result: { id: string; updatedAt: Date }) {
   return overrideStands(stateOf(await checkRows(db, [result.id]), result.id).done, result);
 }
-const englishPaper = (subject: Subject) => subject === "English Language" || subject === "English Literature";
+const englishPaper = (subject: Subject) => subject === "English Language" || subject === "English Literature" || subject === "EFL/ESL";
 const overrideFrom = (subject: Subject) => englishPaper(subject) ? 65 : PAPER_CHECK_FROM_PERCENT;
 function needsEnglishCheck(subject: Subject, sheet: PaperSheet) {
   if (!englishPaper(subject) || sheet.result !== "not_passed") return false;
