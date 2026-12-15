@@ -1,8 +1,9 @@
+import { signingUpload } from "@/lib/hiring/signing-documents";
 import { attendance } from "@/lib/hiring/attendance";
 import { deliverRequestAlerts, saveRequest } from "@/lib/hiring/contact";
 import { after, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { subjectSchema } from "@/lib/hiring/model";
+import { HiringError, subjectSchema } from "@/lib/hiring/model";
 import { hiringError, requireSameOrigin } from "@/lib/hiring/http";
 import { answerPreScreen, questionsOpen, bookCall, bookContract, contractView, bookInterview, bookingView, bookVisit, callView, visitView } from "@/lib/hiring/service";
 import { portfolioUploadHandler } from "@/lib/hiring/portfolio";
@@ -73,6 +74,11 @@ export async function POST(
     if (visit && body && typeof body === "object" && "answers" in body) {
       await answerPreScreen(token, body.answers);
       return NextResponse.json({ ok: true }, { headers });
+    }
+    if (kind === "contract" && body?.type === "blob.generate-client-token") {
+      const view = await contractView(token);
+      if (!view.enabled || view.call) throw new HiringError(409, "Signing uploads are closed.");
+      return NextResponse.json(await signingUpload(request, body, view.decisionId), { headers });
     }
     const book = visit ? bookVisit : kind === "call" ? bookCall : kind === "contract" ? bookContract : bookInterview;
     const booking = await book(token, body);

@@ -1,3 +1,4 @@
+import { signingFiles, verifySigningFiles } from "./signing-documents";
 import { retireVisit } from "./retirement";
 import { z } from "zod";
 import { queueRecruitmentMock } from "./recruitment";
@@ -879,7 +880,9 @@ export async function approvedOffers(db: Database): Promise<OfferRow[] | null> {
     return {
       candidateId, decisionId, outboxKey: key, name, subject: visitSubject ?? subjects[0] ?? null,
       emailStatus: email?.status ?? null, sentAt: email?.sentAt?.toISOString() ?? null, offerType,
-      booking: booking ? { start: booking.startTime.toISOString(), end: booking.endTime.toISOString(), ...(booking.evidence.attendanceConfirmedAt ? { attendanceConfirmed: true } : {}) } : null,
+      booking: booking ? { start: booking.startTime.toISOString(), end: booking.endTime.toISOString(),
+        documents: booking.evidence.decisionId === decisionId ? signingFiles.parse(booking.evidence.documents).map(f => f.kind) : undefined,
+        ...(booking.evidence.attendanceConfirmedAt ? { attendanceConfirmed: true } : {}) } : null,
       uploadedAt: pdfs?.get(candidateId) ?? null,
       submittedAt: form?.candidateId === candidateId ? form.submittedAt.toISOString() : null,
       unknown: { email: emails === null, offerType: !offerType, booking: !bookings, pdf: !pdfs, form: !forms },
@@ -2208,14 +2211,14 @@ const hrBusyCache = globalThis as { __bgscheduler_hiringHrBusy?: HrBusyRead };
  * link must not be able to flood Google. A failed read stays cached too. `fresh` is the confirm step: it always reads
  * live, and it drops the kept answer so a refusal is not followed by a list that still shows the same time.
  */
-async function hrBusy(db: Database, config: HiringConfig, now: Date, fresh = false) {
+async function hrBusy(db: Database, config: HiringConfig, now: Date, fresh = false, signing = false) {
   const dates = businessDates(now, config.holidays);
   const from = instant(dates[0], CALL_DAY_START),
     to = instant(dates.at(-1)!, CALL_DAY_END);
-  const key = `${config.connectedEmail}|${from.toISOString()}|${to.toISOString()}`;
+  const key = `${signing}|${config.connectedEmail}|${from.toISOString()}|${to.toISOString()}`;
   const hit = hrBusyCache.__bgscheduler_hiringHrBusy;
   if (!fresh && hit?.key === key && Date.now() - hit.at < 60_000) return { dates, busy: await hit.read };
-  const read = readHrBusy(config.connectedEmail, from, to, db);
+  const read = readHrBusy(config.connectedEmail, from, to, db, signing);
   hrBusyCache.__bgscheduler_hiringHrBusy = fresh ? undefined : { at: Date.now(), key, read };
   // The kept promise must not become an unhandled rejection when no later page read awaits it.
   if (!fresh) read.catch(() => {});
@@ -2230,10 +2233,10 @@ const CALL_PASSED = "Your R1 interview time has passed. BeGifted will contact yo
  * Can the call page show times now? Rules and setup shows this, and no call link leaves unless it says `readable`.
  * It shares the page's 60-second read, so it reports what a candidate would get.
  */
-export async function callCalendarState(db: Database, config: HiringConfig, now = new Date()) {
+export async function callCalendarState(db: Database, config: HiringConfig, now = new Date(), signing = false) {
   if (!(await googleConnectionStatus(config.connectedEmail, db)).freeBusy) return "reconnect" as const;
   try {
-    await hrBusy(db, config, now);
+    await hrBusy(db, config, now, signing, signing);
     return "readable" as const;
   } catch (error) {
     if (!(error instanceof HiringError)) throw error;
@@ -3358,12 +3361,13 @@ export const sourceHash = (value: unknown) =>
     )
     .digest("hex");
 
-const contractBookingSchema = z.object({ start: z.iso.datetime({ offset: true }) }).strict();
+const contractBookingSchema = z.object({ documents: signingFiles.default([]), start: z.iso.datetime({ offset: true }) }).strict();
 
 async function openContract(db: Database, decisionId: string) {
   const [row] = await db.select({ candidate: s.hiringCandidates }).from(s.hiringDecisions)
     .innerJoin(s.hiringCandidates, eq(s.hiringCandidates.id, s.hiringDecisions.candidateId))
-    .where(and(eq(s.hiringDecisions.id, decisionId), eq(s.hiringDecisions.status, "sent"),
+    .innerJoin(s.hiringOutbox, eq(s.hiringOutbox.key, s.hiringDecisions.outboxKey))
+    .where(and(eq(s.hiringOutbox.status, "sent"), eq(s.hiringDecisions.id, decisionId), eq(s.hiringDecisions.status, "sent"),
       eq(s.hiringDecisions.decision, "hire"), eq(s.hiringCandidates.stage, "hired")));
   if (!row?.candidate.email) throw new HiringError(404, "This contract signing link is no longer active.");
   return row.candidate;
@@ -3390,13 +3394,13 @@ export async function contractView(token: string, db: Database = getDb(), now = 
   let slots: Awaited<ReturnType<typeof contractSlots>> = [];
   if (enabled && !booking) {
     try {
-      slots = await contractSlots(db, candidate.id, await hrBusy(db, config, now), now, cap.exp);
+      slots = await contractSlots(db, candidate.id, await hrBusy(db, config, now, false, true), now, cap.exp);
     } catch (error) {
       if (!(error instanceof HiringError)) throw error;
     }
   }
   return {
-    kind: "contract" as const, location: config.location, minutes: CONTRACT_MINUTES, enabled, slots,
+    kind: "contract" as const, decisionId: cap.id, location: config.location, minutes: CONTRACT_MINUTES, enabled, slots,
     call: booking ? { start: booking.startTime.toISOString(), end: booking.endTime.toISOString() } : null,
     canMove: false,
     notice: booking || slots.length ? null : withHelp("No contract signing times are available now. Please try again later."),
@@ -3404,7 +3408,7 @@ export async function contractView(token: string, db: Database = getDb(), now = 
 }
 
 export async function bookContract(token: string, value: unknown, db: Database = getDb(), now = new Date()) {
-  const { start } = contractBookingSchema.parse(value);
+  const { start, documents } = contractBookingSchema.parse(value);
   const cap = readBookingToken(token, now);
   if (cap.kind !== "contract") throw new HiringError(404, "This contract signing link is no longer active.");
   const candidate = await openContract(db, cap.id);
@@ -3416,7 +3420,8 @@ export async function bookContract(token: string, value: unknown, db: Database =
     if (prior.startTime.getTime() === Date.parse(start)) return prior;
     throw new HiringError(409, "Your contract signing is already booked.");
   }
-  const calendar = await hrBusy(db, config, now, true);
+  await verifySigningFiles(cap.id, documents);
+  const calendar = await hrBusy(db, config, now, true, true);
   return withDatabaseTransaction(db, async (tx) => {
     await tx.execute(sql`select id from hiring_candidates where id=${candidate.id} for update`);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"hiring-candidate:" + candidate.id},0))`);
@@ -3436,13 +3441,13 @@ export async function bookContract(token: string, value: unknown, db: Database =
     const [booking] = await tx.insert(s.hiringBookings).values({
       candidateId: candidate.id, kind: "contract", subjects: current.visitSubject ? [current.visitSubject] : current.subjects,
       interviewerKey: HR_CALL_KEY, interviewerEmail: HR_CALENDAR, calendarOwner: latest.config.connectedEmail,
-      startTime: new Date(slot.start), endTime: new Date(slot.end), evidence: { checkedAt: now.toISOString(), source: "google-freebusy" },
+      startTime: new Date(slot.start), endTime: new Date(slot.end), evidence: { documents, decisionId: cap.id, checkedAt: now.toISOString(), source: "google-freebusy" },
     }).returning();
     const mail = hiringEmail({
       subject: "BeGifted contract signing confirmed", preheader: bangkok(booking.startTime),
       hero: "offer",
       title: "Your contract signing is confirmed", name: current.name,
-      paragraphs: ["Please meet our team at the location below."],
+      paragraphs: ["Please meet Chacha and Pakwalan at the location below. If you have questions, call 082 995 6596."],
       details: [
         { label: "Time", value: `${bangkok(booking.startTime)}–${bangkokTime(booking.endTime)} (Bangkok)` },
         { label: "Location", value: latest.config.location },

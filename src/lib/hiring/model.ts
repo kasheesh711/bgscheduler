@@ -13,7 +13,7 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events.owned",
 ];
 // Reads free and busy time on calendars the connected account can see. It is not in GOOGLE_SCOPES: visit calendar
-// delivery must keep working before the owner connects Google again. Only the HR call needs it.
+// delivery must keep working before the owner connects Google again. HR calls and contract signings need it.
 export const GOOGLE_FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.events.freebusy";
 // R1: HR Interview (Kevin's decisions, 12 and 22 Nov 2026): the people@ calendar, Monday to Friday, 13:15–18:00 Bangkok (R1_DAY_START),
 // 30 minutes on Google Meet, starting on any quarter hour. Fixed in code, so an older worker never meets an unknown settings key.
@@ -714,3 +714,11 @@ export function rejectionSendAt(now: Date): Date | null {
   const six = instant(localDate(now), 18 * 60);
   return six > now ? six : null;
 }
+
+export const SIGNING_HOSTS = ["aoengnatchasmith@gmail.com", "pakwalaan@gmail.com"];
+export const SIGNING_DOCUMENTS = {
+  id: "ID card",
+  house: "House registration",
+  transcript: "Transcripts",
+  certificate: "Certificates",
+} as const;

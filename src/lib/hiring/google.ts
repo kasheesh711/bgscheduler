@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb, type Database } from "@/lib/db";
 import { googleOAuthTokens, hiringBookings } from "@/lib/db/schema";
 import { getGoogleSheetsAccessToken } from "@/lib/sales-dashboard/google-oauth";
-import { GOOGLE_FREEBUSY_SCOPE, GOOGLE_SCOPES, HR_CALENDAR, HiringError, ZONE } from "./model";
+import { GOOGLE_FREEBUSY_SCOPE, GOOGLE_SCOPES, HR_CALENDAR, SIGNING_HOSTS, HiringError, ZONE } from "./model";
 import type { Candidate } from "./service";
 
 export async function googleConnectionStatus(
@@ -28,7 +28,8 @@ export async function googleConnectionStatus(
  * The busy time on HR's calendar, read live. It throws unless Google returned a complete answer for that calendar, so a
  * caller can never show a time it could not prove free.
  */
-export async function readHrBusy(owner: string, from: Date, to: Date, db: Database = getDb()) {
+export async function readHrBusy(owner: string, from: Date, to: Date, db: Database = getDb(), signing = false) {
+  const calendars = signing ? [HR_CALENDAR, ...SIGNING_HOSTS] : [HR_CALENDAR];
   if (!(await googleConnectionStatus(owner, db)).freeBusy)
     throw new HiringError(409, "Connect Google again to let Hiring read the call calendar.");
   const result = (await calendarRequest(
@@ -36,7 +37,7 @@ export async function readHrBusy(owner: string, from: Date, to: Date, db: Databa
     "freeBusy",
     {
       method: "POST",
-      body: JSON.stringify({ timeMin: from.toISOString(), timeMax: to.toISOString(), items: [{ id: HR_CALENDAR }] }),
+      body: JSON.stringify({ timeMin: from.toISOString(), timeMax: to.toISOString(), items: calendars.map(id => ({ id })) }),
     },
     db,
   ).catch((error) => {
@@ -45,13 +46,15 @@ export async function readHrBusy(owner: string, from: Date, to: Date, db: Databa
     console.error("Hiring call calendar read failed", error instanceof Error ? error.name : "UnknownError");
     throw new HiringError(502, "Google did not answer for the call calendar.");
   })) as { calendars?: Record<string, { errors?: unknown[]; busy?: { start?: string; end?: string }[] }> } | null;
-  const calendar = result?.calendars?.[HR_CALENDAR];
-  if (!calendar || calendar.errors?.length || !Array.isArray(calendar.busy))
-    throw new HiringError(502, "Google did not return the call calendar.");
-  return calendar.busy.map((entry) => {
-    const range = { start: new Date(entry.start ?? ""), end: new Date(entry.end ?? "") };
-    if (!(range.end > range.start)) throw new HiringError(502, "Google returned a busy time that cannot be read.");
-    return range;
+  return calendars.flatMap(id => {
+    const calendar = result?.calendars?.[id];
+    if (!calendar || calendar.errors?.length || !Array.isArray(calendar.busy))
+      throw new HiringError(502, "Google did not return a required calendar.");
+    return calendar.busy.map((entry) => {
+      const range = { start: new Date(entry.start ?? ""), end: new Date(entry.end ?? "") };
+      if (!(range.end > range.start)) throw new HiringError(502, "Google returned a busy time that cannot be read.");
+      return range;
+    });
   });
 }
 export async function calendarRequest(
@@ -115,7 +118,7 @@ export async function deliverCalendar(
   // Kevin, 23 Nov 2026: every visit event (test and mock) goes to HR, Admin and Kevin. Kevin, 25 Nov 2026: the head is a
   // guest on the mock teaching only, never on the paper test; the test title and color still name the head.
   // A paper row with no visitId is the old flow or the delivery test, which stay as they were.
-  const staff = booking.kind === "mock" ? [...new Set([...VISIT_STAFF, ...heads.map((head) => head.email.toLowerCase())])]
+  const staff = booking.kind === "contract" ? SIGNING_HOSTS : booking.kind === "mock" ? [...new Set([...VISIT_STAFF, ...heads.map((head) => head.email.toLowerCase())])]
     : booking.kind === "paper" && booking.visitId ? VISIT_STAFF : [];
   // A head invited to a visit's paper test before 25 Nov 2026 is taken off (no email); the mock keeps its head.
   const paperHeads = new Set(booking.kind === "paper" && booking.visitId

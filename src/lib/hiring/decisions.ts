@@ -132,11 +132,12 @@ export async function queueFinalResult(tx: Database, candidate: Awaited<ReturnTy
       ? new URL(`/hiring/onboarding/${bookingToken(row.id, "onboarding", expires)}`, hiringOrigin()).toString()
       : null;
     message.subject = "Your BeGifted offer letter";
-    const invitation = `${offer}\n\nBook a 30-minute onsite appointment to sign your contract.`;
+    const invitation = `${offer.replace(/\n\nBeGifted Education$/, "")}\n\nBook a 30-minute contract signing with Chacha and Pakwalan at ${(await settings(tx)).config.location}, next to BTS Chit Lom. Call 082 995 6596 if you need help.\n\nUpload your ID card and house registration on the booking page. Include any transcripts and certificates you have. Please do not email these documents.`;
     const setup = "Complete the tutor onboarding form before your appointment.";
-    archivedBody = `${invitation}\n${link}`;
+    const bookingText = `${invitation}\n${link}`;
+    archivedBody = `${bookingText}\n\nBeGifted Education`;
     // The dashboard reads the archived body. Keep the intake link in the outbox only.
-    message.body = onboarding ? `${archivedBody}\n\n${setup}\n${onboarding}` : archivedBody;
+    message.body = onboarding ? `${bookingText}\n\n${setup}\n${onboarding}\n\nBeGifted Education` : archivedBody;
     const bookingAction = { label: "Book contract signing", url: link };
     html = onboarding
       ? hiringEmailHtmlFromText(message.subject, `${invitation}\n\n${setup}`, bookingAction, { label: "Complete onboarding", url: onboarding })
@@ -172,8 +173,8 @@ export async function saveBriefDecision(token: string, input: { decision: Decisi
     if (input.decision !== "hire") throw new HiringError(400, "An offer goes only with Hire.");
     if (!gift.key || gift.key !== booking.interviewerKey) throw new HiringError(403, "Only Gift’s own mock goes straight to an offer.");
     const { config } = await settings(db);
-    if (await callCalendarState(db, config, now) !== "readable")
-      throw new HiringError(409, "Connect the signing calendar before sending an offer.");
+    if (await callCalendarState(db, config, now, true) !== "readable")
+      throw new HiringError(409, "Check signing calendar access for HR, Chacha and Pakwalan before sending an offer.");
     calendar = config.connectedEmail;
   }
   return withDatabaseTransaction(db, async (tx) => {
