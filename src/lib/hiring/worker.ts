@@ -569,6 +569,15 @@ export async function deliverOutbox(
         inArray(s.hiringOutbox.status, ["pending", "failed", "uncertain"]),
         scheduledDeliveryOnly ? or(isNotNull(s.hiringOutbox.bookingId), sql`${s.hiringOutbox.payload}->'closeLoop' = 'true'::jsonb`) : undefined,
         onlyKey ? eq(s.hiringOutbox.key, onlyKey) : undefined,
+        // A queued decision is not delivery. Ignore previous rejections before a retest.
+        sql`(${s.hiringOutbox.payload}->>'waitForRejection' is distinct from 'true' or exists (
+          select 1 from hiring_outbox result
+          where result.candidate_id = ${s.hiringOutbox.candidateId}
+            and result.created_at >= ${s.hiringOutbox.createdAt}
+            and result.kind = 'email' and result.status = 'sent'
+            and result.key like result.candidate_id::text || ':result:%'
+            and result.payload->>'workflowStage' = 'rejected'
+        ))`,
         or(
           isNull(s.hiringOutbox.nextAttemptAt),
           lte(s.hiringOutbox.nextAttemptAt, now),
@@ -731,8 +740,13 @@ export async function deliverOutbox(
               .select({ status: s.hiringBookings.status })
               .from(s.hiringBookings)
               .where(eq(s.hiringBookings.id, booking.id));
-            if (latest?.status !== "confirmed")
-              receipt = await deliverCalendar(booking, candidate, current.config.location, db, true);
+            if (latest?.status !== "confirmed") {
+              // A failed paper can commit while Google creates the event. Leave that cancellation to its queued job.
+              const [cancel] = await db.select({ payload: s.hiringOutbox.payload }).from(s.hiringOutbox)
+                .where(eq(s.hiringOutbox.key, `booking:${booking.id}:calendar-cancel`));
+              if (!cancel?.payload.waitForRejection)
+                receipt = await deliverCalendar(booking, candidate, current.config.location, db, true);
+            }
           }
         }
       }

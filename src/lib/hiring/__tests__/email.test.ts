@@ -92,7 +92,8 @@ describe("candidate emails keep their facts", () => {
     expect(reminder.text).not.toContain("Link closes");
     for (const e of [invite, reminder]) {
       // Two-day visit (Kevin, 24 Nov 2026): the test any day of the week, the mock teaching on a later weekday.
-      expect(e.text).toContain("Test and mock teaching: A 2-hour test (Monday to Sunday). If you pass, a 1-hour final-round mock teaching interview on the same day or a later day (Monday to Friday)");
+      expect(e.text).toContain("Paper: 2-hour test, Monday to Sunday");
+      expect(e.text).toContain("If you pass: 1-hour mock teaching interview, Monday to Friday, on the same day or a later day");
       expect(e.text).toContain("1. The test\nPlease arrive 10 minutes early.");
       expect(e.text).toContain("3. If you pass: final round mock teaching");
       expect(e.text).toContain("If you do not pass the test, we cancel this booking.");

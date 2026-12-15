@@ -1042,6 +1042,7 @@ describe("hiring workflow persistence", () => {
       const jobs = (await jobsOf(unchecked.id)).filter((j) => j.bookingId === mock.id && j.status === "pending");
       expect(jobs.map((j) => j.kind).sort()).toEqual(["calendar_cancel", "line"]);
       expect(jobs.find((j) => j.kind === "line")!.payload).toEqual({ notice: "cancelled" });
+      expect(jobs.find((j) => j.kind === "calendar_cancel")!.nextAttemptAt).toBeNull();
       // A second call finds no mock.
       expect(await inGap(unchecked.id)).toBe(false);
     });
@@ -1123,6 +1124,13 @@ describe("hiring workflow persistence", () => {
       expect(nearEmail).not.toContain("second time");
       expect(nearEmail).toContain("We cancelled your mock teaching booking");
       expect(await notices()).toHaveLength(0);
+      const cancel = (await jobsOf(near.row.id)).find(j => j.kind === "calendar_cancel")!;
+      expect(cancel.nextAttemptAt?.toISOString()).toBe("2026-11-02T11:00:00.000Z");
+      vi.setSystemTime(new Date("2026-11-02T11:01:00Z"));
+      expect(await deliverOutbox(db, base, 1, true, cancel.key)).toBe(0);
+      expect(await deliverOutbox(db, base, 1, true, (await rejection(near.row.id))!.key)).toBe(1);
+      expect(await deliverOutbox(db, base, 1, true, cancel.key)).toBe(1);
+      gap();
       // A second run does not send the email again.
       expect((await afterPaperCounted(db, near.row.id, "Mathematics", "ai")).outcome).toBe("none");
       expect((await jobsOf(near.row.id)).filter((job) => job.payload.workflowStage === "rejected")).toHaveLength(1);

@@ -101,26 +101,30 @@ const SUBJECT_LINKS: Record<Subject, EmailResource[]> = {
 export function mockPrep(subject: string): { paragraphs: string[]; links: EmailResource[] } {
   return {
     paragraphs: [
-      `For the mock teaching session, prepare one lesson in ${subject}. Choose one topic from an international school syllabus, such as IGCSE, A Level or IB. Plan it as a real one-to-one lesson. Include an objective, an explanation, worked examples and a check of understanding.`,
-      "The interviewer will also select a topic. It may be from another level. You may bring teaching materials or tools.",
-      "These links show the syllabuses that international schools use.",
+      `Please prepare one lesson in ${subject}. Choose one topic from an international syllabus such as IGCSE, A Level or IB.`,
+      "Teach one-to-one. Set a goal. Explain the idea, work through an example and ask a question to check understanding.",
+      "Your interviewer will give you a second topic. The level may differ.",
+      "Teaching materials and tools are optional.",
     ],
     // An own-key check: a name such as "constructor" must not reach an inherited property.
     links: [...(Object.hasOwn(SUBJECT_LINKS, subject) ? SUBJECT_LINKS[subject as Subject] : []), ...GENERAL_LINKS],
   };
 }
 
-export const VISIT_LENGTH = "A 2-hour test (Monday to Sunday). If you pass, a 1-hour final-round mock teaching interview on the same day or a later day (Monday to Friday)";
+export const VISIT_TIMES: EmailDetail[] = [
+  { label: "Paper", value: "2-hour test, Monday to Sunday" },
+  { label: "If you pass", value: "1-hour mock teaching interview, Monday to Friday, on the same day or a later day" },
+];
 /** A "two-day" visit (Kevin, 24 Nov 2026): the test first, then the final-round mock teaching on the same day (after grading) or a later day. Both are booked together. */
 export const TWO_DAY_STEPS: CompanySection[] = [
-  { heading: "The test", paragraphs: ["Please arrive 10 minutes early. The test is on paper and takes 2 hours. It is closed book: no notes and no phone."] },
-  { heading: "We grade your test", paragraphs: ["We tell you the result before your mock teaching."] },
-  { heading: "If you pass: final round mock teaching", paragraphs: ["A 1-hour mock teaching interview with the head of your subject, on the same day or a later day. Prepare your lesson before your test day. If you do not pass the test, we cancel this booking."] },
+  { heading: "The test", paragraphs: ["Please arrive 10 minutes early. The paper test is closed book. No notes or phones."] },
+  { heading: "We grade your test", paragraphs: ["We tell you the result before you teach."] },
+  { heading: "If you pass: final round mock teaching", paragraphs: ["Meet your subject head on the same day or a later day. If you do not pass the test, we cancel this booking."] },
 ];
 /** The visit day, in order (Kevin, 22 Nov 2026). The mock takes place only after a pass, on the same day. */
 export const VISIT_STEPS: CompanySection[] = [
   { heading: "Arrive at your booked time", paragraphs: ["Please arrive 10 minutes early."] },
-  { heading: "Complete the test", paragraphs: ["The test is on paper and takes 2 hours. It is closed book: no notes and no phone."] },
+  { heading: "Complete the test", paragraphs: ["The paper test is closed book. No notes or phones."] },
   { heading: "We grade your test", paragraphs: ["Grading takes 5 to 10 minutes. Please wait at the office."] },
   { heading: "We tell you the result", paragraphs: ["We tell you before you leave if you passed."] },
   { heading: "If you pass: mock teaching interview", paragraphs: ["The 1-hour mock teaching interview follows immediately, on the same day. Prepare your lesson before the visit."] },
@@ -137,7 +141,7 @@ export const HIRING_PROCESS: CompanySection[] = [
     paragraphs: ["If R1 goes well, we send you a short questionnaire and a link to book your onsite visit. Answer the questions first, then book your visit."],
   },
   { heading: "Onsite visit: the test", paragraphs: ["A 2-hour paper test at BeGifted."] },
-  { heading: "R2: Final round mock teaching", paragraphs: ["If you pass the test, a 1-hour mock teaching interview follows on the same day."] },
+  { heading: "R2: Final round mock teaching", paragraphs: ["If you pass, teach a one-to-one lesson on the same day or a later weekday. Choose one syllabus topic before your test."] },
   { heading: "Offer", paragraphs: ["We send the offer letter by email. Then you book your contract-signing day at BeGifted (onsite)."] },
 ];
 const PROCESS_ICONS = ["step-r1-interview.png", "step-form-booking.png", "step-exam.png", "step-mock-teaching.png", "step-offer.png"] as const;
@@ -174,6 +178,7 @@ export interface HiringEmail {
   paragraphs: string[];
   details?: EmailDetail[];
   action?: EmailAction;
+  mockSubject?: string;
   /** A heading above the steps. */
   stepsHeading?: string;
   /** Numbered steps after the button. */
@@ -214,10 +219,14 @@ export function hiringEmail(email: HiringEmail): { subject: string; text: string
   const blocks: CompanyBlock[] = [{ kind: "copy", paragraphs: [greeting, ...email.paragraphs] }];
   if (email.details?.length) blocks.push({ kind: "details", entries: email.details });
   if (email.action) blocks.push({ kind: "action", action: email.action });
+  const prep = email.mockSubject ? mockPrep(email.mockSubject) : null;
+  const prepHeading = "Your mock lesson";
+  if (prep) blocks.push({ kind: "checklist", heading: prepHeading, entries: prep.paragraphs });
   if (email.steps?.length) blocks.push({ kind: "steps", heading: email.stepsHeading, entries: email.steps });
   if (email.list) blocks.push({ kind: "copy", heading: email.list.heading, paragraphs: [], bullets: email.list.bullets });
   if (email.after?.length) blocks.push({ kind: "copy", paragraphs: email.after });
-  if (email.links?.length) blocks.push({ kind: "resources", entries: email.links });
+  const links = prep?.links ?? email.links;
+  if (links?.length) blocks.push({ kind: "resources", entries: links, compact: !!prep });
   const process = email.process ? processSteps(email.process) : null;
   if (process) blocks.push({ kind: "steps", heading: PROCESS_HEADING, entries: process });
   const text = [
@@ -225,6 +234,7 @@ export function hiringEmail(email: HiringEmail): { subject: string; text: string
     ...email.paragraphs,
     email.details?.map((d) => `${d.label}: ${d.value}`).join("\n"),
     email.action && `${email.action.label}:\n${email.action.url}`,
+    prep && [prepHeading, ...prep.paragraphs.map(line => `• ${line}`)].join("\n"),
     email.steps?.length && email.stepsHeading,
     email.steps
       ?.map((step, i) =>
@@ -233,7 +243,7 @@ export function hiringEmail(email: HiringEmail): { subject: string; text: string
       .join("\n\n"),
     email.list && [`${email.list.heading}:`, ...email.list.bullets.map((b) => `• ${b}`)].join("\n"),
     ...(email.after ?? []),
-    ...(email.links ?? []).map((link) => `${link.title}:\n${link.url}`),
+    ...(links ?? []).map((link) => `${link.title}:\n${link.url}`),
     process && [PROCESS_HEADING, ...process.map((step, n) => [`${n + 1}. ${step.heading}${step.state === "current" ? " (You are here)" : step.state === "done" ? " (Done)" : ""}`, ...(step.paragraphs ?? [])].join("\n"))].join("\n\n"),
     CONTACT_NOTE,
     SIGN_OFF,
@@ -261,13 +271,12 @@ export function paperResultEmail(input: { name: string; subject: string; checked
     subject: "Your BeGifted test result",
     preheader: `The result of your ${input.subject} test at BeGifted.`,
     title: "Your test result",
-    hero: "visit",
     name: input.name,
     paragraphs: [
       `Thank you for taking the BeGifted ${input.subject} test.`,
-      `We marked your paper carefully${input.checkedByHead ? ", and the head of the subject checked it a second time" : ""}. Your score did not reach our pass mark, so we will not continue with your application at this time.`,
-      ...(input.mockCancelled ? ["We cancelled your mock teaching booking. You do not need to come back for it."] : []),
-      "Thank you for the time you gave to your application. We wish you every success.",
+      `${input.checkedByHead ? "Our subject head checked your paper a second time. " : ""}Your score was below the pass mark, so we cannot take your application further.`,
+      ...(input.mockCancelled ? ["We cancelled your mock teaching booking. You do not need to return."] : []),
+      "We wish you every success.",
     ],
   });
 }

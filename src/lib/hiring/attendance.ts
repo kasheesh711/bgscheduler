@@ -49,7 +49,8 @@ export async function attendance(db: Database, token: string, confirm = false, n
 export async function requestAttendance(db: Database, config: HiringConfig, now = new Date()) {
   if (!runtimeWritesAllowed() || !config.enabled || !config.deliveryEnabled || now < instant(localDate(now), 9 * 60)) return;
   const start = instant(tomorrow(now), 0), end = instant(shiftDate(tomorrow(now), 1), 0);
-  const mail = (name: string, title: string, time: Date, token: string) => hiringEmail({
+  const mail = (name: string, title: string, time: Date, token: string, mockSubject?: string) => hiringEmail({
+    mockSubject,
     name, title: "Will you attend tomorrow?", subject: "Please confirm your visit to BeGifted tomorrow",
     preheader: bangkok(time), paragraphs: ["Please confirm that you can attend. If you need a change, send a request on the same page."],
     details: [{ label: "Appointment", value: title }, { label: "Arrival (Bangkok)", value: bangkok(time) },
@@ -70,7 +71,8 @@ export async function requestAttendance(db: Database, config: HiringConfig, now 
     await enqueue(db, {
       key: `booking:${booking.id}:attendance`, bookingId: booking.id, candidateId: booking.candidateId, kind: "email",
       payload: { to: email, cc: [], attendance: true, ...(booking.kind === "contract" && { workflowStage: "hired" }),
-        ...mail(name, title, booking.startTime, bookingToken(booking.id, "attendance", start)) },
+        ...mail(name, title, booking.startTime, bookingToken(booking.id, "attendance", start),
+          booking.kind === "mock" || (booking.kind === "paper" && booking.visitId) ? booking.subjects.join(", ") : undefined) },
     });
   }
   const office = await db.select({ person: staff }).from(staff).innerJoin(roles, eq(roles.id, staff.roleId))

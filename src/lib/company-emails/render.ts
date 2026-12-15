@@ -21,9 +21,10 @@ export interface EmailResource { title: string; description: string; url: string
 export interface CompanyFooter { note: string; address?: string; unsubscribe?: EmailAction; preferences?: EmailAction }
 export type CompanyBlock =
   | { kind: 'copy'; heading?: string; paragraphs: string[]; bullets?: string[] }
+  | { kind: 'checklist'; heading: string; entries: string[] }
   | { kind: 'details'; heading?: string; entries: EmailDetail[] }
   | { kind: 'steps'; heading?: string; entries: CompanySection[] }
-  | { kind: 'resources'; entries: EmailResource[] }
+  | { kind: 'resources'; entries: EmailResource[]; compact?: boolean }
   | { kind: 'receipt'; entries: EmailDetail[]; total: EmailDetail }
   | { kind: 'action'; action: EmailAction }
   | { kind: 'photo'; photo: EmailPhoto };
@@ -79,18 +80,29 @@ function photoCredit(photo: EmailPhoto): string {
 function blockHtml(block: CompanyBlock): string {
   let content: string;
   switch(block.kind) {
+    case 'checklist':
+      content = heading(block.heading) + `<table role="presentation" width="100%" cellspacing="0" cellpadding="0">${block.entries.map(item =>
+        `<tr><td valign="top" width="26" style="padding:6px 0;color:${ACCENT};font-weight:bold;">✓</td><td style="padding:6px 0;">${e(item)}</td></tr>`
+      ).join('')}</table>`;
+      break;
     case 'copy': content = heading(block.heading) + copy(block.paragraphs) + (block.bullets?.length ? `<ul style="margin:0;padding-left:22px;">${block.bullets.map(b=>`<li style="margin-bottom:8px;">${e(b)}</li>`).join('')}</ul>` : ''); break;
     case 'details': content = heading(block.heading) + details(block.entries); break;
     case 'action': content = actionHtml(block.action); break;
     case 'steps': if (block.entries.some(s=>s.icon)) { content = heading(block.heading) + iconSteps(block.entries); break; } content = heading(block.heading) + `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;">${block.entries.map((s,i)=>`<tr><td width="42" valign="top" style="padding:16px 12px 16px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;color:#B84A00;">${i+1}</td><td valign="top" style="padding:16px 0;border-top:1px solid #E8E3DA;overflow-wrap:anywhere;word-break:break-word;">${heading(s.heading)}${copy(s.paragraphs||[])}${s.bullets?.length ? `<ul style="padding-left:22px;">${s.bullets.map(b=>`<li>${e(b)}</li>`).join('')}</ul>` : ''}${s.action ? link(s.action) : ''}</td></tr>`).join('')}</table>`; break;
-    case 'resources': content = `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;">${block.entries.map((r,i)=>`<tr><td valign="top" style="padding:18px 0;border-top:1px solid #E8E3DA;overflow-wrap:anywhere;word-break:break-word;">${heading(r.title)}${copy([r.description])}${link({label:'Open resource',url:r.url})}</td></tr>`).join('')}</table>`; break;
+    case 'resources':
+      if (block.compact) {
+        content = heading('Syllabus links') + block.entries.map(r=>`<div style="padding:7px 0;">${link({label:r.title,url:r.url})}</div>`).join('');
+        break;
+      }
+      content = `<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;">${block.entries.map((r,i)=>`<tr><td valign="top" style="padding:18px 0;border-top:1px solid #E8E3DA;overflow-wrap:anywhere;word-break:break-word;">${heading(r.title)}${copy([r.description])}${link({label:'Open resource',url:r.url})}</td></tr>`).join('')}</table>`; break;
     case 'receipt': content = heading('Confirmation details') + details(block.entries) + `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="margin-top:20px;table-layout:fixed;"><tr><td style="padding:16px;background:#FAF8F4;font-weight:700;overflow-wrap:anywhere;">${e(block.total.label)}</td><td style="padding:16px;background:#FAF8F4;font-weight:700;overflow-wrap:anywhere;">${e(block.total.value)}</td></tr></table>`; break;
     case 'photo': { const p=block.photo; content=`<img src="${e(companyEmailUrl(p.url,true))}" alt="${e(p.alt)}" width="576" style="display:block;width:100%;max-width:576px;height:auto;border:0;"/><p style="margin:12px 0 0;font-size:12px;line-height:1.6;color:${MUTED};">${e(p.title)} · ${e(p.creator)} · ${link({label:p.license,url:p.licenseUrl})}<br/>${link({label:'Photo source',url:p.sourceUrl})} · ${e(p.modification)}</p>`; break; }
   }
-  return `<tr><td class="email-pad" style="${PAD}border-top:1px solid #E8E3DA;">${content}</td></tr>`;
+  return `<tr><td class="email-pad" style="${PAD}${block.kind === 'checklist' ? `background:${TINT};` : ''}border-top:1px solid #E8E3DA;">${content}</td></tr>`;
 }
 function blockText(block: CompanyBlock): string {
   switch(block.kind) {
+    case 'checklist': return [block.heading,...block.entries.map(item=>`• ${item}`)].join('\n');
     case 'copy': return [block.heading,...block.paragraphs,...(block.bullets||[]).map(b=>`• ${b}`)].filter(Boolean).join('\n\n');
     case 'details': return [block.heading,...block.entries.map(d=>`${d.label}: ${d.value}`)].filter(Boolean).join('\n');
     case 'action': return `${block.action.label}: ${companyEmailUrl(block.action.url)}`;
