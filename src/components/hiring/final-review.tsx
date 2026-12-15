@@ -125,9 +125,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
     rejectButton.current?.focus();
   }, [rejecting]);
   const letter = packet?.offerType && packet.offerType in OFFER_LETTERS ? OFFER_LETTERS[packet.offerType] : null;
-  // Keep the approved wording, including older letters. Exclude the greeting, introduction and closing.
-  const paragraphs = packet?.offer.split(/\n\s*\n/);
-  const offerTerms = letter && paragraphs ? paragraphs.slice(2, -3).join("\n\n") || paragraphs[2] : null;
+  const offerTerms = letter ? packet?.offer.split(/\n\s*\n/)[2]?.trim() : null;
   // A signed or closed review never shows the stale alert; the contract-signing card neither.
   const stale = !!packet && !signing && !["hired", "rejected", "stopped"].includes(review?.stage ?? "") && review?.packetValid !== true;
   const viewed = !!packet && !stale && packet.id === viewedId;
