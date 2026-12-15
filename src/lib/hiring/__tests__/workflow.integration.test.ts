@@ -74,7 +74,7 @@ vi.mock("../availability", async (actual) => ({
   verifyLiveSlot: vi.fn(), readLiveBusy: vi.fn(async () => { throw new Error("no Wise in tests"); }),
 }));
 const listFiles = vi.hoisted(() => vi.fn(async () => ({ blobs: [] as { pathname: string; uploadedAt: Date }[] })));
-vi.mock("@vercel/blob", () => ({ list: listFiles }));
+vi.mock("@vercel/blob", () => ({ list: listFiles, head: async (pathname: string) => ({ pathname, size: 256, contentType: "application/pdf" }) }));
 vi.mock("@/lib/search/index", () => ({ ensureIndex: vi.fn() }));
 vi.mock("@/lib/email/outbound", () => ({ createOutboundEmailSender: vi.fn() }));
 vi.mock("../google", () => ({
@@ -1424,7 +1424,7 @@ describe("hiring workflow persistence", () => {
       await expect(briefView(token, db, mock.endTime)).rejects.toMatchObject({ status: 404 });
       expect((await dashboard(db)).headDecisions.filter((rec) => rec.candidateId === row.id)).toMatchObject([{ decision: "hire" }]);
     });
-    it("separates paper and mock, requires Gift’s latest review, and books half an hour with HR", async () => {
+    it("separates paper and mock, requires Gift’s latest review, and books half an hour with both signing hosts", async () => {
       vi.stubEnv("HIRING_FINAL_REVIEWER_EMAIL", "gift@example.com");
       vi.stubEnv("HIRING_HR_EMAIL", "hr@example.com");
       vi.stubEnv("HIRING_ONBOARDING_ENABLED", "true");
@@ -1506,16 +1506,22 @@ describe("hiring workflow persistence", () => {
         candidateId: row.id, decisionId: decision.id, offerType, emailStatus: "pending", booking: null, submittedAt: null,
       }]);
       await expect(onboardingView(db, onboarding)).rejects.toMatchObject({ status: 404 });
+      await expect(contractView(contract, db)).rejects.toMatchObject({ status: 404 });
+      await deliverBookingMessages(db);
       const choices = (await contractView(contract, db)).slots;
+      expect(vi.mocked(readHrBusy).mock.calls.at(-1)?.[4]).toBe(true);
+      const documents = ["id", "house", "transcript"].map(kind => ({ kind, id: crypto.randomUUID() }));
       expect(choices.length).toBeGreaterThan(1);
       const [first, second] = choices;
-      await expect(bookContract(contract, { start: `${first.date}T11:45:00+07:00` }, db)).rejects.toThrow(/no longer available/);
+      await expect(bookContract(contract, { start: first.start, documents: documents.slice(0, 1) }, db)).rejects.toThrow(/house registration/);
+      await expect(bookContract(contract, { documents, start: `${first.date}T11:45:00+07:00` }, db)).rejects.toThrow(/no longer available/);
       const other = await invited();
       await db.insert(s.hiringBookings).values({ candidateId: other.id, kind: "call", subjects: ["Mathematics"],
         interviewerKey: "hr-call", interviewerEmail: "people@begiftededucation.com", calendarOwner: "people@begiftededucation.com",
         startTime: new Date(first.start), endTime: new Date(Date.parse(first.start) + 900000), evidence: {} });
-      await expect(bookContract(contract, { start: first.start }, db)).rejects.toThrow(/no longer available/);
-      const booking = await bookContract(contract, { start: second.start }, db);
+      await expect(bookContract(contract, { documents, start: first.start }, db)).rejects.toThrow(/no longer available/);
+      const booking = await bookContract(contract, { documents, start: second.start }, db);
+      expect((await approvedOffers(db))?.[0].booking?.documents).toEqual(["id", "house", "transcript"]);
       expect(booking.kind).toBe("contract");
       expect(booking.endTime.getTime() - booking.startTime.getTime()).toBe(1800000);
       expect((await bookContract(contract, { start: second.start }, db)).id).toBe(booking.id);

@@ -141,8 +141,8 @@ export async function signOffReview(db: Database, id: string, packetId: string, 
   if (!finalReviewAccess(actor).gift) throw new HiringError(403, "Gift’s sign-in is required for final approval.");
   if (!runtimeWritesAllowed()) throw new HiringError(503, "Sign-off is available only on the live site.");
   const { config } = await settings(db);
-  if (decision === "hire" && await callCalendarState(db, config, now) !== "readable")
-    throw new HiringError(409, "Connect the signing calendar before approving an offer.");
+  if (decision === "hire" && await callCalendarState(db, config, now, true) !== "readable")
+    throw new HiringError(409, "Check signing calendar access for HR, Chacha and Pakwalan before approving an offer.");
   return withDatabaseTransaction(db, async (tx) => {
     await tx.execute(sql`select id from hiring_candidates where id=${id} for no key update`);
     const candidate = await candidateById(tx, id);

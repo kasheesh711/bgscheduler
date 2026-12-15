@@ -10,7 +10,7 @@ export type OfferRow = {
   emailStatus: "pending" | "processing" | "sent" | "failed" | "uncertain" | "cancelled" | null;
   sentAt: string | null;
   offerType: OfferType | null;
-  booking: { start: string; end: string; attendanceConfirmed?: boolean } | null;
+  booking: { start: string; end: string; attendanceConfirmed?: boolean; documents?: (keyof typeof import("./model").SIGNING_DOCUMENTS)[] } | null;
   uploadedAt: string | null;
   submittedAt: string | null;
   unknown: Partial<Record<"email" | "offerType" | "booking" | "pdf" | "form", boolean>>;

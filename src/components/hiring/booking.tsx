@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpen, Check, CircleCheck, FileSignature, Info, MapPin, Video } from "lucide-react";
-import { MOCK_TIMES, PRE_SCREEN_URL, mockCanFollow, phoneSchema, type Subject, type Slot } from "@/lib/hiring/model";
+import { upload } from "@vercel/blob/client";
+import { MAX_PORTFOLIO_BYTES, PORTFOLIO_TYPES, SIGNING_DOCUMENTS, MOCK_TIMES, PRE_SCREEN_URL, mockCanFollow, phoneSchema, type Subject, type Slot } from "@/lib/hiring/model";
 import type { bookingView, callView, contractView, visitView } from "@/lib/hiring/service";
 import type { staffView } from "@/lib/hiring/staff/booking";
 import { PreScreenQuestions } from "./questions";
@@ -904,6 +905,32 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
     [error, setError] = useState(""),
     [saved, setSaved] = useState("");
   const contract = view.kind === "contract";
+  const [files, setFiles] = useState<Record<string, File[]>>({});
+  const uploaded = useRef(new WeakMap<File, string>());
+  const missingFile = contract && (!files.id?.length ? "id" : !files.house?.length ? "house" : null);
+  async function uploadDocuments(decisionId: string) {
+    const entries = Object.entries(files).flatMap(([kind, group]) => group.map(file => ({ kind, file })));
+    if (entries.length > 20) throw new ApiError("Choose up to 20 files in total.");
+    if (entries.some(({ file }) => !file.size || file.size > MAX_PORTFOLIO_BYTES || !PORTFOLIO_TYPES.some(t => t === file.type)))
+      throw new ApiError("Choose a PDF, JPEG or PNG file of up to 25 MB for each document.");
+    const documents = [];
+    for (const { kind, file } of entries) {
+      let id = uploaded.current.get(file);
+      if (!id) {
+        id = crypto.randomUUID();
+        try {
+          await upload(`hiring-signing/${decisionId}/${kind}/${id}`, file, {
+            access: "private", handleUploadUrl: `/api/hiring/book/${token}`, contentType: file.type,
+          });
+        } catch {
+          throw new ApiError("We could not upload your documents. Please try again.");
+        }
+        uploaded.current.set(file, id);
+      }
+      documents.push({ kind, id });
+    }
+    return documents;
+  }
   // A staff (office) interview: no phone field, Google Meet or the office.
   const staff = view.kind === "staff" ? view : null;
   const noPhone = contract || !!staff;
@@ -922,7 +949,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
       const r = await fetch(`/api/hiring/book/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(contract ? { start } : staff ? { start, ...(view.call ? { move: true } : {}) } : { start, phone, ...(view.call ? { move: true } : {}) }),
+        body: JSON.stringify(contract ? { start, documents: await uploadDocuments(view.decisionId) } : staff ? { start, ...(view.call ? { move: true } : {}) } : { start, phone, ...(view.call ? { move: true } : {}) }),
       });
       const body = await r.json();
       if (!r.ok) throw new ApiError(body.error);
@@ -969,7 +996,7 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
       {saved && <Saved>{saved}</Saved>}
       <div className={c.facts}>
         <Fact icon={contract ? <FileSignature aria-hidden /> : onsite ? <MapPin aria-hidden /> : <Video aria-hidden />} label={contract ? "Signing" : staff ? `${staff.role} interview` : "Video call"}>
-          {view.minutes} minutes {contract ? "with our team" : staff ? (onsite ? "at the BeGifted office" : "on Google Meet with the BeGifted team") : "on Google Meet with our HR team"}
+          {view.minutes} minutes {contract ? "with Chacha and Pakwalan" : staff ? (onsite ? "at the BeGifted office" : "on Google Meet with the BeGifted team") : "on Google Meet with our HR team"}
         </Fact>
         {view.kind === "contract" || (staff && onsite) ? <Fact icon={<MapPin aria-hidden />} label="Where">{"location" in view ? view.location : null}</Fact>
           : <p className={c.note}>{staff ? "Your confirmation email has the Google Meet link." : "Google Calendar sends you the Google Meet link."}</p>}
@@ -1042,6 +1069,21 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
             onSelect={(s) => setStart(s.start)}
             tile={(s) => <b>{time(s.start)}</b>}
           />
+          {contract && <fieldset className={c.field} disabled={busy}>
+            <legend className={c.stepTitle}>Documents for signing</legend>
+            <p className={c.note}>Upload your ID card and house registration for HR. Include any transcripts and certificates you have. Choose up to 20 PDF, JPEG or PNG files, up to 25 MB each.</p>
+            {Object.entries(SIGNING_DOCUMENTS).map(([kind, label]) => {
+              const required = kind === "id" || kind === "house";
+              return <label key={kind} className={c.field}>
+                {label} ({required ? "required" : "optional"})
+                <input className={c.input} id={`document-${kind}`} type="file" multiple required={required} accept={PORTFOLIO_TYPES.join(",")}
+                  onChange={event => {
+                    const selected = Array.from(event.target.files ?? []);
+                    setFiles(previous => ({ ...previous, [kind]: selected }));
+                  }} />
+              </label>;
+            })}
+          </fieldset>}
           {!noPhone && <label className={c.field}>
             <span className={c.stepTitle}>Your phone number</span>
             <input
@@ -1062,9 +1104,9 @@ export function CallBooking({ token, view, reload }: { token: string; view: Call
           <VisitConfirm
             error={error}
             missing={
-              !start ? ["choose a time", "call-times"] : !phoneOk ? [phone.trim() ? "check your phone number" : "add your phone number", "call-phone"] : null
+              !start ? ["choose a time", "call-times"] : missingFile ? [`add your ${SIGNING_DOCUMENTS[missingFile]}`, `document-${missingFile}`] : !phoneOk ? [phone.trim() ? "check your phone number" : "add your phone number", "call-phone"] : null
             }
-            disabled={busy || !start || !phoneOk}
+            disabled={busy || !start || !!missingFile || !phoneOk}
             label={busy ? "Confirming…" : view.call ? "Confirm new time" : `Confirm ${appointment}`}
             onConfirm={book}
             summary={

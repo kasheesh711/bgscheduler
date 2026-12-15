@@ -1,5 +1,6 @@
 "use client";
 
+import { SIGNING_DOCUMENTS } from "@/lib/hiring/model";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -378,6 +379,9 @@ function OfferList({ data, reload, onFinalReview, onOpenEmailLog }: {
                       {signing ? (
                         <><time dateTime={offer.booking?.start}>{signing}</time>
                           {offer.booking?.attendanceConfirmed && <span className={r.offerNote}>Attendance confirmed</span>}
+                          {data.reviewAccess?.hr && offer.booking?.documents?.map((kind, index) => <a className={r.offerNote} key={index}
+                            href={`/api/hiring/contracts/documents?decisionId=${offer.decisionId}&index=${index}`}>
+                            {SIGNING_DOCUMENTS[kind]} ({index + 1})</a>)}
                           {visitEnded && !offer.uploadedAt && <span className={r.offerNote}>Visit ended</span>}</>
                       ) : offer.unknown.booking ? "Signing unknown" : "Unbooked"}
                     </td>

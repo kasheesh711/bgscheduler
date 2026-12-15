@@ -203,6 +203,13 @@ it("reads HR's busy time, and refuses every answer that is not complete", async 
   // A free calendar is a complete answer.
   answer({ calendars: { [HR_CALENDAR]: { busy: [] } } });
   expect(await readHrBusy("owner@example.com", FROM, TO, withFreeBusy)).toEqual([]);
+  await expect(readHrBusy("owner@example.com", FROM, TO, withFreeBusy, true)).rejects.toMatchObject({ status: 502 });
+  answer({ calendars: {
+    [HR_CALENDAR]: { busy: [] },
+    "aoengnatchasmith@gmail.com": { busy: [{ start: FROM.toISOString(), end: TO.toISOString() }] },
+    "pakwalaan@gmail.com": { busy: [] },
+  } });
+  expect(await readHrBusy("owner@example.com", FROM, TO, withFreeBusy, true)).toEqual([{ start: FROM, end: TO }]);
   for (const body of [
     // Google could not see the calendar: it is not shared with the connected account.
     { calendars: { [HR_CALENDAR]: { errors: [{ domain: "global", reason: "notFound" }], busy: [] } } },
@@ -258,6 +265,8 @@ it("puts R1 on the calendar with a Google Meet link and the backup phone number,
   expect(String(events[0].description)).toContain("30-minute Google Meet video call");
   expect(String(events[0].description)).toContain("Phone (backup): +66812345678");
   expect(String(events[0].description)).toContain("Subject: Mathematics");
+  await deliverCalendar({ ...booking, kind: "contract" }, { name: "Candidate", email: "candidate@example.com" } as Candidate, "Office", grant(GOOGLE_SCOPES));
+  expect(events[1].attendees).toEqual([HR_CALENDAR, "candidate@example.com", "aoengnatchasmith@gmail.com", "pakwalaan@gmail.com"].map(email => ({ email })));
 });
 
 it("takes a head off a visit's paper test with no email, and leaves the mock's head", async () => {

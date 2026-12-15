@@ -114,7 +114,6 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
   const [error, setError] = useState<{ text: string; retry?: boolean; packetLoad?: boolean }>();
   const packet = review?.packet;
   const openPage = packetPage?.id === packet?.id ? packetPage : undefined;
-  // A standard letter's third paragraph is its terms ("Dear …", "We are pleased …", terms, …); offer-letters.ts builds it so.
   const rejecting = !!packet && rejectFor === packet.id;
   // Keep the confirm step in view once Reject opens it (once, not on every keystroke).
   useEffect(() => { if (rejecting) rejectResult.current?.scrollIntoView({ block: "nearest" }); }, [rejecting]);
@@ -126,7 +125,9 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
     rejectButton.current?.focus();
   }, [rejecting]);
   const letter = packet?.offerType && packet.offerType in OFFER_LETTERS ? OFFER_LETTERS[packet.offerType] : null;
-  const offerTerms = packet?.offerType && packet.offerType in OFFER_LETTERS ? packet.offer.split(/\n\s*\n/)[2]?.trim() || null : null;
+  // Keep the approved wording, including older letters. Exclude the greeting, introduction and closing.
+  const paragraphs = packet?.offer.split(/\n\s*\n/);
+  const offerTerms = letter && paragraphs ? paragraphs.slice(2, -3).join("\n\n") || paragraphs[2] : null;
   // A signed or closed review never shows the stale alert; the contract-signing card neither.
   const stale = !!packet && !signing && !["hired", "rejected", "stopped"].includes(review?.stage ?? "") && review?.packetValid !== true;
   const viewed = !!packet && !stale && packet.id === viewedId;
@@ -470,7 +471,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       <h4 className={css.decisionQuestion}>Hire this tutor?</h4>
       {/* She approves these terms, so they show in full under the offer's name. */}
       {letter && <p className={css.offerName}><span className={css.offerTag}>{letter.label} offer</span></p>}
-      {letter && offerTerms && <p className={css.offerTerms}>{offerTerms}</p>}
+      {letter && offerTerms && <p className={css.offerTerms} style={{ whiteSpace: "pre-line" }}>{offerTerms}</p>}
       <div className={css.signOffActions}>{actions(preview ? "preview" : "panel")}</div>
       {!preview && busy === "sign" && <p role="status" className={css.inspectorMeta}>Saving…</p>}
     </div>

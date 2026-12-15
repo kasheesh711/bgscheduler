@@ -6,6 +6,7 @@ vi.mock("@vercel/blob", () => blob);
 vi.mock("@vercel/blob/client", () => client);
 
 import { MAX_PORTFOLIO_BYTES, portfolioPath } from "../model";
+import { signingUpload } from "../signing-documents";
 import { portfolioUploaded, portfolioUploadHandler, readPortfolio } from "../portfolio";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -36,4 +37,12 @@ it("finds only the exact file, and serves an unknown type as plain bytes", async
   blob.get.mockResolvedValue({ statusCode: 200, stream: "bytes", blob: { contentType: "text/html", size: 3 } });
   expect((await readPortfolio(id)).contentType).toBe("application/octet-stream");
   expect(blob.get).toHaveBeenCalledWith(portfolioPath(id), expect.objectContaining({ access: "private" }));
+});
+
+it("limits signing uploads to new files for the approved decision", async () => {
+  client.handleUpload.mockImplementation(async ({ onBeforeGenerateToken }) => onBeforeGenerateToken);
+  const before = (await signingUpload(new Request("https://app.test"), {} as never, id)) as unknown as (path: string) => Promise<object>;
+  const fileId = "22222222-2222-4222-8222-222222222222";
+  expect(await before(`hiring-signing/${id}/house/${fileId}`)).toMatchObject({ allowOverwrite: false });
+  await expect(before(`hiring-signing/${fileId}/house/${fileId}`)).rejects.toMatchObject({ status: 400 });
 });
