@@ -41,6 +41,7 @@ import {
   shiftDate,
   isDecided,
   localDate,
+  rejectionSendAt,
   visitBookingSchema,
   ZONE,
   businessDates,
@@ -2074,7 +2075,7 @@ const headNotice = (mock: VisitRow, notice?: "moved" | "cancelled", movedFrom?: 
 });
 
 /** Stops a visit's rows blocking anyone. Unsent messages for them go; events still ahead are cancelled. */
-export async function endVisit(tx: Database, rows: VisitRow[], status: "cancelled" | "no_show", now: Date, notifyRecruitment = true) {
+export async function endVisit(tx: Database, rows: VisitRow[], status: "cancelled" | "no_show", now: Date, notifyRecruitment = true, waitForRejection = false) {
   if (notifyRecruitment) for (const row of rows) {
     if (row.kind === "mock" && row.startTime > now) await queueRecruitmentMock(tx, row, "cancelled");
   }
@@ -2098,7 +2099,9 @@ export async function endVisit(tx: Database, rows: VisitRow[], status: "cancelle
         candidateId,
         bookingId: row.id,
         kind: "calendar_cancel",
-        payload: {},
+        createdAt: now,
+        nextAttemptAt: waitForRejection ? rejectionSendAt(now) : null,
+        payload: waitForRejection ? { waitForRejection: true } : {},
       });
 }
 
@@ -2131,7 +2134,8 @@ export async function cancelFailedMock(tx: Database, result: { candidateId: stri
   // The result must be for this visit's paper: that paper has started, and a result tied to another booking is an older one.
   const exam = mock && rows.find((b) => b.kind === "paper" && b.visitId === mock.visitId);
   if (!mock || !exam || exam.startTime > now || (result.bookingId && result.bookingId !== exam.id)) return null;
-  await endVisit(tx, [mock], "cancelled", now);
+  // Free the slot and alert staff now. A later-day Calendar notice must follow the result email.
+  await endVisit(tx, [mock], "cancelled", now, true, localDate(mock.startTime) !== localDate(exam.startTime));
   await enqueue(tx, headNotice(mock, "cancelled"));
   await audit(tx, actor, "mock-cancelled-after-fail", result.candidateId, { subject: result.subject, bookingId: mock.id });
   return { mock, exam };

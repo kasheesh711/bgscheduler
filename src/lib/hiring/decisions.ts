@@ -3,7 +3,7 @@ import { type Database } from "@/lib/db";
 import { withDatabaseTransaction } from "@/lib/db/transaction";
 import * as s from "@/lib/db/schema";
 import { hireBlockers } from "./assessment-view";
-import { contractTestAllowed, HiringError, instant, localDate, runtimeWritesAllowed, type HiringConfig } from "./model";
+import { contractTestAllowed, HiringError, rejectionSendAt, runtimeWritesAllowed, type HiringConfig } from "./model";
 import { OFFER_LETTERS, type OfferType } from "./offer-letters";
 import { hiringEmailHtmlFromText } from "./email";
 import { bookingToken } from "./tokens";
@@ -96,11 +96,7 @@ export async function headRecommendation(db: Database, candidateId: string) {
   return row;
 }
 
-/** A rejection waits until 18:00 Bangkok on the same day; after 18:00 it goes at once (Kevin, 26 Nov 2026). */
-export function rejectionSendAt(now: Date): Date | null {
-  const six = instant(localDate(now), 18 * 60);
-  return six > now ? six : null;
-}
+export { rejectionSendAt } from "./model";
 
 /**
  * The caller holds the candidate row lock. `styled` replaces the plain Reject text. `ignore` names bookings that may
