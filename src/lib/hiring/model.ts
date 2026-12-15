@@ -708,3 +708,9 @@ export function runtimeWritesAllowed() {
     process.env.PREVIEW_SANDBOX_ENABLED !== "true"
   );
 }
+
+/** A rejection waits until 18:00 Bangkok on the same day; after 18:00 it goes at once (Kevin, 26 Nov 2026). */
+export function rejectionSendAt(now: Date): Date | null {
+  const six = instant(localDate(now), 18 * 60);
+  return six > now ? six : null;
+}
