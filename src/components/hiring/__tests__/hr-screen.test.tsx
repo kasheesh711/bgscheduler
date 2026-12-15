@@ -19,6 +19,16 @@ describe("HrScreen with HR calls off (Gift's review link)", () => {
     expect(page).not.toContain("calls");
   });
 
+  it("keeps a Hire recommendation out of paper entry when the account lacks review access", () => {
+    const pending = {
+      ...data("2026-11-24T02:30:00.000Z"),
+      candidates: [{ id: "c1", name: "Sample Tutor" }],
+      headDecisions: [{ candidateId: "c1", decision: "hire", head: "Peat", reason: "Clear examples." }],
+    } as unknown as HiringData;
+    expect(html(pending)).not.toContain("Open assessment");
+    expect(html({ ...pending, reviewAccess: { hr: true, gift: false } })).toContain("Open final review");
+  });
+
   it("shows the sender Gift's recent sign-offs, and nothing to Gift herself (Kevin, 30 Nov 2026)", () => {
     const sent = new Date().toISOString();
     const base = {

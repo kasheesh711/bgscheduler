@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { Database } from "@/lib/db";
 import { hiringMockResults, hiringPaperResults } from "@/lib/db/schema";
 import { headRecommendation } from "../decisions";
-import { reviewPacketValid, type ReviewPacket } from "../final-review";
+import { packetForReview, type ReviewPacket } from "../final-review";
 import { sheetFor } from "../marking-sheet";
 import { configSchema, HiringError } from "../model";
 import { candidateById, settings } from "../service";
@@ -56,19 +56,19 @@ function reviewFixture() {
 
 it("rejects a charted packet when the ATS weights change and the score stays the same", async () => {
   const { db, legacyEvidence, packet, settingsRow } = reviewFixture();
-  await expect(reviewPacketValid(db, "candidate", packet)).resolves.toBe(true);
+  await expect(packetForReview(db, "candidate", packet)).resolves.toEqual(packet);
 
   const profileWeights = { ...DEFAULT_WEIGHTS, degree: 11, subject: 9, school: 0 };
   const config = { ...settingsRow.config, profileWeights };
   vi.mocked(settings).mockResolvedValue({ config, row: { ...settingsRow, config } });
-  await expect(reviewPacketValid(db, "candidate", packet)).resolves.toBe(false);
-  await expect(reviewPacketValid(db, "candidate", { ...packet, evidence: legacyEvidence })).resolves.toBe(true);
+  await expect(packetForReview(db, "candidate", packet)).resolves.toBe(false);
+  await expect(packetForReview(db, "candidate", { ...packet, evidence: legacyEvidence })).resolves.toEqual({ ...packet, evidence: legacyEvidence });
 });
 
 it("returns false when the head recommends No", async () => {
   const { db, packet, recommendation } = reviewFixture();
   vi.mocked(headRecommendation).mockResolvedValueOnce({ ...recommendation, detail: { ...recommendation.detail, decision: "reject" } });
-  await expect(reviewPacketValid(db, "candidate", packet)).resolves.toBe(false);
+  await expect(packetForReview(db, "candidate", packet)).resolves.toBe(false);
 });
 
 it.each([new Error("Could not read the database."), new HiringError(404, "Candidate not found.")])(
@@ -77,6 +77,6 @@ it.each([new Error("Could not read the database."), new HiringError(404, "Candid
     const { db, packet } = reviewFixture();
     vi.mocked(candidateById).mockRejectedValueOnce(error);
     vi.spyOn(console, "error").mockImplementationOnce(() => {});
-    await expect(reviewPacketValid(db, "candidate", packet)).resolves.toBeNull();
+    await expect(packetForReview(db, "candidate", packet)).resolves.toBeNull();
   },
 );

@@ -55,7 +55,7 @@ async function evidence(db: Database, id: string, lock = true) {
     // With a high-school weight of 0 the evidence keeps the shape of packets saved before that part, so they stay valid.
     weights: schoolWeight ? config.profileWeights : oldWeights, prestige, penalty, ...(schoolWeight ? { school } : {}),
   };
-  return {
+  const material = {
     name: candidate.name, email: candidate.email, subject, resumeSha256: candidate.resumeSha256,
     ats,
     ...(waiver ? { paperWaiver: waiver } : {}),
@@ -64,11 +64,12 @@ async function evidence(db: Database, id: string, lock = true) {
     recommendation: { id: recommendation.id, head: String(recommendation.detail.head), reason: String(recommendation.detail.reason ?? "") },
     call: candidate.callReview?.good?.at ?? null,
   };
+  return { material, marks: paper?.marks };
 }
 
-type Evidence = Awaited<ReturnType<typeof evidence>>;
+type Evidence = Awaited<ReturnType<typeof evidence>>["material"];
 /** `offerType` is absent on packets saved before the standard letters. */
-type Packet = { evidence: Evidence; behavioral: string; offer: string; offerType?: OfferType; fingerprint: string };
+type Packet = { passMarkChanges?: string[]; evidence: Evidence; behavioral: string; offer: string; offerType?: OfferType; fingerprint: string };
 type ReviewInput = { behavioral: string; offerType: OfferType };
 // Keep the checksum stable for packets saved before the chart fields were added.
 const comparableEvidence = (value: Evidence) => ({ ...value, ats: { score: value.ats.score, criteria: value.ats.criteria } });
@@ -79,30 +80,65 @@ const fingerprint = (value: Evidence) => createHash("sha256")
 const packetMatches = (packet: Pick<Packet, "evidence" | "fingerprint">, current: Evidence) =>
   packet.fingerprint === fingerprint(current) && (!packet.evidence.ats.weights || isDeepStrictEqual(packet.evidence, current));
 
-export async function latestReviewPacket(db: Database, id: string) {
+export async function latestReviewPacket(db: Database, id: string, closed = false) {
   const [row] = await db.select().from(s.hiringAudit).where(and(eq(s.hiringAudit.candidateId, id), eq(s.hiringAudit.action, PACKET)))
     .orderBy(desc(s.hiringAudit.createdAt)).limit(1);
-  return row ? { id: row.id, author: row.actor, at: row.createdAt, ...(row.detail as unknown as Packet) } : null;
+  if (!row) return null;
+  const packet = { id: row.id, author: row.actor, at: row.createdAt, ...(row.detail as unknown as Packet) };
+  if (closed) {
+    // Reopen the version Gift saw, even if the pass marks have changed again.
+    const [signed] = await db.select({ detail: s.hiringAudit.detail }).from(s.hiringAudit).where(and(
+      eq(s.hiringAudit.candidateId, id), eq(s.hiringAudit.action, "final-review-signed"),
+      sql`${s.hiringAudit.detail}->>'packetId' = ${row.id}`,
+    )).orderBy(desc(s.hiringAudit.createdAt)).limit(1);
+    const update = signed?.detail.reviewedPaper as { paper: Evidence["paper"]; passMarkChanges: string[]; fingerprint: string } | undefined;
+    if (update) return { ...packet, evidence: { ...packet.evidence, paper: update.paper },
+      fingerprint: update.fingerprint, passMarkChanges: update.passMarkChanges };
+  }
+  return packet;
 }
 
-export async function reviewPacketValid(db: Database, id: string, packet: ReviewPacket | null): Promise<boolean | null> {
+// Rebuild the original sheet from today's source marks. Only a lower pass mark can
+// produce a new review version without Kevin sending another packet.
+async function checkedPacket(db: Database, id: string, packet: ReviewPacket, lock: boolean) {
+  const { material, marks } = await evidence(db, id, lock);
+  if (packetMatches(packet, material)) return packet;
+  const original = packet.evidence.paper;
+  const paper = material.paper;
+  if (!original || !paper || !marks || !packet.evidence.ats.weights || paper.result !== "passed") return false;
+  const rules = original.levels.flatMap(({ level, passPercent }) =>
+    passPercent === null ? [] : [{ subject: material.subject, level, percent: passPercent }]);
+  const oldSheet = sheetFor(marks, { paperPassRules: rules }, material.subject);
+  const prior = { id: paper.id, fileId: paper.fileId, updatedAt: paper.updatedAt, ...oldSheet };
+  if (!packetMatches(packet, { ...material, paper: prior })) return false;
+  const changes: string[] = [];
+  for (const level of paper.levels) {
+    const before = original.levels.find((item) => item.level === level.level)?.passPercent;
+    if (before === level.passPercent) continue;
+    if (before == null || level.passPercent === null || level.passPercent > before) return false;
+    if (level.max) changes.push(`${level.level} from ${before}% to ${level.passPercent}%`);
+  }
+  if (!changes.length) return false;
+  const hash = fingerprint(material);
+  return { ...packet, id: `${packet.id}:${hash}`, evidence: material, fingerprint: hash, passMarkChanges: changes };
+}
+
+export async function packetForReview(db: Database, id: string, packet: ReviewPacket | null) {
   if (!packet) return false;
-  let currentEvidence: Evidence;
   try {
-    currentEvidence = await evidence(db, id, false);
+    return await checkedPacket(db, id, packet, false);
   } catch (error) {
     if (error instanceof HiringError && error.status === 409) return false;
     // Unknown, not stale: the page keeps sign-off locked and asks to check again.
     console.error(`[hiring] packet check failed: ${error instanceof Error ? error.name : "unknown"}`);
     return null;
   }
-  return packetMatches(packet, currentEvidence);
 }
 
 /** The packet as it would be saved now. Nothing is written. HR only. */
 export async function draftReviewPacket(db: Database, id: string, actor: string, input?: ReviewInput): Promise<ReviewPacket> {
   if (!finalReviewAccess(actor).hr) throw new HiringError(403, "Only the final review sender prepares the review packet.");
-  const material = await evidence(db, id, false);
+  const { material } = await evidence(db, id, false);
   return {
     id: "draft", author: actor, at: new Date(), evidence: material, fingerprint: fingerprint(material),
     behavioral: input?.behavioral ?? "", offerType: input?.offerType,
@@ -119,7 +155,7 @@ export async function submitReview(db: Database, id: string, actor: string, { be
     await tx.execute(sql`select id from hiring_candidates where id=${id} for no key update`);
     const candidate = await candidateById(tx, id);
     if (["stopped", "hired", "rejected"].includes(candidate.stage)) throw new HiringError(409, "This application is closed.");
-    const material = await evidence(tx, id);
+    const { material } = await evidence(tx, id);
     const input = { behavioral, offerType, offer: OFFER_LETTERS[offerType].text(material.name, material.subject) };
     const detail = { evidence: material, fingerprint: fingerprint(material), ...input };
     const previous = await latestReviewPacket(tx, id);
@@ -147,7 +183,9 @@ export async function signOffReview(db: Database, id: string, packetId: string, 
     await tx.execute(sql`select id from hiring_candidates where id=${id} for no key update`);
     const candidate = await candidateById(tx, id);
     const packet = await latestReviewPacket(tx, id);
-    if (!packet || packet.id !== packetId || !packetMatches(packet, await evidence(tx, id)))
+    await tx.execute(sql`select id from hiring_settings where id='default' for share`);
+    const reviewed = packet && await checkedPacket(tx, id, packet, true);
+    if (!packet || !reviewed || reviewed.id !== packetId)
       throw new HiringError(409, "The evidence changed. Ask Kevin to submit a new review packet.");
     const latest = (await settings(tx)).config;
     if (decision === "hire" && latest.connectedEmail !== config.connectedEmail)
@@ -155,7 +193,10 @@ export async function signOffReview(db: Database, id: string, packetId: string, 
     const refusal = decision === "hire" && contractTestAllowed(latest, id) ? null : sendRefusal(latest);
     if (refusal) throw new HiringError(409, refusal);
     const key = await queueFinalResult(tx, candidate, decision, reason, actor, packet.offer, now);
-    await tx.insert(s.hiringAudit).values({ actor, action: "final-review-signed", candidateId: id, detail: { packetId, decision, reason, key } });
+    await tx.insert(s.hiringAudit).values({ actor, action: "final-review-signed", candidateId: id, detail: {
+      packetId: packet.id, decision, reason, key,
+      ...(reviewed.id !== packet.id ? { reviewedPaper: { paper: reviewed.evidence.paper, passMarkChanges: reviewed.passMarkChanges, fingerprint: reviewed.fingerprint } } : {}),
+    } });
     return key;
   });
 }

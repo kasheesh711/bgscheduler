@@ -280,6 +280,7 @@ summary{width:fit-content;min-height:44px;padding:10px 0;cursor:pointer}details 
 <header><img alt="BeGifted Education" src="data:image/png;base64,${logo}">
 <p class="eyebrow">Confidential</p>
 <h1>Hiring <em>review</em></h1>
+${packet.passMarkChanges ? `<p><strong>Pass marks changed after submission.</strong> ${escape(packet.passMarkChanges.join(", "))}. The scores are unchanged. This review uses the new pass marks.</p>` : ""}
 <p class="candidate">${escape(value.name)}</p><p>${escape(value.subject)} tutor</p><p class="meta sent">${packet.id === "draft" ? "Preview. Not sent to Gift." : `Submitted ${date(packet.at)} by ${escape(packet.author)}`}</p>${packet.id === "draft" ? "" : `<p class="meta sent-short">Sent ${shortDate(packet.at)}</p>`}
 <p class="offerLink"><a href="#offer" target="_self">View offer terms ↓</a></p></header>
 <section class="summary"><h2>Assessment summary</h2>

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { hiringBookings as b, hiringPaperResults as p } from "@/lib/db/schema";
 import { requireHiringAdmin } from "@/lib/hiring/access";
-import { draftReviewPacket, finalReviewAccess, latestReviewPacket, reviewPacketValid, signOffReview, submitReview } from "@/lib/hiring/final-review";
+import { draftReviewPacket, finalReviewAccess, latestReviewPacket, packetForReview, signOffReview, submitReview } from "@/lib/hiring/final-review";
 import { hiringError, requireSameOrigin } from "@/lib/hiring/http";
 import { OFFER_TYPES } from "@/lib/hiring/offer-letters";
 import { markedFile } from "@/lib/hiring/marked-file";
@@ -29,7 +29,7 @@ const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-
 const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("submit"), ...draft }).strict(),
   z.object({ action: z.literal("preview"), ...draft }).strict(),
-  z.object({ action: z.literal("sign"), packetId: z.uuid(), decision: z.enum(["hire", "reject"]), reason: z.string().trim().max(2000) }).strict(),
+  z.object({ action: z.literal("sign"), packetId: z.union([z.uuid(), z.templateLiteral([z.uuid(), ":", z.string().regex(/^[a-f0-9]{64}$/)])]), decision: z.enum(["hire", "reject"]), reason: z.string().trim().max(2000) }).strict(),
 ]);
 
 export async function GET(request: Request, { params }: Context) {
@@ -40,22 +40,29 @@ export async function GET(request: Request, { params }: Context) {
     const id = z.uuid().parse((await params).id);
     const db = getDb();
     const candidate = await candidateById(db, id);
-    const saved = await latestReviewPacket(db, id);
-    const file = new URL(request.url).searchParams.get("file");
+    const closed = ["hired", "rejected", "stopped"].includes(candidate.stage);
+    const saved = await latestReviewPacket(db, id, closed);
+    const query = new URL(request.url).searchParams;
+    const file = query.get("file");
+    const draft = query.has("draft");
+    const checked = closed ? saved : !draft && (!file || file === "html" || file === "zip")
+      ? await packetForReview(db, id, saved) : false;
+    const current = checked || saved;
     if (!file) {
       const [appointment] = candidate.stage === "hired"
         ? await db.select({ start: b.startTime }).from(b).where(and(eq(b.candidateId, id), eq(b.kind, "contract"), eq(b.status, "confirmed")))
         : [];
       return NextResponse.json({
         access, stage: candidate.stage, callNotes: access.hr ? candidate.callReview?.notes?.text ?? "" : "", appointment: appointment?.start ?? null,
-        packet: saved && { id: saved.id, behavioral: saved.behavioral, offer: saved.offer, offerType: saved.offerType ?? null },
-        packetValid: await reviewPacketValid(db, id, saved),
+        packet: current && { id: current.id, behavioral: current.behavioral, offer: current.offer, offerType: current.offerType ?? null },
+        packetValid: checked === null ? null : !!checked,
       }, { headers });
     }
     // The file links in HR's preview: the current evidence, not the last sent packet.
-    const draft = new URL(request.url).searchParams.has("draft");
+    if (query.has("version") && (!checked || checked.id !== query.get("version")))
+      throw new HiringError(409, "The packet changed. Read it again.");
     if (draft && file !== "resume" && file !== "paper") throw new HiringError(404, "File unavailable.");
-    const packet = draft ? await draftReviewPacket(db, id, actor) : saved;
+    const packet = draft ? await draftReviewPacket(db, id, actor) : current;
     if (!packet) throw new HiringError(404, "This review is not submitted.");
     const expectedPaper = packet.evidence.paper;
     const [paper] = expectedPaper ? await db.select().from(p).where(and(eq(p.id, expectedPaper.id), eq(p.candidateId, id))) : [];
