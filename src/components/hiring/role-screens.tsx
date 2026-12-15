@@ -207,7 +207,9 @@ function ReviewRecommendations({ data, onOpenResults, readOnly, reload, linkedRe
                       }
                       await reload();
                     })} />
-                : <button type="button" className={r.big} disabled={readOnly} onClick={() => onOpenResults(d.candidateId)}>Open assessment</button>}
+                : d.decision === "hire"
+                  ? <p className={r.meta}>{readOnly ? "View only." : "Only Kevin can send the packet. Only Gift can decide. Check which account you used to sign in."}</p>
+                  : <button type="button" className={r.big} disabled={readOnly} onClick={() => onOpenResults(d.candidateId)}>Open assessment</button>}
             </div>
           </article>
         ))}

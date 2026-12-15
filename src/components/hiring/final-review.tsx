@@ -248,7 +248,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
               setReview(current);
               setBehavioral(current.packet.behavioral);
               setOfferType(current.packet.offerType ?? "");
-              setError({ text: "A new packet was sent. Read it again." });
+              setError({ text: "The packet changed. Read it again." });
             } else {
               setReview((previous) => previous && { ...previous, packetValid: current.packet?.id === body.packetId ? current.packetValid : false });
             }
@@ -294,7 +294,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
     setBusy("packet");
     setError(undefined);
     try {
-      const response = await fetch(`${url}?file=html`, { cache: "no-store" });
+      const response = await fetch(`${url}?file=html&version=${encodeURIComponent(packetId)}`, { cache: "no-store" });
       if (response.status === 409) {
         const current = await load(false, packetId);
         if (!current || (current.packet && !current.packetValid)) return;
@@ -352,7 +352,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       else closePacket();
     } else {
       closePacket();
-      if (current) setError({ text: "A new packet was sent. Read it again." });
+      if (current) setError({ text: "The packet changed. Read it again." });
     }
     setBusy(null);
   }
@@ -554,7 +554,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       </>}
       {!signing && review?.access.hr && !closed && (
         <>
-          <label className={css.fieldLabel}>Behavioral assessment from the pre-screen call
+          <label className={css.fieldLabel}>Behavioral assessment (include who made the observations)
             <textarea className={css.textarea} rows={5} maxLength={10000} value={behavioral} onChange={(event) => { setBehavioral(event.target.value); setDraftHtml(undefined); }} />
           </label>
           <label className={css.fieldLabel}>Offer letter

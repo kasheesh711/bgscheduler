@@ -58,7 +58,7 @@ import { importApplication, observeSeekState } from "../sources";
 import { assessCandidates, deliverBookingMessages, deliverOutbox, rewriteBriefs, scorePreScreens, type Rewrite } from "../worker";
 import { readLimitUsage, releaseQueues, runFollowUps } from "../queue";
 import { availableSlots, verifyLiveSlot } from "../availability";
-import { draftReviewPacket, latestReviewPacket, signOffReview, submitReview } from "../final-review";
+import { draftReviewPacket, latestReviewPacket, packetForReview, signOffReview, submitReview } from "../final-review";
 import { deliverCalendar, googleConnectionStatus, readHrBusy } from "../google";
 import { ensureIndex } from "@/lib/search/index";
 import { createOutboundEmailSender } from "@/lib/email/outbound";
@@ -1448,7 +1448,7 @@ describe("hiring workflow persistence", () => {
       await db.insert(s.hiringPaperResults).values({ candidateId: row.id, subject: "Mathematics", fileId: file.id, bookingId: paper.id,
         source: "person", status: "done", marks: { comment: "", missingPages: null, questions: [
           { id: "0", level: "Key Stage 3", attempted: true, readable: true, marks: 8, max: 10, reason: "Marked." },
-          { id: "1", level: "IGCSE / GCSE", attempted: true, readable: true, marks: 9, max: 10, reason: "Correct working." },
+          { id: "1", level: "IGCSE / GCSE", attempted: true, readable: true, marks: 9, max: 12, reason: "Correct working." },
         ] } });
       await click(row.id, "paper_pass");
       const invite = (await jobsOf(row.id)).find((job) => job.payload.workflowStage === "paper_passed")!;
@@ -1481,10 +1481,13 @@ describe("hiring workflow persistence", () => {
       await expect(signOffReview(db, row.id, packet.id, "hr@example.com", "hire", "")).rejects.toMatchObject({ status: 403 });
       await db.update(s.hiringMockResults).set({ rubric: { ...packet.evidence.mock.rubric, comments: "A reviewed correction." } }).where(eq(s.hiringMockResults.candidateId, row.id));
       await expect(signOffReview(db, row.id, packet.id, "gift@example.com", "hire", "")).rejects.toThrow(/evidence changed/);
+      // The packet shows 75% against an 80% pass mark. Only the pass mark then changes to 70%.
+      const { config: active } = await settings(db);
+      await db.update(s.hiringSettings).set({ config: { ...active, paperPassRules: active.paperPassRules.map(rule => ({ ...rule, percent: 80 })) } });
+      vi.setSystemTime(new Date(mock.endTime.getTime() + 1000));
       await submitReview(db, row.id, "hr@example.com", { behavioral: "Uses specific examples.", offerType });
       const latest = (await latestReviewPacket(db, row.id))!;
-      vi.setSystemTime(new Date(mock.endTime.getTime() + 1000));
-      const { config: active } = await settings(db);
+      expect(latest.evidence.paper?.result).toBe("not_passed");
       await db.update(s.hiringSettings).set({ config: { ...active, enabled: false, deliveryEnabled: false, bookingTestCandidateId: row.id } });
       // A charted packet must also match its chart inputs: the checksum alone no longer passes sign-off.
       const [stored] = await db.select().from(s.hiringAudit).where(eq(s.hiringAudit.id, latest.id));
@@ -1494,7 +1497,13 @@ describe("hiring workflow persistence", () => {
         .where(eq(s.hiringAudit.id, latest.id));
       await expect(signOffReview(db, row.id, latest.id, "gift@example.com", "hire", "")).rejects.toThrow(/evidence changed/);
       await db.update(s.hiringAudit).set({ detail: stored.detail }).where(eq(s.hiringAudit.id, latest.id));
-      const result = await signOffReview(db, row.id, latest.id, "gift@example.com", "hire", "");
+      const refreshed = await packetForReview(db, row.id, latest);
+      if (!refreshed) throw new Error("Expected the updated paper for Gift");
+      expect(refreshed.evidence.paper?.result).toBe("passed");
+      expect(refreshed.passMarkChanges).toContain("IGCSE / GCSE from 80% to 70%");
+      await expect(signOffReview(db, row.id, latest.id, "gift@example.com", "hire", "")).rejects.toThrow(/evidence changed/);
+      const result = await signOffReview(db, row.id, refreshed.id, "gift@example.com", "hire", "");
+      expect((await latestReviewPacket(db, row.id, true))?.evidence.paper).toEqual(refreshed.evidence.paper);
       const mail = (await jobsOf(row.id)).find((job) => job.key === result)!;
       expect(mail.payload.text).toEqual(expect.stringContaining(offer));
       const contract = String(mail.payload.text).match(/\/hiring\/book\/([\w.-]+)/)![1];
