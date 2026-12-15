@@ -514,6 +514,7 @@ export const preScreenEmail = (name: string, email: string, reminder: boolean, v
           ? "Reminder: answer your BeGifted pre-screening questions"
           : "Next steps: your BeGifted pre-screening questions and onsite visit",
         preheader: "Answer a few questions, then book your test and your mock teaching on one page.",
+        hero: "next",
         title: reminder ? "Your questions are still open" : "Here are your next steps",
         name,
         paragraphs: reminder
@@ -526,16 +527,17 @@ export const preScreenEmail = (name: string, email: string, reminder: boolean, v
                 "Our HR Business Partner is no longer available because of emergency circumstances, so there is no HR interview. Your link to book the HR interview is closed. We sincerely apologise for the inconvenience.",
                 "The good news is that you go directly to the next steps: a subject test and a final-round mock teaching interview at BeGifted.",
               ]
-            : ["Please answer the questions and book both times. Prepare your lesson before the test."],
+            : ["Please prepare your lesson before the test."],
         details: [
           { label: "Questions", value: "About 5–7 minutes" },
-          ...VISIT_TIMES,
+          { label: "Paper", value: "2 hours, Monday to Sunday" },
+          { label: "If you pass", value: "1 hour of mock teaching, Monday to Friday" },
         ],
         // One page holds the questions and the booking (Kevin, 24 Nov 2026), so the email has one button.
         action: { label: "Answer the questions and book", url: visitUrl },
         mockSubject: "your chosen subject",
         after: [
-          "Choose your subject and both times on the same page. Pick a weekday when your subject head is free.",
+          "Tell us which subject you want to be tested on. Then you choose your two times on the same page. Book the test first, and the mock teaching on the same day or a later day.",
         ],
       })
     : hiringEmail({
