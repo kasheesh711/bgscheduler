@@ -1,4 +1,4 @@
-import { hiringEmail, TWO_DAY_STEPS, VISIT_BRING, VISIT_LENGTH } from "./email";
+import { hiringEmail, TWO_DAY_STEPS, VISIT_BRING, VISIT_TIMES } from "./email";
 import type { PaperSheet } from "./marking-sheet";
 import { MOCK_TIMES, type HiringConfig, type Subject } from "./model";
 
@@ -43,26 +43,22 @@ export const retestEmail = (input: {
 }) =>
   hiringEmail({
     subject: "BeGifted: one retest in another subject",
-    hero: "visit",
+    mockSubject: "your new subject",
     preheader: "Choose one subject, then book your test and your mock teaching.",
     title: "You can take one retest",
     tone: "ink",
     name: input.name,
     paragraphs: [
       `Thank you for taking the ${input.failed} test at BeGifted. Your score was ${input.score.score}. The pass mark is ${input.score.passMark}, so this test was not a pass.`,
-      "We would like to offer you one retest in a different subject. On the booking page, choose one subject. Then book your test and your mock teaching together.",
+      "Choose a different subject and book both times. Prepare your lesson before the test.",
     ],
     details: [
-      { label: "Last test", value: input.failed },
-      { label: "Your score", value: input.score.score },
-      { label: "Pass mark", value: input.score.passMark },
       { label: "Subjects you can choose", value: input.subjects.join(", ") },
-      { label: "Test and mock teaching", value: VISIT_LENGTH },
+      ...VISIT_TIMES,
       { label: "Location", value: input.location },
       { label: "Link closes", value: `${input.days} days after this email` },
     ],
     action: { label: "Choose your subject and times", url: input.url },
-    stepsHeading: "Your test and mock teaching",
     steps: TWO_DAY_STEPS,
     list: VISIT_BRING,
     after: [MOCK_TIMES, "This is your one retest. You can move your times 2 times, up to 24 hours before the test starts."],

@@ -15,7 +15,6 @@ import {
   baseConfigSchema,
   withSeekJobs,
   bookingSchema,
-  MOCK_TIMES,
   CALL_DAY_END,
   CALL_DAY_START,
   CALL_LINK_DAYS,
@@ -97,7 +96,7 @@ import { applicableSchedule, AttendanceError, weekSchema, type Week } from "@/li
 import { headOverride, paperChecks } from "./paper-check";
 import { checkRubric, sheetFor, RUBRIC_ITEMS, rubricNeedsCheck, rubricTotals, type MockRubric } from "./marking-sheet";
 import { formatInTimeZone } from "date-fns-tz";
-import { hiringEmail, mockPrep, TWO_DAY_STEPS, VISIT_BRING, VISIT_LENGTH, VISIT_STEPS } from "./email";
+import { hiringEmail, TWO_DAY_STEPS, VISIT_BRING, VISIT_TIMES, VISIT_STEPS } from "./email";
 import { profileDegree, type KnownDegree } from "./profile-degree";
 import { listCandidate } from "./list-candidate";
 import { parseWeekHours } from "./week-hours";
@@ -374,7 +373,6 @@ export async function inviteToMock(
     process.env.APP_BASE_URL || "https://bgscheduler.vercel.app",
   ).toString();
   const subjects = (candidate.paperWaiver ? [candidate.paperWaiver.subject] : candidate.paperPassedSubjects).join(", ");
-  const prep = mockPrep(subjects);
   await enqueue(db, {
     key,
     candidateId: candidate.id,
@@ -383,13 +381,12 @@ export async function inviteToMock(
       to: candidate.email,
       ...hiringEmail({
         subject: "BeGifted mock teaching invitation",
-        hero: "visit",
         preheader: "Book your onsite mock teaching session.",
         title: "Book your mock teaching session",
         tone: "ink",
         name: candidate.name,
         paragraphs: [
-          candidate.paperWaiver ? `Your paper assessment for ${subjects} has been waived. Please book your onsite mock teaching session.` : `You have passed the recorded paper assessment for ${subjects}. Please book your onsite mock teaching session.`,
+          candidate.paperWaiver ? `We waived your ${subjects} paper test. Please choose a time to teach onsite.` : `You passed your ${subjects} paper test. Please choose a time to teach onsite.`,
         ],
         details: [
           { label: "Subjects", value: subjects },
@@ -397,8 +394,8 @@ export async function inviteToMock(
           { label: "Location", value: config.location },
         ],
         action: { label: "Book your session", url },
-        after: [MOCK_TIMES, ...prep.paragraphs],
-        links: prep.links,
+        mockSubject: subjects,
+        after: ["Choose a weekday when your subject head is free. Our teachers have classes all weekend."],
       }),
       workflowStage: candidate.paperWaiver ? "mock_invited" : "paper_passed",
       ...(candidate.visitSubject ? { closeLoop: true } : {}),
@@ -518,12 +515,10 @@ export const preScreenEmail = (name: string, email: string, reminder: boolean, v
           : "Next steps: your BeGifted pre-screening questions and onsite visit",
         preheader: "Answer a few questions, then book your test and your mock teaching on one page.",
         title: reminder ? "Your questions are still open" : "Here are your next steps",
-        hero: "next",
         name,
         paragraphs: reminder
           ? [
-              "We have not received your answers yet. If you still want to join BeGifted, please open your page and answer the questions. They take about 5–7 minutes.",
-              "After the last question, you choose your test time and your mock teaching time on the same page.",
+              "Please finish the questions to book your test and mock teaching.",
             ]
           : hrLeft
             ? [
@@ -531,17 +526,16 @@ export const preScreenEmail = (name: string, email: string, reminder: boolean, v
                 "Our HR Business Partner is no longer available because of emergency circumstances, so there is no HR interview. Your link to book the HR interview is closed. We sincerely apologise for the inconvenience.",
                 "The good news is that you go directly to the next steps: a subject test and a final-round mock teaching interview at BeGifted.",
               ]
-            : ["Thank you for your interest in joining BeGifted. We invite you to the next steps."],
+            : ["Please answer the questions and book both times. Prepare your lesson before the test."],
         details: [
           { label: "Questions", value: "About 5–7 minutes" },
-          { label: "Onsite visits", value: VISIT_LENGTH },
+          ...VISIT_TIMES,
         ],
         // One page holds the questions and the booking (Kevin, 24 Nov 2026), so the email has one button.
         action: { label: "Answer the questions and book", url: visitUrl },
+        mockSubject: "your chosen subject",
         after: [
-          "The link opens one page. First you answer the questions. One question asks which subject you want to be tested on.",
-          MOCK_TIMES,
-          "Then you choose your two times on the same page: the test first, and the mock teaching on the same day or a later day.",
+          "Choose your subject and both times on the same page. Pick a weekday when your subject head is free.",
         ],
       })
     : hiringEmail({
@@ -565,28 +559,26 @@ export const preScreenEmail = (name: string, email: string, reminder: boolean, v
 export const visitInviteEmail = (input: { name: string; subject: string; url: string; location: string; expireDays?: number }) =>
   hiringEmail({
     subject: input.expireDays === undefined ? "Reminder: book your BeGifted onsite visit" : "BeGifted onsite visit invitation",
-    hero: "visit",
     preheader: `Book your test and your mock teaching for ${input.subject}.`,
-    title: input.expireDays === undefined ? "Your test and mock teaching are not booked yet" : "Book your test and mock teaching",
+    title: input.expireDays === undefined ? "Choose your two times" : "Book your test and mock teaching",
     tone: "ink",
     name: input.name,
     paragraphs: [
       input.expireDays === undefined
-        ? `You have not yet booked your test and your mock teaching for ${input.subject}.`
-        : `Thank you for your pre-screening response. We invite you to the test and the final-round mock teaching for ${input.subject}.`,
+        ? "Please book both times and prepare your lesson before the test."
+        : "Please book both times together. Prepare your lesson before the test.",
     ],
     details: [
       { label: "Subject", value: input.subject },
-      { label: "Test and mock teaching", value: VISIT_LENGTH },
+      ...VISIT_TIMES,
       { label: "Location", value: input.location },
       ...(input.expireDays === undefined ? [] : [{ label: "Link closes", value: `${input.expireDays} days after this email` }]),
     ],
     action: { label: "Book your two times", url: input.url },
-    stepsHeading: "Your test and mock teaching",
     steps: TWO_DAY_STEPS,
     list: VISIT_BRING,
-    after: [MOCK_TIMES, "You book both times together: the test first, then the mock teaching on the same day or a later day.", ...mockPrep(input.subject).paragraphs],
-    links: mockPrep(input.subject).links,
+    mockSubject: input.subject,
+    after: ["Choose a weekday when your subject head is free. Our teachers have classes all weekend."],
   });
 const withHelp = (text: string) => `${text} Use the contact link in your email for help.`;
 const DAY = 86400000;
@@ -1452,7 +1444,7 @@ export async function bookInterview(
           to: candidate.email,
           ...hiringEmail({
             subject: `BeGifted ${cap.kind === "mock" ? "mock teaching" : "paper assessment"} confirmed`,
-            hero: "visit",
+            hero: cap.kind === "mock" ? undefined : "visit",
             preheader: `Your ${cap.kind === "mock" ? "mock teaching" : "paper assessment"} appointment is confirmed.`,
             title: `Your ${cap.kind === "mock" ? "mock teaching" : "paper assessment"} is confirmed`,
             tone: "ink",
@@ -1467,6 +1459,7 @@ export async function bookInterview(
               { label: "Location", value: latest.config.location },
               ...(interviewer ? [{ label: "Interviewer", value: interviewer.canonicalKey }] : []),
             ],
+            mockSubject: cap.kind === "mock" ? input.subjects.join(", ") : undefined,
             after: ["For changes, use the contact link below."],
           }),
         },
@@ -2606,12 +2599,11 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
           to: candidate.email,
           ...hiringEmail({
             subject: `BeGifted onsite visit ${rows.length ? "moved" : "confirmed"}`,
-            hero: "visit",
             preheader: `Test ${bangkok(exam.startTime)} (Bangkok). If you pass, mock teaching follows ${twoDay ? `on ${bangkok(mock.startTime)}` : "on the same day"}.`,
             title: rows.length ? "Your visit has moved" : "Your visit is confirmed",
             tone: "ink",
             name: candidate.name,
-            paragraphs: [`Your ${twoDay ? "test and your mock teaching are" : "onsite visit is"} ${rows.length ? "moved. The new times are below" : "confirmed"}.`],
+            paragraphs: ["Prepare your lesson before the test. You will teach only if you pass."],
             details: [
               { label: "Subject", value: subject },
               { label: "Test", value: `${bangkok(exam.startTime)}–${bangkokTime(exam.endTime)} (Bangkok)` },
@@ -2621,15 +2613,13 @@ export async function bookVisit(token: string, value: unknown, db: Database = ge
             ...(left > 0
               ? { action: { label: twoDay ? "Move your times" : "Move your visit", url: visitLink(cap.id, candidate.inviteExpiresAt!, twoDay ? "two-day" : "visit") } }
               : {}),
-            stepsHeading: twoDay ? "Your test and mock teaching" : "Your visit day",
             steps: twoDay ? TWO_DAY_STEPS : VISIT_STEPS,
             list: VISIT_BRING,
             after: [
               movesLeftText(left, twoDay ? "your times" : "this visit", twoDay ? "the test starts" : "it starts"),
               "For other changes, use the contact link below.",
-              ...mockPrep(subject).paragraphs,
             ],
-            links: mockPrep(subject).links,
+            mockSubject: subject,
           }),
         },
       });
@@ -2856,7 +2846,7 @@ export async function moveVisitByStaff(
           to: candidate.email,
           ...hiringEmail({
             subject: "BeGifted changed your appointment time",
-            hero: "visit",
+            hero: mock ? undefined : "visit",
             preheader: changed.map((row) => `${row.kind === "paper" ? "Test" : "Mock teaching"} ${bangkok(row.startTime)} (Bangkok)`).join(". "),
             title: "Your appointment time has changed",
             tone: "ink",
@@ -2869,6 +2859,7 @@ export async function moveVisitByStaff(
               { label: "Location", value: latest.config.location },
             ],
             ...(link ? { action: { label: "Move your times", url: link } } : {}),
+            mockSubject: mock?.subjects.join(", "),
             after: ["If you cannot come at these times, use the contact link below."],
           }),
         },
@@ -3118,7 +3109,7 @@ export async function reviewCandidate(
         if (!mock) await inviteToMock(tx, updated, config, messageKey);
         else await enqueue(tx, { key: messageKey, kind: "email", candidateId: id, payload: {
           to: c.email, workflowStage: "mock_booked", closeLoop: true, ...hiringEmail({
-            name: c.name, title: "Your mock teaching appointment", subject: "BeGifted mock teaching update",
+            name: c.name, mockSubject: subject, title: "Your mock teaching appointment", subject: "BeGifted mock teaching update",
             preheader: "Your paper assessment has been waived.", paragraphs: ["Your paper assessment has been waived. Your mock teaching appointment is confirmed."],
             details: [{ label: "Mock teaching", value: bangkok(mock.startTime) + " (Bangkok)" }, { label: "Subject", value: subject }],
           }),
