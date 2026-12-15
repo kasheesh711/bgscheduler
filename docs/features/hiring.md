@@ -848,10 +848,13 @@ From 22 November 2026 (Kevin's decision), a new onsite invitation books one visi
 
 ### Paper check and result email (24 November 2026)
 
-Most failed papers go directly to rejection. `afterPaperCounted` (`src/lib/hiring/paper-check.ts`) runs where `cancelMockAfterFail` ran before (after AI marking, a person's mark change, and a cleared check):
+When a paper counts, Hiring uses the exact score for the level that decides the result. A pending review keeps the mock booking and blocks automatic rejection. It sends no LINE message.
 
-- **English Language, English Literature and EFL/ESL (14 December 2026).** The pass mark is 70% at every level. If the best attempted level is at least 65% and below 70%, the subject head checks the paper in Heads. Use the exact score. Keep the mock booking and hold the rejection. The head can correct the marks or pass the paper with a written reason in this range. The request sends no LINE message. IELTS keeps its previous rules.
-- **Other failures.** Below 65% in these three subjects, or below the pass mark in other subjects, the usual rules apply: the mock of the visit is cancelled and a styled rejection email (`paperResultEmail`) is queued with `queueFinalResult` and delivered at once. The stage becomes `rejected`. From 24 November to 1 December 2026, a best level from 70% (`PAPER_CHECK_FROM_PERCENT`) went to the subject's head first (audit `paper-check-requested`, a 14-day `/hiring/paper-check/<token>` link). A check requested in that time still finishes through its link: the head's marks decide, and a head may still pass it with a written reason (override).
+- **English Language, English Literature and EFL/ESL** keep the review range from 65% to below 70%.
+- **All other subjects**, including IELTS, use the current pass mark minus 10 percentage points up to the pass mark. For an 80% pass mark, review scores from 70% to below 80%.
+- **Assignment.** Hiring uses the configured paper checker, then the booked mock interviewer, then the first interviewer for the subject. If no reviewer is available, Hiring holds the paper for staff.
+- **Tutor access.** Sign in and select [Paper reviews](/paper-reviews). Select **Re-mark paper** to check the scan and edit marks. Only your assigned open papers appear. The existing rules for a pass with a written reason still apply.
+- **Other failures.** After a confirmed fail, or for a score below the review range, the usual rules cancel the mock and send the rejection email unless a hold applies.
 - **Held for a person** (audit `paper-reject-held`, no email): another subject's paper is not a clear counted fail (waiting for a check, passed, blank or not counted), a mock has started or a head has recorded a recommendation, the candidate has no email, or a later visit is still booked.
 - The dashboard shows an old check on the paper sheet and the table cell. Rules no longer shows the Paper checks editor; the saved `paperCheckers` key stays (the Heads screen name picker reads it).
 

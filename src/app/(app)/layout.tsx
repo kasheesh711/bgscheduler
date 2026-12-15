@@ -38,6 +38,7 @@ async function AppNavWithAccess() {
         <MemeEntrySound />
       )}
       <AppNav
+        paperReviews={session?.user?.role === "teacher" || (session?.user?.role === "admin" && (!session.user.allowedPages || session.user.allowedPages.includes("/hiring")))}
         allowedPages={session?.user?.allowedPages ?? null}
         creditControlEnabled={creditControlActive()}
         attendanceAccess={attendanceAccess}

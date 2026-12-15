@@ -26,7 +26,7 @@ import { handleProgressGroupCommand } from "@/lib/line/progress-reminders";
 import { createHmac } from "node:crypto";
 import { saveBriefDecision } from "../decisions";
 import { clearResultCheck, submitPaperCheck } from "../marking";
-import { afterPaperCounted, paperCheckPath, paperCheckView, paperChecks } from "../paper-check";
+import { assignedPaperReviews, afterPaperCounted, paperCheckPath, paperCheckView, paperChecks } from "../paper-check";
 import {
   approvedOffers,
   bookInterview,
@@ -1055,7 +1055,10 @@ describe("hiring workflow persistence", () => {
       ["EFL/ESL", 65, "held"],
       ["EFL/ESL", 69.99, "held"],
       ["EFL/ESL", 70, "none"],
-      ["IELTS", 68, "rejected"],
+      ["IELTS", 69.99, "rejected"],
+      ["IELTS", 70, "held"],
+      ["Physics", 59.99, "rejected"],
+      ["Physics", 60, "held"],
     ] as const)("routes %s at %s percent before cancelling the mock or sending a rejection", async (subject, score, outcome) => {
       await setVisit({
         interviewers: [{ ...peat, subjects: [subject] }],
@@ -1080,7 +1083,7 @@ describe("hiring workflow persistence", () => {
       if (outcome !== "held") return;
       const token = checks[0].path!.split("/").at(-1)!;
       const view = await paperCheckView(token, db);
-      expect(view).toMatchObject({ open: true, head: "Tito", overrideFrom: 65, passMark: 70 });
+      expect(view).toMatchObject({ open: true, head: subject === "Physics" ? "Peat" : "Tito", passMark: subject === "IELTS" ? 80 : 70, overrideFrom: subject === "IELTS" || subject === "Physics" ? 70 : 65 });
       const override = score === 65 ? "The writing shows sound reasoning and accuracy." : undefined;
       const decision = await submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "1": score }, comment: "Reviewed.", override }, db);
       expect(decision.outcome).toBe(override ? "passed" : "rejected");
@@ -1115,8 +1118,8 @@ describe("hiring workflow persistence", () => {
         const open = (await rowsOf(id)).filter((b) => b.status === "confirmed");
         if (open.length) await endVisit(db, open, "cancelled", new Date(), false);
       };
-      // 75%: no head check any more. The mock goes and the styled email is queued at once; no LINE notice.
-      const near = await graded(7.5);
+      // Below 70%: outside the review range. The mock goes and the styled email is queued at once; no LINE notice.
+      const near = await graded(6.5);
       gap();
       expect((await afterPaperCounted(db, near.row.id, "Mathematics", "ai")).outcome).toBe("rejected");
       expect((await mockOf(near.row.id)).status).toBe("cancelled");
@@ -1156,11 +1159,14 @@ describe("hiring workflow persistence", () => {
       expect((await afterPaperCounted(db, old.row.id, "Mathematics", "staff")).outcome).toBe("none");
       expect((await mockOf(old.row.id)).status).toBe("confirmed");
       expect(await rejection(old.row.id)).toBeUndefined();
+      expect(await assignedPaperReviews(db, ["Tito"], new Date())).toEqual([]);
+      expect(await assignedPaperReviews(db, ["Peat"], new Date())).toMatchObject([{ resultId: old.result.id, percent: 75, passMark: 80 }]);
       const token = paperCheckPath(old.result.id, new Date()).split("/").at(-1)!;
       const view = await paperCheckView(token, db);
       expect(view).toMatchObject({ open: true, head: "Peat", aiPercent: 75, passMark: 80, done: null });
       expect((await submitPaperCheck(token, { updatedAt: view.updatedAt, marks: { "0": 8, "1": 8 }, comment: "Fair." }, db)).outcome).toBe("passed");
       expect((await mockOf(old.row.id)).status).toBe("confirmed");
+      expect(await assignedPaperReviews(db, ["Peat"], new Date())).toEqual([]);
       expect((await notices()).filter((n) => n.key === `paper-passed:${old.result.id}:0000`)).toHaveLength(1);
       await free(old.row.id);
       // A clear fail in one subject does not reject while another subject passed.

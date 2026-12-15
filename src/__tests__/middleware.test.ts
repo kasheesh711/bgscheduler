@@ -25,6 +25,15 @@ function makeReq(pathname: string, isAuth = false, search = "", allowedPages?: s
 }
 
 describe("middleware — TCOV-06 part 2 (bypass paths)", () => {
+  it("lets a signed-in tutor reach paper reviews without opening Hiring", async () => {
+    const status = async (path: string, signedIn = true) =>
+      (await middleware(makeReq(path, signedIn, "", ["/progress-tests"]) as never, {} as never) as Response).status;
+    expect(await status("/paper-reviews", false)).toBe(307);
+    expect(await status("/paper-reviews")).toBe(200);
+    expect(await status("/hiring")).toBe(307);
+    expect(await status("/api/hiring")).toBe(403);
+  });
+
   it("exposes only token booking routes and keeps hiring administration private",async()=>{
     for(const path of ["/hiring/book/token","/hiring/book/token/help","/api/hiring/book/token","/hiring/brief/token","/api/hiring/brief/token/resume","/api/hiring/brief/token/paper","/api/hiring/brief/token/pdf-runtime/worker-legacy.mjs","/api/hiring/brief/token/rubric","/api/hiring/brief/token/decision","/hiring/paper-check/token","/api/hiring/paper-check/token","/api/hiring/paper-check/token/paper","/api/hiring/paper-check/token/runtime/worker-legacy.mjs"]) {
       const response=await middleware(makeReq(path) as never,{} as never) as Response;
