@@ -36,7 +36,7 @@ export function PaperVerdict({ ai, you, result }: { ai: number; you: number; res
 }
 
 /** The head's page: the marked paper, the AI's marks, and one mark for each question. Built for a phone. */
-export function PaperCheck({ view, token }: { view: View; token: string }) {
+export function PaperCheck({ view, token, fromReviews }: { view: View; token: string; fromReviews?: boolean }) {
   const [marks, setMarks] = useState<Record<string, string>>(() => Object.fromEntries(view.questions.map((q) => [q.id, q.marks === null ? "" : String(q.marks)])));
   const [comment, setComment] = useState(view.comment);
   // Kevin, 25 Nov 2026: a near miss can still pass on the head's word, with the reason written down.
@@ -191,7 +191,9 @@ export function PaperCheck({ view, token }: { view: View; token: string }) {
           {/* A save is final for her; the one person who can change it is named, as on the final review. */}
           <p>To change it, ask Kevin.</p>
           {/* The one next step. Inside the head's Hiring screen the list is beside this page, so the CSS hides the link there. */}
-          <a className={`${c.button} ${k.receiptBack}`} href="/hiring?view=heads">My hiring list</a>
+          <a className={`${c.button} ${k.receiptBack}`} href={fromReviews ? "/paper-reviews" : "/hiring?view=heads"}>
+            {fromReviews ? "My paper reviews" : "My hiring list"}
+          </a>
         </div>
         {personal}
       </>

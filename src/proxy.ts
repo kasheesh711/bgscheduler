@@ -87,6 +87,8 @@ function isPathAllowed(pathname: string, allowedPages: string[] | null): boolean
   // The owner guard checks current designation and admin status independently.
   if (pathname === "/admin/users" || pathname === "/api/admin/users") return true;
   if (pathname === "/api/home/summary") return true;
+  // The page checks the signed-in tutor against each paper assignment.
+  if (pathname === "/paper-reviews") return true;
   // Class Capture checks current admin grants or exact active tutor bindings
   // and session ownership inside every page/API handler.
   if (pathname === "/class-capture" || pathname.startsWith("/class-capture/") || isClassCaptureApi(pathname)) return true;

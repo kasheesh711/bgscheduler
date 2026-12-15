@@ -13,19 +13,20 @@ export const metadata = {
   referrer: "no-referrer" as const,
 };
 
-type Props = { params: Promise<{ token: string }>; searchParams: Promise<{ embed?: string }> };
+type Props = { params: Promise<{ token: string }>; searchParams: Promise<{ embed?: string; from?: string }> };
 
 async function Body({ params, searchParams }: Props) {
-  const [{ token }, { embed }] = await Promise.all([params, searchParams]);
+  const [{ token }, { embed, from }] = await Promise.all([params, searchParams]);
+  const back = embed !== "1" && (from === "reviews" ? <a className="inline-block p-3 underline" href="/paper-reviews">← My paper reviews</a> : <ScheduleLink />);
   let view: Awaited<ReturnType<typeof paperCheckView>>;
   try {
     view = await paperCheckView(token);
   } catch (error) {
     if (!(error instanceof HiringError)) throw error;
     // The page has no banner, so an ended link still gets a page heading for a screen reader.
-    return <>{embed !== "1" && <ScheduleLink />}<h1 className="sr-only">Mark paper</h1><BriefGone /></>;
+    return <>{back}<h1 className="sr-only">Mark paper</h1><BriefGone /></>;
   }
-  return <>{embed !== "1" && <ScheduleLink />}<PaperCheck view={view} token={token} /></>;
+  return <>{back}<PaperCheck view={view} token={token} fromReviews={from === "reviews"} /></>;
 }
 
 // The head's Hiring screen opens this page inside itself with embed=1, under its own header. For the paper check

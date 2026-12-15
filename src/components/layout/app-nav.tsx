@@ -103,6 +103,7 @@ export function AppNav({
   postClassFeedbackAccess = false,
   learningPlansAccess = false,
   unearnedRevenueAccess = false,
+  paperReviews = false,
   ownerAccess = false,
   creditControlEnabled = false,
   attendanceAccess = false,
@@ -113,6 +114,7 @@ export function AppNav({
   postClassFeedbackAccess?: boolean;
   learningPlansAccess?: boolean;
   unearnedRevenueAccess?: boolean;
+  paperReviews?: boolean;
   ownerAccess?: boolean;
   creditControlEnabled?: boolean;
   attendanceAccess?: boolean;
@@ -159,6 +161,7 @@ export function AppNav({
         <Link href={brandHref} className="text-sm font-semibold tracking-tight text-primary">
           BeGifted Ops
         </Link>
+        {paperReviews && <Link href="/paper-reviews" prefetch={false} className={navLinkClass(pathname === "/paper-reviews")}>Paper reviews</Link>}
         <div className="hidden items-center gap-1 md:flex">
           {ownerAccess && <Link href="/admin/users" className={navLinkClass(isActivePath(pathname, "/admin/users"))}>Manage Access</Link>}
           {canAccessHome && (
