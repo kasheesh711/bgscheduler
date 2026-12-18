@@ -981,6 +981,13 @@
       "when": 1797110400000,
       "tag": "0139_hiring_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "7",
+      "when": 1797552000000,
+      "tag": "0140_hiring_processing_history",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { attendance, requestAttendance } from "../attendance";
-import { saveRequest, deliverRequestAlerts, INBOX_OWNER } from "../contact";
+import { recordProcessing, saveRequest, deliverRequestAlerts, INBOX_OWNER } from "../contact";
 import { retireInactive } from "../retirement";
 import { currentFunnel } from "../current-funnel";
 import {
@@ -1241,7 +1241,14 @@ describe("hiring workflow persistence", () => {
       expect(sendEmail).toHaveBeenCalledTimes(2);
       expect(sendEmail.mock.calls[1][0]).toMatchObject({ to: INBOX_OWNER, cc: [], text: expect.stringContaining("/hiring/inbox") });
       expect(JSON.stringify(sendEmail.mock.calls[1][0])).not.toContain(request.message);
-      expect(JSON.stringify(await dashboard(db))).not.toContain(request.message);
+      const [saved] = await db.select().from(s.hiringRequests);
+      await expect(recordProcessing(db, "other", saved.id, "Private reply")).rejects.toMatchObject({ status: 403 });
+      await recordProcessing(db, INBOX_OWNER, saved.id, "Private reply");
+      await recordProcessing(db, INBOX_OWNER, saved.id, "Booking confirmed");
+      const [processed] = await db.select().from(s.hiringRequests).where(eq(s.hiringRequests.id, saved.id));
+      expect(processed.processingHistory.map(entry => entry.outcome)).toEqual(["Booking confirmed", "Private reply"]);
+      expect(processed.resolvedAt).toBeNull();
+      expect(JSON.stringify(await dashboard(db))).not.toMatch(/Private reply|Private details/);
       const cutoff = new Date("2026-11-04T06:00:00Z");
       await retireInactive(db, cutoff);
       expect((await read(row.id)).stage).toBe("onsite_booked");
