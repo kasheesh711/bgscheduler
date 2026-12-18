@@ -4,7 +4,7 @@ import { withDatabaseTransaction } from "@/lib/db/transaction";
 import * as s from "@/lib/db/schema";
 import { hireBlockers } from "./assessment-view";
 import { contractTestAllowed, HiringError, rejectionSendAt, runtimeWritesAllowed, type HiringConfig } from "./model";
-import { OFFER_LETTERS, type OfferType } from "./offer-letters";
+import { OFFER_LETTERS, PART_TIME_TITLE, partTimeMessage, type OfferType } from "./offer-letters";
 import { hiringEmailHtmlFromText } from "./email";
 import { bookingToken } from "./tokens";
 import { hiringOrigin, onboardingEnabled } from "./onboarding-config";
@@ -132,16 +132,23 @@ export async function queueFinalResult(tx: Database, candidate: Awaited<ReturnTy
       ? new URL(`/hiring/onboarding/${bookingToken(row.id, "onboarding", expires)}`, hiringOrigin()).toString()
       : null;
     message.subject = "Your BeGifted offer letter";
-    const invitation = `${offer.replace(/\n\nBeGifted Education$/, "")}\n\nBook a 30-minute contract signing with Chacha and Pakwalan at ${(await settings(tx)).config.location}, next to BTS Chit Lom. Call 082 995 6596 if you need help.\n\nUpload your ID card and house registration on the booking page. Include any transcripts and certificates you have. Please do not email these documents.`;
-    const setup = "Complete the tutor onboarding form before your appointment.";
-    const bookingText = `${invitation}\n${link}`;
-    archivedBody = `${bookingText}\n\nBeGifted Education`;
-    // The dashboard reads the archived body. Keep the intake link in the outbox only.
-    message.body = onboarding ? `${bookingText}\n\n${setup}\n${onboarding}\n\nBeGifted Education` : archivedBody;
-    const bookingAction = { label: "Book contract signing", url: link };
-    html = onboarding
-      ? hiringEmailHtmlFromText(message.subject, `${invitation}\n\n${setup}`, bookingAction, { label: "Complete onboarding", url: onboarding })
-      : hiringEmailHtmlFromText(message.subject, invitation, bookingAction);
+    if (offer.startsWith(PART_TIME_TITLE + "\n")) {
+      const letter = partTimeMessage(offer, link, onboarding);
+      archivedBody = letter.archivedBody;
+      message.body = letter.text;
+      html = letter.html;
+    } else {
+      const invitation = `${offer.replace(/\n\nBeGifted Education$/, "")}\n\nBook a 30-minute contract signing with Chacha and Pakwalan at ${(await settings(tx)).config.location}, next to BTS Chit Lom. Call 082 995 6596 if you need help.\n\nUpload your ID card and house registration on the booking page. Include any transcripts and certificates you have. Please do not email these documents.`;
+      const setup = "Complete the tutor onboarding form before your appointment.";
+      const bookingText = `${invitation}\n${link}`;
+      archivedBody = `${bookingText}\n\nBeGifted Education`;
+      // The dashboard reads the archived body. Keep the intake link in the outbox only.
+      message.body = onboarding ? `${bookingText}\n\n${setup}\n${onboarding}\n\nBeGifted Education` : archivedBody;
+      const bookingAction = { label: "Book contract signing", url: link };
+      html = onboarding
+        ? hiringEmailHtmlFromText(message.subject, `${invitation}\n\n${setup}`, bookingAction, { label: "Complete onboarding", url: onboarding })
+        : hiringEmailHtmlFromText(message.subject, invitation, bookingAction);
+    }
   }
   const stage = STAGE[decision];
   await tx.update(d).set({ status: "replaced" }).where(and(eq(d.candidateId, candidate.id), eq(d.status, "draft")));

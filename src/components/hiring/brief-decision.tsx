@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { OfferTerms } from "./offer-terms";
 import { OFFER_LETTERS, OFFER_TYPES, type OfferType } from "@/lib/hiring/offer-letters";
 import type { BriefPending } from "./brief";
 import { REJECT_REASONS, reasonOf, rejectionWaits, withReason, withoutReason } from "./decision-words";
@@ -172,7 +173,7 @@ export function BriefDecision({ owner = false, offerSent = false, signIn, sent, 
       )}
       {pending === "recommendation" && <p role="status" className={c.note}>Sending…</p>}
       {/* The letter's terms come after the buttons, so Hire and its warning stay in view on a short screen. */}
-      {owner && !rejecting && offerType && <p className={c.note}>{OFFER_LETTERS[offerType].terms}</p>}
+      {owner && !rejecting && offerType && <OfferTerms className={c.note} text={OFFER_LETTERS[offerType].terms} />}
     </div>
   );
 }

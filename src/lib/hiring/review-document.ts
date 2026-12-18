@@ -1,3 +1,4 @@
+import { PART_TIME_TITLE, partTimeHtml } from "./offer-letters";
 import { readFile } from "node:fs/promises";
 import { canTeachUpTo, ITEM_MAX, RUBRIC, rubricItems, rubricTotals, type LevelResult } from "./marking-sheet";
 import { STRESS_ELEMENTS } from "./rubric-guide";
@@ -329,6 +330,6 @@ ${mockUsed.has("hygiene") ? `<p class="meta">Stress Test ticks: ${escape(STRESS_
 <p class="copy">${escape(mock.rubric.comments)}</p></section>
 <section><h2>${value.call ? "Pre-screen call" : "Behavioural assessment"}</h2><p class="meta">${value.call ? `Call result recorded ${date(value.call)}` : "Written for the final review"}</p>
 <p class="copy">${escape(packet.behavioral)}</p></section>
-<section id="offer"><h2>Proposed offer letter</h2><p class="copy">${escape(packet.offer)}</p></section>
+<section id="offer"><h2>Proposed offer letter</h2>${packet.offer.startsWith(PART_TIME_TITLE + "\n") ? partTimeHtml(packet.offer) : `<p class="copy">${escape(packet.offer)}</p>`}</section>
 </main></body></html>`;
 }

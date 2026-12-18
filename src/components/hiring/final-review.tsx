@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { contractTestAllowed } from "@/lib/hiring/model";
+import { OfferTerms } from "./offer-terms";
 import { OFFER_LETTERS, type OfferType } from "@/lib/hiring/offer-letters";
 import { REJECT_REASONS, reasonOf, rejectionWaits, withReason, withoutReason } from "./decision-words";
 import css from "./dashboard.module.css";
@@ -469,7 +470,7 @@ export function FinalReview({ id, signing = false, autoLoad = false, hideHeading
       <h4 className={css.decisionQuestion}>Hire this tutor?</h4>
       {/* She approves these terms, so they show in full under the offer's name. */}
       {letter && <p className={css.offerName}><span className={css.offerTag}>{letter.label} offer</span></p>}
-      {letter && offerTerms && <p className={css.offerTerms} style={{ whiteSpace: "pre-line" }}>{offerTerms}</p>}
+      {letter && offerTerms && <OfferTerms className={css.offerTerms} text={offerTerms} />}
       <div className={css.signOffActions}>{actions(preview ? "preview" : "panel")}</div>
       {!preview && busy === "sign" && <p role="status" className={css.inspectorMeta}>Saving…</p>}
     </div>

@@ -36,10 +36,13 @@ it("lists only the files of a known type and format", async () => {
   expect(await listContractTemplates()).toEqual([{ type: "full_time", format: "docx", size: 10, uploadedAt: "2026-11-24T00:00:00.000Z" }]);
 });
 
-it("has one standard offer letter for each contract type, with the name and the subject", () => {
+it("uses the named signing invitation for part-time tutors and subject offers for other contracts", () => {
   expect(Object.keys(OFFER_LETTERS)).toEqual(["part_time", "full_time", "specialist"]);
-  for (const [type, letter] of Object.entries(OFFER_LETTERS))
-    expect(letter.text("Nicha", "Physics")).toContain(`Dear Nicha,\n\nWe are pleased to offer you the position of ${type.replace("_", "-")} Physics tutor`);
+  expect(OFFER_LETTERS.part_time.text("Nicha", "Physics")).toContain(
+    "Invitation to Sign the Part-Time Tutor Service Agreement\n\nDear Khun Nicha,\nThank you for your interest in tutoring with BeGifted."
+  );
+  for (const type of ["full_time", "specialist"] as const)
+    expect(OFFER_LETTERS[type].text("Nicha", "Physics")).toContain(`Dear Nicha,\n\nWe are pleased to offer you the position of ${type.replace("_", "-")} Physics tutor`);
 });
 
 it("gives signed-contract access only for a hired tutor", async () => {
