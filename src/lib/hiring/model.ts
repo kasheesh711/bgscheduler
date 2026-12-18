@@ -23,6 +23,11 @@ export const HR_CALL_KEY = "hr-call";
 export const CALL_MINUTES = 30;
 export const CALL_STEP_MINUTES = 15;
 export const CONTRACT_MINUTES = 30;
+// Onsite onboarding and contract signing pause from 23 December through 3 January in Bangkok.
+export const CONTRACT_HOLIDAYS = [
+  "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28",
+  "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03",
+];
 export const CALL_DAY_START = 9 * 60;
 export const CALL_DAY_END = 18 * 60;
 // Kevin, 23 Nov 2026: HR takes R1 interviews only after lunch. Contract signings keep the whole day.
