@@ -52,18 +52,18 @@ export async function requestAttendance(db: Database, config: HiringConfig, now 
   const mail = (name: string, title: string, time: Date, token: string, mockSubject?: string) => hiringEmail({
     mockSubject,
     name, category: "BeGifted Hiring", tone: "ink",
-    subject: "Confirm tomorrow’s BeGifted visit online today",
+    subject: `Confirm online · ${title} · ${bangkok(time)}`,
     preheader: "Email replies do not confirm attendance. Open your visit page and select “I will attend tomorrow”.",
-    title: "Confirm your visit online",
+    title,
     paragraphs: [
-      "Please confirm before midnight today (Bangkok time). An email reply will not confirm your visit.",
+      `Please arrive on ${bangkok(time)} (Bangkok time).`,
+      "Confirm online before midnight today. Email replies do not confirm attendance.",
       "1. Open your visit page using the link below.",
       "2. Select “I will attend tomorrow” on that page. Look for “Attendance confirmed”.",
       "If you cannot attend, use “Send a request” on the same page instead.",
     ],
     actionFirst: true,
-    details: [{ label: "Appointment", value: title }, { label: "Arrival (Bangkok)", value: bangkok(time) },
-      { label: "Location", value: config.location }],
+    details: [{ label: "Location", value: config.location }],
     action: { label: "Open my visit page", url: helpUrl(token) },
   });
   const rows = await db.select({ booking: b, name: c.name, email: c.email, stage: c.stage }).from(b)
@@ -75,13 +75,14 @@ export async function requestAttendance(db: Database, config: HiringConfig, now 
     if (seen.has(visit)) continue;
     seen.add(visit);
     if (!email || !active(booking.kind, stage) || booking.evidence.attendanceConfirmedAt) continue;
-    const title = booking.kind === "paper" && rows.some(r => r.booking.visitId === visit && r.booking.kind === "mock")
+    const sameDayMock = booking.kind === "paper" && rows.some(r => r.booking.visitId === visit && r.booking.kind === "mock");
+    const title = sameDayMock
       ? "Paper test and mock teaching if you pass" : label[booking.kind];
     await enqueue(db, {
       key: `booking:${booking.id}:attendance`, bookingId: booking.id, candidateId: booking.candidateId, kind: "email",
       payload: { to: email, cc: [], attendance: true, ...(booking.kind === "contract" && { workflowStage: "hired" }),
         ...mail(name, title, booking.startTime, bookingToken(booking.id, "attendance", start),
-          booking.kind === "mock" || (booking.kind === "paper" && booking.visitId) ? booking.subjects.join(", ") : undefined) },
+          booking.kind === "mock" || sameDayMock ? booking.subjects.join(", ") : undefined) },
     });
   }
   const office = await db.select({ person: staff }).from(staff).innerJoin(roles, eq(roles.id, staff.roleId))
