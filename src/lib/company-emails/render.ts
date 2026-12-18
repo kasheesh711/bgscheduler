@@ -4,7 +4,7 @@
 import { escapeEmailHtml } from "@/lib/teacher-emails/render";
 
 export interface CompanyEmailContent { subject: string; html: string; text: string }
-export interface EmailAction { label: string; url: string }
+export interface EmailAction { label: string; url: string; prominent?: boolean }
 export interface EmailDetail { label: string; value: string }
 export interface CompanySection {
   heading: string; paragraphs?: string[]; bullets?: string[]; action?: EmailAction;
@@ -52,7 +52,8 @@ function link(action: EmailAction): string {
   return `<a href="${e(companyEmailUrl(action.url))}" style="color:${BLUE};text-decoration:underline;overflow-wrap:anywhere;">${e(action.label)}</a>`;
 }
 function actionHtml(action: EmailAction): string {
-  return `<table role="presentation" border="0" cellpadding="0" cellspacing="0" style="max-width:100%;"><tr><td bgcolor="${BLUE}" style="background:${BLUE};border-radius:999px;text-align:center;"><a href="${e(companyEmailUrl(action.url))}" style="display:inline-block;padding:14px 22px;font-family:${FONT};font-size:16px;font-weight:700;line-height:1.4;color:#FFFFFF;text-decoration:none;overflow-wrap:anywhere;">${e(action.label)}</a></td></tr></table>`;
+  const button = action.prominent ? 'display:block;padding:18px 12px;font-size:22px;' : 'display:inline-block;padding:14px 22px;font-size:16px;';
+  return `<table role="presentation" border="0" cellpadding="0" cellspacing="0" ${action.prominent ? 'width="100%" ' : ''}style="max-width:100%;"><tr><td bgcolor="${BLUE}" style="background:${BLUE};border-radius:999px;text-align:center;"><a href="${e(companyEmailUrl(action.url))}" style="${button}font-family:${FONT};font-weight:700;line-height:1.4;color:#FFFFFF;text-decoration:none;overflow-wrap:anywhere;">${e(action.label)}</a></td></tr></table>`;
 }
 function heading(value?: string): string { return value ? `<h2 style="margin:0 0 14px;font-size:22px;line-height:1.3;color:${NAVY};">${e(value)}</h2>` : ''; }
 function copy(paragraphs: string[]): string { return paragraphs.map(p=>`<p style="margin:0 0 12px;">${e(p)}</p>`).join(''); }

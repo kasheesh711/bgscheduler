@@ -1180,6 +1180,18 @@ describe("hiring workflow persistence", () => {
       expect(await rejection(two.row.id)).toBeUndefined();
       vi.setSystemTime(now);
     });
+    it("keeps preparation for a separate mock day out of the paper reminder", async () => {
+      const real = await vi.importActual<typeof import("../availability")>("../availability");
+      vi.mocked(availableSlots).mockImplementation((...args) => real.availableSlots(...args));
+      const row = await invited();
+      await bookVisit(bookingToken(row.id, "two-day", row.inviteExpiresAt!), choice(EXAM, { mockStart: "2026-11-03T04:00:00.000Z" }), db);
+      vi.setSystemTime(new Date("2026-11-01T02:00:00Z"));
+      await requestAttendance(db, base);
+      const reminder = (await jobsOf(row.id)).find(j => j.payload.attendance)!.payload;
+      expect(reminder.subject).toContain("Paper test");
+      expect(reminder.text).not.toContain("mock");
+      expect(reminder.html).not.toContain("Your mock lesson");
+    });
     it("confirms one arrival only on the preceding Bangkok date and invalidates a cancelled link", async () => {
       const row = await invited();
       const paper = await bookVisit(link(row), choice(), db);
