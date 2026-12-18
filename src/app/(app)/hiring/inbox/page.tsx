@@ -55,9 +55,9 @@ async function Inbox({ searchParams }: Props) {
       </nav>
     </header>
     <p className="text-sm text-muted-foreground">{processed
-      ? "This history includes recorded actions and resolved requests. Open requests still pause automatic retirement."
+      ? "Hiring logs linked replies, matching booking actions and status changes here. Open requests still pause automatic retirement."
       : resolved ? "Reopen a request to pause automatic retirement again."
-      : "Open requests pause automatic retirement. Record a response here and update bookings in the candidate record."}</p>
+      : "Open requests pause automatic retirement. Hiring logs linked replies and matching booking actions automatically."}</p>
     {!rows.length && <p className="rounded-xl border p-6">{mock ? "No open mock teaching requests." : `No ${active.toLowerCase()} requests.`}</p>}
     {rows.map(({ request: r, name, email, subject, staffName, staffEmail }) => (
       <article key={r.id} id={`request-${r.id}`} className="grid gap-3 rounded-xl border bg-card p-5 shadow-sm target:ring-2 target:ring-primary">
@@ -76,9 +76,9 @@ async function Inbox({ searchParams }: Props) {
             </div>)}
         </section>}
         <details className="text-sm">
-          <summary className="cursor-pointer py-2 font-medium text-primary">Record an action</summary>
+          <summary className="cursor-pointer py-2 font-medium text-primary">Add a private note</summary>
           <form action={logOutcome.bind(null, r.id)} className="grid gap-2">
-            <label>What did you send or change? Include the outcome.
+            <label>Optional details or actions outside Hiring
               <textarea className="mt-2 block w-full rounded-lg border bg-background p-3" name="outcome" required maxLength={2000} />
             </label>
             <p className="text-muted-foreground">This private note does not send a message or change the retirement hold.</p>

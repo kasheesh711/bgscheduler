@@ -1224,6 +1224,32 @@ describe("hiring workflow persistence", () => {
       expect(request.message).toContain("2026-11-02 at 14:30");
       expect(request.candidateId).toBe(row.id);
     });
+    it("logs a linked reply once and keeps ambiguous booking actions out of private histories", async () => {
+      const row = await invited();
+      const request = { candidateId: row.id, topic: "Reschedule", message: "Please move my test." };
+      const [first] = await db.insert(s.hiringRequests).values(request).returning();
+      const audit = { candidateId: row.id, actor: "HR", action: "visit-move-staff" };
+      await db.insert(s.hiringAudit).values(audit);
+      const [second] = await db.insert(s.hiringRequests).values(request).returning();
+      await db.insert(s.hiringAudit).values(audit);
+      const [mail] = await db.insert(s.hiringOutbox).values({
+        key: `${row.id}:request-reply:${second.id}`, candidateId: row.id, kind: "email",
+        payload: { to: row.email, subject: "Updated times", text: "Private link" }, status: "failed",
+      }).returning();
+      const history = async (id: string) => (await db.select().from(s.hiringRequests)
+        .where(eq(s.hiringRequests.id, id)))[0].processingHistory;
+      expect(await history(first.id)).toMatchObject([{ actor: "HR" }]);
+      expect(await history(second.id)).toEqual([]);
+      const target = eq(s.hiringRequests.id, second.id);
+      await db.update(s.hiringRequests).set({ resolvedAt: new Date() }).where(target);
+      for (let i = 0; i < 2; i++) await db.update(s.hiringOutbox)
+        .set({ status: "sent", sentAt: new Date(), receipt: { id: "sent-id" } }).where(eq(s.hiringOutbox.id, mail.id));
+      await db.update(s.hiringRequests).set({ resolvedAt: null }).where(target);
+      expect((await history(second.id)).map(entry => entry.outcome)).toEqual([
+        "Reopened the request.", "Sent a reply by email. Updated times", "Resolved the request.",
+      ]);
+      expect(await history(first.id)).toHaveLength(1);
+    });
     it("keeps a private request out of shared records and holds retirement until resolved", async () => {
       const row = await invited();
       await bookVisit(link(row), choice(), db);
