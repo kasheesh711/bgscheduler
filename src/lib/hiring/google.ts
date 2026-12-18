@@ -94,7 +94,8 @@ export async function calendarRequest(
     ? null
     : ((await response.json()) as Record<string, unknown>);
 }
-export const VISIT_STAFF = ["people@begiftededucation.com", "admin@begiftededucation.com", "kevhsh7@gmail.com"];
+const HIRING_CALENDAR = "9f3049ee0b630ea8ec9c8ef83098a33de9e417f29327c99a21e86010e44cd94d@group.calendar.google.com";
+const VISIT_STAFF = ["people@begiftededucation.com", "admin@begiftededucation.com", HIRING_CALENDAR];
 /** A head on a visit event: roster key (shown in the title), email (a guest) and the head's own Google event color. */
 export type VisitHead = { key: string | null; email: string; colorId?: string };
 export async function deliverCalendar(
@@ -115,11 +116,14 @@ export async function deliverCalendar(
     {},
     db,
   );
-  // Kevin, 23 Nov 2026: every visit event (test and mock) goes to HR, Admin and Kevin. Kevin, 25 Nov 2026: the head is a
-  // guest on the mock teaching only, never on the paper test; the test title and color still name the head.
+  // Only direct assignments belong on Kevin's primary calendar.
+  const kevin = "kevhsh7@gmail.com";
+  const assigned = booking.interviewerEmail?.toLowerCase() === kevin ||
+    (booking.kind === "mock" && heads.some(head => head.email.toLowerCase() === kevin));
+  const visitStaff = assigned ? VISIT_STAFF.filter(email => email !== HIRING_CALENDAR) : VISIT_STAFF;
   // A paper row with no visitId is the old flow or the delivery test, which stay as they were.
-  const staff = booking.kind === "contract" ? SIGNING_HOSTS : booking.kind === "mock" ? [...new Set([...VISIT_STAFF, ...heads.map((head) => head.email.toLowerCase())])]
-    : booking.kind === "paper" && booking.visitId ? VISIT_STAFF : [];
+  const staff = booking.kind === "contract" ? SIGNING_HOSTS : booking.kind === "mock" ? [...new Set([...visitStaff, ...heads.map((head) => head.email.toLowerCase())])]
+    : booking.kind === "paper" && booking.visitId ? visitStaff : [];
   // A head invited to a visit's paper test before 25 Nov 2026 is taken off (no email); the mock keeps its head.
   const paperHeads = new Set(booking.kind === "paper" && booking.visitId
     ? heads.map((head) => head.email.toLowerCase()).filter((email) => !staff.includes(email)) : []);

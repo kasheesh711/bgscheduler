@@ -12,7 +12,9 @@ vi.mock("@/lib/sales-dashboard/google-oauth", () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("creates one calendar event with both attendees and recovers it by identity on retry", async () => {
+const hiringCalendar = "9f3049ee0b630ea8ec9c8ef83098a33de9e417f29327c99a21e86010e44cd94d@group.calendar.google.com";
+
+it.each(["peat@example.com", "kevhsh7@gmail.com"])("routes a mock with interviewer %s and recovers it by identity on retry", async (interviewerEmail) => {
   const db = {
     select: () => ({
       from: () => ({
@@ -29,7 +31,7 @@ it("creates one calendar event with both attendees and recovers it by identity o
     id: "00000000-0000-4000-8000-000000000001",
     kind: "mock",
     calendarOwner: "owner@example.com",
-    interviewerEmail: "peat@example.com",
+    interviewerEmail,
     subjects: ["Mathematics"],
     startTime: new Date("2026-11-02T03:00:00Z"),
     endTime: new Date("2026-11-02T04:00:00Z"),
@@ -56,11 +58,11 @@ it("creates one calendar event with both attendees and recovers it by identity o
   expect(creates).toHaveLength(1);
   expect(creates[0][0]).toContain("sendUpdates=all");
   expect(JSON.parse(creates[0][1]!.body as string).attendees).toEqual([
-    { email: "peat@example.com" },
+    { email: interviewerEmail },
     { email: "candidate@example.com" },
     { email: "people@begiftededucation.com" },
     { email: "admin@begiftededucation.com" },
-    { email: "kevhsh7@gmail.com" },
+    ...(interviewerEmail === "kevhsh7@gmail.com" ? [] : [{ email: hiringCalendar }]),
   ]);
   event = Object.assign({}, event, {
     extendedProperties: { private: { hiringBookingId: "another-booking" } },
@@ -114,7 +116,7 @@ it("titles a visit's two private events, and only the mock invites the head", as
   expect(events.map((e) => e.conferenceData)).toEqual([undefined, undefined]);
   // Kevin, 23 Nov 2026: HR, Admin and Kevin are guests on both visit events, once each. Kevin, 25 Nov 2026: the head is a
   // guest on the mock only, not on the paper test.
-  const staff = ["people@begiftededucation.com", "admin@begiftededucation.com", "kevhsh7@gmail.com", "peat@example.com"].map((email) => ({ email }));
+  const staff = ["people@begiftededucation.com", "admin@begiftededucation.com", hiringCalendar, "peat@example.com"].map((email) => ({ email }));
   expect(events[0].attendees).toEqual([{ email: "candidate@example.com" }, ...staff.filter((g) => g.email !== "peat@example.com")]);
   expect(events[1].attendees).toEqual([{ email: "peat@example.com" }, { email: "candidate@example.com" }, ...staff.filter((g) => g.email !== "peat@example.com")]);
   // A paper row outside a visit (old flow, delivery test) keeps no staff guests.
@@ -134,7 +136,7 @@ it("renames and colors an event made before the named titles, with no new invita
   const booking = { id: "00000000-0000-4000-8000-000000000006", kind: "mock", visitId: "00000000-0000-4000-8000-000000000009",
     calendarOwner: "owner@example.com", interviewerEmail: "ek@example.com", subjects: ["Mathematics"],
     startTime: new Date("2026-11-27T08:00:00Z"), endTime: new Date("2026-11-27T09:00:00Z") } as typeof hiringBookings.$inferSelect;
-  const staff = ["people@begiftededucation.com", "admin@begiftededucation.com", "kevhsh7@gmail.com", "ek@example.com"];
+  const staff = ["people@begiftededucation.com", "admin@begiftededucation.com", hiringCalendar, "ek@example.com"];
   let event: Record<string, unknown> = { summary: "BeGifted mock teaching", start: { dateTime: booking.startTime.toISOString() }, end: { dateTime: booking.endTime.toISOString() },
     extendedProperties: { private: { hiringBookingId: booking.id } }, attendees: staff.map((email) => ({ email })) };
   const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -271,7 +273,7 @@ it("puts R1 on the calendar with a Google Meet link and the backup phone number,
 
 it("takes a head off a visit's paper test with no email, and leaves the mock's head", async () => {
   const db = { select: () => ({ from: () => ({ where: async () => [{ refreshTokenCiphertext: "encrypted", scope: GOOGLE_SCOPES.join(" ") }] }) }) } as unknown as Database;
-  const staff = ["people@begiftededucation.com", "admin@begiftededucation.com", "kevhsh7@gmail.com"];
+  const staff = ["people@begiftededucation.com", "admin@begiftededucation.com", hiringCalendar];
   const head = [{ key: "Ek", email: "ek@example.com", colorId: "2" }];
   const run = async (kind: "paper" | "mock") => {
     const booking = { id: "00000000-0000-4000-8000-00000000000a", kind, visitId: "00000000-0000-4000-8000-000000000009", calendarOwner: "owner@example.com",
