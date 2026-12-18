@@ -1,7 +1,13 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { tokenKindSchema, HiringError, VISIT_LINK_DAYS } from "./model";
 import { openShortToken, sealShortToken } from "../short-token";
+
+// Only these two signed links receive the 12 days lost to the year-end onboarding break.
+const extendedSigningLinks = new Set([
+  "c15604c08fa9a5abc00b101fbeba0f78a258b63a8d71cf2381f0a9bf4ad00015",
+  "b7ea2a0a07d8328dc91b117dfe96db92ba4506e8d18a7c1173bb5f7a4a19e942",
+]);
 
 // A visit link lives VISIT_LINK_DAYS (model.ts). `inviteExpiresAt` holds the same second, so a new link ends the old one.
 export { VISIT_LINK_DAYS };
@@ -40,6 +46,9 @@ export function readBookingToken(
     if (!secret || token.length > 600) throw new Error();
     if (!token.includes(".")) {
       const value = z.object({ id: z.uuid(), kind: tokenKindSchema, exp: z.number().int() }).parse(readShort(token, secret));
+      if (value.kind === "contract" && extendedSigningLinks.has(createHash("sha256").update(token).digest("hex"))) {
+        value.exp = Date.parse("2027-01-13T00:00:00+07:00") / 1000;
+      }
       if (value.exp <= now.getTime() / 1000) throw new Error();
       return value;
     }
