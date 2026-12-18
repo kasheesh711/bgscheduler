@@ -51,20 +51,19 @@ export async function requestAttendance(db: Database, config: HiringConfig, now 
   const start = instant(tomorrow(now), 0), end = instant(shiftDate(tomorrow(now), 1), 0);
   const mail = (name: string, title: string, time: Date, token: string, mockSubject?: string) => hiringEmail({
     mockSubject,
-    name, category: "BeGifted Hiring", tone: "ink",
+    name, category: `${bangkok(time)} (Bangkok time)`, tone: "ink",
     subject: `Confirm online · ${title} · ${bangkok(time)}`,
     preheader: "Email replies do not confirm attendance. Open your visit page and select “I will attend tomorrow”.",
     title,
     paragraphs: [
-      `Please arrive on ${bangkok(time)} (Bangkok time).`,
+      `${title} · ${bangkok(time)} (Bangkok time)`,
       "Confirm online before midnight today. Email replies do not confirm attendance.",
-      "1. Open your visit page using the link below.",
+      "1. Select “Confirm your visit” above.",
       "2. Select “I will attend tomorrow” on that page. Look for “Attendance confirmed”.",
       "If you cannot attend, use “Send a request” on the same page instead.",
     ],
-    actionFirst: true,
     details: [{ label: "Location", value: config.location }],
-    action: { label: "Open my visit page", url: helpUrl(token) },
+    action: { label: "Confirm your visit", prominent: true, url: helpUrl(token) },
   });
   const rows = await db.select({ booking: b, name: c.name, email: c.email, stage: c.stage }).from(b)
     .innerJoin(c, eq(b.candidateId, c.id)).where(and(eq(b.status, "confirmed"), gte(b.startTime, start), lt(b.startTime, end),
