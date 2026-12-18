@@ -20,6 +20,7 @@ import {
   CALL_DAY_START,
   CALL_LINK_DAYS,
   CALL_MINUTES,
+  CONTRACT_HOLIDAYS,
   CONTRACT_MINUTES,
   contractTestAllowed,
   callBookingSchema,
@@ -2212,7 +2213,7 @@ const hrBusyCache = globalThis as { __bgscheduler_hiringHrBusy?: HrBusyRead };
  * live, and it drops the kept answer so a refusal is not followed by a list that still shows the same time.
  */
 async function hrBusy(db: Database, config: HiringConfig, now: Date, fresh = false, signing = false) {
-  const dates = businessDates(now, config.holidays);
+  const dates = businessDates(now, signing ? [...config.holidays, ...CONTRACT_HOLIDAYS] : config.holidays);
   const from = instant(dates[0], CALL_DAY_START),
     to = instant(dates.at(-1)!, CALL_DAY_END);
   const key = `${signing}|${config.connectedEmail}|${from.toISOString()}|${to.toISOString()}`;
@@ -3436,7 +3437,7 @@ export async function bookContract(token: string, value: unknown, db: Database =
       throw new HiringError(409, "Your contract signing is already booked.");
     }
     const slot = (await contractSlots(tx, candidate.id, calendar, new Date(), cap.exp)).find((item) => Date.parse(item.start) === Date.parse(start));
-    if (!slot || !businessDates(now, latest.config.holidays).includes(slot.date))
+    if (!slot || !businessDates(now, [...latest.config.holidays, ...CONTRACT_HOLIDAYS]).includes(slot.date))
       throw new HiringError(409, "That time is no longer available. Choose another time.");
     const [booking] = await tx.insert(s.hiringBookings).values({
       candidateId: candidate.id, kind: "contract", subjects: current.visitSubject ? [current.visitSubject] : current.subjects,
