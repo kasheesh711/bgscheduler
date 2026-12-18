@@ -178,6 +178,7 @@ export interface HiringEmail {
   paragraphs: string[];
   details?: EmailDetail[];
   action?: EmailAction;
+  actionFirst?: boolean;
   mockSubject?: string;
   /** A heading above the steps. */
   stepsHeading?: string;
@@ -217,8 +218,11 @@ function render(email: HiringEmail, blocks: CompanyBlock[]): string {
 export function hiringEmail(email: HiringEmail): { subject: string; text: string; html: string } {
   const greeting = `Dear ${email.name},`;
   const blocks: CompanyBlock[] = [{ kind: "copy", paragraphs: [greeting, ...email.paragraphs] }];
-  if (email.details?.length) blocks.push({ kind: "details", entries: email.details });
-  if (email.action) blocks.push({ kind: "action", action: email.action });
+  const details: CompanyBlock[] = [];
+  if (email.details?.length) details.push({ kind: "details", entries: email.details });
+  if (email.action) details.push({ kind: "action", action: email.action });
+  if (email.actionFirst) details.reverse();
+  blocks.push(...details);
   const prep = email.mockSubject ? mockPrep(email.mockSubject) : null;
   const prepHeading = "Your mock lesson";
   if (prep) blocks.push({ kind: "checklist", heading: prepHeading, entries: prep.paragraphs });
@@ -232,8 +236,9 @@ export function hiringEmail(email: HiringEmail): { subject: string; text: string
   const text = [
     greeting,
     ...email.paragraphs,
-    email.details?.map((d) => `${d.label}: ${d.value}`).join("\n"),
-    email.action && `${email.action.label}:\n${email.action.url}`,
+    ...details.map(block => block.kind === "details"
+      ? block.entries.map(d => `${d.label}: ${d.value}`).join("\n")
+      : block.kind === "action" && `${block.action.label}:\n${block.action.url}`),
     prep && [prepHeading, ...prep.paragraphs.map(line => `• ${line}`)].join("\n"),
     email.steps?.length && email.stepsHeading,
     email.steps
