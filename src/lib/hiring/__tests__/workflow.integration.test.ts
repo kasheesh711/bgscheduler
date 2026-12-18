@@ -1462,7 +1462,7 @@ describe("hiring workflow persistence", () => {
       const { queued } = await saveBriefDecision(token, hire, db, mock.endTime, owner);
       const mail = (await jobsOf(row.id)).find((job) => job.key === queued)!;
       expect(mail.payload).toMatchObject({ to: row.email, subject: "Your BeGifted offer letter", workflowStage: "hired" });
-      expect(String(mail.payload.text)).toMatch(/part-time Mathematics tutor[\s\S]+\/hiring\/book\//);
+      expect(String(mail.payload.text)).toMatch(/Invitation to Sign the Part-Time Tutor Service Agreement[\s\S]+\/hiring\/book\//);
       expect((await read(row.id)).stage).toBe("hired");
       expect(await latestReviewPacket(db, row.id)).toBeNull();
       // A decided candidate closes the link, as after a rejection.
@@ -1512,7 +1512,7 @@ describe("hiring workflow persistence", () => {
       await saveBriefRubric(brief, { items: Object.fromEntries(RUBRIC_ITEMS.map((id) => [id, 8])), comments: "Clear examples.", stressTest: TICKS } as MockRubric, db);
       await saveBriefDecision(brief, { decision: "hire", reason: "Clear examples." }, db);
       const offerType = "part_time";
-      const offer = `Dear ${row.name},\n\nWe are pleased to offer you the position of part-time Mathematics tutor`;
+      const offer = `Dear Khun ${row.name},\nThank you for your interest in tutoring with BeGifted.`;
       // The preview has the letter and saves nothing.
       expect(await draftReviewPacket(db, row.id, "hr@example.com", { behavioral: "Uses specific examples.", offerType })).toMatchObject({ id: "draft", offer: expect.stringContaining(offer) });
       await expect(draftReviewPacket(db, row.id, "gift@example.com")).rejects.toMatchObject({ status: 403 });
@@ -1551,6 +1551,8 @@ describe("hiring workflow persistence", () => {
       expect((await latestReviewPacket(db, row.id, true))?.evidence.paper).toEqual(refreshed.evidence.paper);
       const mail = (await jobsOf(row.id)).find((job) => job.key === result)!;
       expect(mail.payload.text).toEqual(expect.stringContaining(offer));
+      expect(mail.payload.html).toContain("<strong>On-site availability</strong>");
+      expect(mail.payload.html).toContain("BeGifted Education Co., Ltd.");
       const contract = String(mail.payload.text).match(/\/hiring\/book\/([\w.-]+)/)![1];
       const onboarding = String(mail.payload.text).match(/\/hiring\/onboarding\/([\w.-]+)/)![1];
       const [decision] = await db.select().from(s.hiringDecisions).where(eq(s.hiringDecisions.candidateId, row.id));
