@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "@/lib/db";
 import { hiringBookings, hiringCandidates as c, hiringStaffCandidates as staff, hiringRequests as requests, hiringDecisions } from "@/lib/db/schema";
@@ -33,6 +33,15 @@ export function candidateMail(id: string, text: string, html: string, office = f
     text: plain.includes(link) ? plain : `${plain.replace(CONTACT_NOTE, "").trim()}\n\n${label}\n${link}`,
     html: body.includes(link) ? body : body.includes(CONTACT_NOTE) ? body.replace(CONTACT_NOTE, action) : body.replace("</body>", `<p>${action}</p></body>`),
   };
+}
+
+export async function recordProcessing(db: Database, actor: string, id: string, outcome: unknown) {
+  if (actor !== INBOX_OWNER || !runtimeWritesAllowed()) throw new HiringError(403, "Inbox access required.");
+  const entry = { actor, at: new Date().toISOString(), outcome: z.string().trim().min(1).max(2000).parse(outcome) };
+  // Append to the private request only. Shared audit entries can appear on the HR dashboard.
+  await db.update(requests).set({
+    processingHistory: sql`${JSON.stringify([entry])}::jsonb || ${requests.processingHistory}`,
+  }).where(eq(requests.id, id));
 }
 
 export async function saveRequest(db: Database, token: string, input: unknown, now = new Date()) {
