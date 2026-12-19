@@ -1,6 +1,7 @@
 import {
   POST_CLASS_REQUIRED_FIELDS,
   type TimingEvidenceSource,
+  type EventCoverageWindow,
   type EventTimingEvidence,
   type FeedbackContentAssessment,
   type FeedbackEventEvidence,
@@ -345,13 +346,21 @@ export function calculateFeedbackDeadline(scheduledEndAt: Date): Date {
  *  4. A deadline predating the coverage floor proves nothing (fail closed to
  *     `unknown`) — the events were never collected, so their absence is not
  *     evidence of tutor inaction.
+ *  5. Likewise unless one coverage window spans the whole submission period
+ *     (D-EVT-06): when the Wise feed is down the store simply stops, and
+ *     absence proves nothing. `undefined` windows (unit tests) keep the
+ *     floor-only rule; production always passes them.
  */
+/** Deadline minus this is before any class it governs started (3 days + 1 spare). */
+const SUBMISSION_SPAN_MS = 4 * 24 * 60 * 60 * 1000;
+
 export function deriveEventTimingEvidence(input: {
   events: FeedbackEventEvidence[];
   deadlineAt: Date;
   eventCoverageFrom: Date | null;
+  eventCoverageWindows?: readonly EventCoverageWindow[];
 }): EventTimingEvidence {
-  const { events, deadlineAt, eventCoverageFrom } = input;
+  const { events, deadlineAt, eventCoverageFrom, eventCoverageWindows } = input;
   const submitterRoles = [...new Set(events.map(feedbackSubmitterRole))].toSorted();
 
   const qualifying = events
@@ -380,7 +389,15 @@ export function deriveEventTimingEvidence(input: {
 
   // Absence of a tutor event only proves lateness where the event store
   // actually covers the deadline. D-EVT-01.
-  const covered = Boolean(eventCoverageFrom && deadlineAt.getTime() >= eventCoverageFrom.getTime());
+  const deadline = deadlineAt.getTime();
+  // A tutor can submit from class start, up to ~3 days before the deadline
+  // (class day + 2, 23:59 Bangkok). One window must span all of it, else a
+  // submission made before the window opened is simply missing. D-EVT-06.
+  const submissionOpens = deadline - SUBMISSION_SPAN_MS;
+  const covered = Boolean(eventCoverageFrom && deadline >= eventCoverageFrom.getTime()) && (
+    !eventCoverageWindows ||
+    eventCoverageWindows.some((window) => window.start.getTime() <= submissionOpens && deadline <= window.end.getTime())
+  );
   if (covered) {
     return {
       status: "late",
@@ -398,6 +415,53 @@ export function deriveEventTimingEvidence(input: {
     source: "none",
     coverageFrom: eventCoverageFrom,
   };
+}
+
+// Small on purpose: the :02 activity run must cover a 16:59:59Z deadline, or the
+// :13 collection writes "unknown" and the session leaves the deadline lane. A
+// tutor event Wise lists a bit late still clears a false late via the event lane.
+const HEAD_CRAWL_MARGIN_MS = 2 * 60 * 1000;
+// Longest quiet stretch a page-1 crawl may vouch for past its newest event.
+// Normal evenings go quiet ~0.5-1.5 h before the 16:59:59Z deadline (nights
+// run 8-10 h, Aug-Oct 2026); a longer gap, or a feed that answers but stopped
+// growing, leaves the deadline uncovered -> "unknown", never "late".
+const HEAD_CRAWL_MAX_QUIET_MS = 3 * 60 * 60 * 1000;
+
+/**
+ * The span one successful, unfiltered sync run proves (D-EVT-06): oldest to
+ * newest event it saw; a crawl from page 1 (runs before 2026-07-26 carry no
+ * startPage) also vouches for the quiet time up to its start, capped.
+ */
+export function eventCoverageSpanFromRun(run: {
+  oldest: Date;
+  newest: Date;
+  startedAt: Date;
+  startPage: string | number | null;
+}): EventCoverageWindow {
+  const newest = run.newest.getTime();
+  const headCrawl = Number(run.startPage ?? 1) <= 1;
+  const end = headCrawl
+    ? Math.max(newest, Math.min(run.startedAt.getTime() - HEAD_CRAWL_MARGIN_MS, newest + HEAD_CRAWL_MAX_QUIET_MS))
+    : newest;
+  return { start: run.oldest, end: new Date(end) };
+}
+
+/**
+ * Merge per-run event spans into the stretches the store covers without a
+ * hole (D-EVT-06). Two runs join when the later one reaches back to the
+ * earlier one's newest event, which every head-of-feed crawl does.
+ */
+export function mergeEventCoverageWindows(spans: readonly EventCoverageWindow[]): EventCoverageWindow[] {
+  const merged: EventCoverageWindow[] = [];
+  for (const span of [...spans].sort((a, b) => a.start.getTime() - b.start.getTime())) {
+    const last = merged.at(-1);
+    if (last && span.start.getTime() <= last.end.getTime()) {
+      if (span.end > last.end) last.end = span.end;
+    } else {
+      merged.push({ start: span.start, end: span.end });
+    }
+  }
+  return merged;
 }
 
 export function evaluateSessionEligibility(

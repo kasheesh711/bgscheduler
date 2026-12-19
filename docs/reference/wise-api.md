@@ -548,10 +548,18 @@ reported conflict as an abort ([`progress-tests/booking.ts:263-285`](../../src/l
 >
 > Page size there is fixed at `PAGE_SIZE = 50`, the endpoint's own ceiling.
 
-Payroll re-crawls the same feed independently, filtered to
-`eventName = "TutorPayoutInvoiceCreatedEvent"` at 50 rows/page for up to
-`DEFAULT_MAX_EVENT_PAGES = 1000` pages ([`payroll/sync.ts:20-23`](../../src/lib/payroll/sync.ts), [`:197-228`](../../src/lib/payroll/sync.ts)) —
-re-reading events already persisted in `wise_activity_events`.
+> **Outage (2026-11-04 onward):** this endpoint answers
+> `404 {"message":"Requested item not found!"}` for every filter while still
+> validating its params (a missing `page_number` is a 400), so the route exists
+> but Wise's handler fails for this institute. Post-Class Feedback treats the
+> stretch as uncovered (D-EVT-06), so missing events prove nothing there.
+
+Payroll no longer reads this feed. It uses
+`GET /institutes/{instituteId}/payoutInvoices` (`fetchWisePayoutInvoices`):
+`page_number`, `page_size` ≤ 50, `startDate`/`endDate` (session start, end
+exclusive, ≤ 180 days), newest session first, every status. The response is
+`data.payouts[]` (the same object the event carried as `payload.transaction`)
+plus `page_count` and `totalRecords`.
 
 ### Analytics — session / classroom stats and trends
 
@@ -837,7 +845,8 @@ subsystem plus trigger that drives it. Cron expressions are UTC, from
 | GET | `/user/v2/classes/{classId}` (`full=true`) | `fetchWiseCourse` | read | Student Promotions → plan + pre-write re-read |
 | GET | `/user/classes/{classId}/participants` | `fetchWiseCourseParticipants` | read | Student Promotions → pre-write roster revalidation |
 | GET | `/institutes/{id}/locations` | `fetchInstituteLocations` | read | Classroom publish → admin action + `41 23 * * *` |
-| GET | `/institutes/{id}/events` | `fetchWiseActivityEvents` | read | Wise Activity → `2,17,32,47 * * * *`; Payroll payout invoices → admin |
+| GET | `/institutes/{id}/events` | `fetchWiseActivityEvents` | read | Wise Activity → `2,17,32,47 * * * *` (404 since 2026-11-04) |
+| GET | `/institutes/{id}/payoutInvoices` | `fetchWisePayoutInvoices` | read | Payroll payout invoices → admin |
 | GET | `/institutes/{id}/analytics/sessionStats` | `fetchWiseSessionStats` | read | **no production caller** |
 | GET | `/institutes/{id}/analytics/classroomStats` | `fetchWiseClassroomStats` | read | **no production caller** |
 | GET | `/institutes/{id}/analytics/classroomTrends` | `fetchWiseClassroomTrends` | read | **no production caller** |

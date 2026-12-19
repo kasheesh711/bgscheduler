@@ -25,7 +25,7 @@ import { getWiseSessionTeacherUserId, getWiseUserId } from "@/lib/wise/types";
 import { autoChargeLowerBoundUtc } from "./auto-approval";
 import { toFeedbackEventEvidence } from "./events";
 import { lockPostClassFinance } from "./finance-lock";
-import { assessFeedbackContent, calculateFeedbackDeadline, compareVersions } from "./policy";
+import { assessFeedbackContent, calculateFeedbackDeadline, compareVersions, eventCoverageSpanFromRun, mergeEventCoverageWindows } from "./policy";
 import { DEFAULT_FEEDBACK_FIELD_MAPPINGS } from "./wise";
 import { resolvePostClassParticipantName } from "./participant-name";
 
@@ -211,6 +211,7 @@ export function feedbackDeadlineUncoveredWhere(input: {
 import { withPostClassTransaction } from "./transaction";
 import type {
   CanonicalTutorResolution,
+  EventCoverageWindow,
   FeedbackVersion,
   FeedbackEventEvidence,
   FeedbackFieldMapping,
@@ -327,6 +328,11 @@ export interface PostClassFeedbackRepository {
    * late from event absence — the events simply were not collected yet.
    */
   loadFeedbackEventCoverageFloor(): Promise<Date | null>;
+  /**
+   * Stretches the event store covers without a hole (D-EVT-06). Event absence
+   * proves lateness only inside one of them.
+   */
+  loadFeedbackEventCoverageWindows(): Promise<EventCoverageWindow[]>;
   loadHistoricalFeedbackVersions(sessionId: string): Promise<FeedbackVersion[]>;
   loadPreviousComplianceLock(
     sessionId: string,
@@ -1280,6 +1286,30 @@ class DrizzlePostClassFeedbackRepository implements PostClassFeedbackRepository 
       .where(eq(schema.wiseActivityEvents.eventName, "SessionFeedbackSubmittedEvent"));
     if (!row?.oldest) return null;
     return row.oldest instanceof Date ? row.oldest : new Date(row.oldest);
+  }
+
+  async loadFeedbackEventCoverageWindows(): Promise<EventCoverageWindow[]> {
+    const runs = schema.wiseActivitySyncRuns;
+    // shortcut: reads one row per successful sync (~35k/year); move the merge
+    // into SQL (gaps-and-islands) if this read becomes slow.
+    const rows = await this.db.select({
+      start: runs.oldestEventTimestamp,
+      newest: runs.newestEventTimestamp,
+      startedAt: runs.startedAt,
+      startPage: sql<string | null>`${runs.metadata}->>'startPage'`,
+    }).from(runs).where(and(
+      eq(runs.status, "success"),
+      // An eventName-filtered crawl skips feedback events, so it proves nothing.
+      sql`${runs.metadata}->>'eventName' is null`,
+      isNotNull(runs.oldestEventTimestamp),
+      isNotNull(runs.newestEventTimestamp),
+    ));
+    return mergeEventCoverageWindows(rows.map((row) => eventCoverageSpanFromRun({
+      oldest: new Date(row.start as Date),
+      newest: new Date(row.newest as Date),
+      startedAt: new Date(row.startedAt),
+      startPage: row.startPage,
+    })));
   }
 
   async loadHistoricalFeedbackVersions(sessionId: string): Promise<FeedbackVersion[]> {

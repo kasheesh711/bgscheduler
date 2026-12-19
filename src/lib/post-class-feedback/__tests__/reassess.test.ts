@@ -80,6 +80,7 @@ function fakeRepository(overrides: {
   versions?: FeedbackVersion[];
   events?: FeedbackEventEvidence[];
   coverageFrom?: Date | null;
+  coverageWindows?: { start: Date; end: Date }[];
 }): PostClassFeedbackRepository {
   return {
     loadPolicyContext: async () => ({
@@ -98,6 +99,8 @@ function fakeRepository(overrides: {
       overrides.coverageFrom === undefined
         ? new Date("2026-01-01T00:00:00.000Z")
         : overrides.coverageFrom,
+    loadFeedbackEventCoverageWindows: async () =>
+      overrides.coverageWindows ?? [{ start: new Date(0), end: new Date(8.64e15) }],
     loadHistoricalFeedbackVersions: async () => overrides.versions ?? [],
     loadFeedbackEvents: async () => overrides.events ?? [],
   } as unknown as PostClassFeedbackRepository;
@@ -156,6 +159,25 @@ describe("reassessPostClassSessions", () => {
 
     expect(result.changed).toBe(0);
     expect(result.outcomes[0]).toMatchObject({ from: "late", to: "late", changed: false });
+  });
+
+  it("clears an event-absence late verdict whose deadline the event feed never covered (D-EVT-06)", async () => {
+    const repository = (coverageEnd: string) => fakeRepository({
+      versions: [version({ observedAt: "2026-08-05T09:00:00.000Z" })],
+      events: [],
+      coverageWindows: [{ start: new Date("2026-05-27T00:00:00.000Z"), end: new Date(coverageEnd) }],
+    });
+    const run = (coverageEnd: string) => reassessPostClassSessions({
+      apply: false,
+      now: new Date("2026-08-07T00:00:00.000Z"),
+      db: fakeDb([LATE_SESSION]),
+      repository: repository(coverageEnd),
+    });
+
+    // Feed stopped before the deadline: absence proves nothing.
+    expect((await run("2026-08-01T00:00:00.000Z")).outcomes[0]).toMatchObject({ from: "late", to: "unknown", changed: true });
+    // Feed covered the deadline: absence still proves late.
+    expect((await run("2026-08-06T00:00:00.000Z")).outcomes[0]).toMatchObject({ from: "late", to: "late", changed: false });
   });
 
   it("never waives from a dry run", async () => {

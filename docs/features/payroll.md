@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Payroll answers one question per Bangkok calendar month: **does what Wise says we paid each tutor match what Wise says each tutor taught?** For a chosen month it pulls every finished (`PAST`) Wise session and every `TutorPayoutInvoiceCreatedEvent` from the Wise activity feed, binds **sessions** to the canonical tutor identity from the active snapshot (`src/lib/payroll/sync.ts:318-319`, written at `:326`) — invoices never consult the identity tables and inherit the key through their matched session at aggregation time (`src/lib/payroll/data.ts:337`) — looks up each teacher's Wise "Tier" tag by Wise user id for both, and aggregates per tutor:
+Payroll answers one question per Bangkok calendar month: **does what Wise says we paid each tutor match what Wise says each tutor taught?** For a chosen month it pulls every finished (`PAST`) Wise session and every tutor payout invoice from `GET /institutes/{id}/payoutInvoices` (session-date range; before 2026-12 this was the `TutorPayoutInvoiceCreatedEvent` crawl of the activity feed, which Wise broke on 2026-11-04), binds **sessions** to the canonical tutor identity from the active snapshot (`src/lib/payroll/sync.ts:318-319`, written at `:326`) — invoices never consult the identity tables and inherit the key through their matched session at aggregation time (`src/lib/payroll/data.ts:337`) — looks up each teacher's Wise "Tier" tag by Wise user id for both, and aggregates per tutor:
 
 - **paid hours** and **payout amount** from invoice credits/amounts;
 - **utilization hours** from the scheduled duration of `ENDED` sessions;
@@ -27,7 +27,7 @@ Six tables are keyed by `payroll_month`:
 - **`payroll_sync_runs`** — one row per sync attempt: outcome, counts, error summary, and a `metadata` bag of fetch diagnostics. A partial unique index on `status = 'running'` makes it the single-flight guard for the whole feature (`schema.ts:1776-1778`).
 - **`payroll_reviews`** — the one human review record per month (unique on month, `:1796`): `draft`/`approved`, notes, approver identity, and the sync run that last rewrote the month.
 - **`payroll_teacher_tiers`** — every Wise teacher's `Tier …` tag as read during *that month's* sync, raw and normalized, plus the full tag list. It is per-month but not frozen — see *Re-syncing rewrites the month* below.
-- **`payroll_payout_invoices`** — normalized `TutorPayoutInvoiceCreatedEvent` rows. `session_credits` is the paid-hours figure the reconciliation turns on. Uniqueness is per Wise **event id** (`:1836`), so two events sharing one transaction id are both kept.
+- **`payroll_payout_invoices`** — normalized Wise payout invoices. `session_credits` is the paid-hours figure the reconciliation turns on. `event_id` is `payout-invoice:<invoice _id>` (older months synced from the event feed keep the Wise event id); invoices are de-duplicated by `_id` per run. `transaction_status` is the invoice's current status (CREATED / CHARGED / PAID / CANCELLED).
 - **`payroll_session_observations`** — normalized Wise `PAST` sessions inside the month, each stamped with the `tutor_group_canonical_key` resolved at sync time. This is the only place a Wise record is bound to a canonical tutor.
 - **`payroll_adjustments`** — free-form hour/amount corrections typed in by a reviewer, with author fields. The sync never touches this table.
 
@@ -82,7 +82,7 @@ flowchart TD
     RunSync -->|"1. fail stale runs, insert running row"| SyncRuns[("payroll_sync_runs")]
     RunSync -->|"2a. fetchAllTeachers"| Wise["Wise API (read-only)"]
     RunSync -->|"2b. GET /sessions status=PAST"| Wise
-    RunSync -->|"2c. /events eventName=TutorPayoutInvoiceCreatedEvent"| Wise
+    RunSync -->|"2c. /payoutInvoices startDate/endDate"| Wise
     RunSync -->|"2d. active snapshot join"| Identity[("tutor_identity_groups + members")]
 
     RunSync -->|"3. write metadata (pre-txn)"| SyncRuns
@@ -152,9 +152,9 @@ The consequence is that **every orphan invoice is double-flagged and double-coun
 
 **Session paging.** Sessions are pulled with `status: "PAST"`, `paginateBy: "DATE"`, 1,000 per page, until `page_count` is reached or a page comes back empty (`sync.ts:22`, `:169-188`).
 
-**Payout-event paging heuristic.** Events are pulled 50 per page (the fetcher clamps `page_size` to 50, `fetchers.ts:505`) filtered to `TutorPayoutInvoiceCreatedEvent`; the walk stops early when a page is short **or** every dated event on it predates the month (`sync.ts:203-229`). That early stop **assumes the Wise `/events` feed returns newest events first** — the request sends no ordering parameter (`fetchers.ts:503-511`) and nothing in the repo sorts the pages or verifies the feed order, so an out-of-order feed would silently truncate the pull. An event that normalizes without a `sessionStartTime` keeps the scan alive but is never persisted, since `dateIsInPayrollMonth(null)` is false (`sync.ts:215-217`; `:345`). The walk is capped by `maxEventPages`, default 1,000 (`sync.ts:23`), which the route accepts from the body and clamps to 1–2,000 (`sync/route.ts:13-16`, `:39`).
+**Payout-invoice paging.** Invoices are pulled 50 per page (Wise's cap) for the month's session dates plus one Bangkok day each side, then re-filtered to the month. The walk follows `page_count`; it fails the run (no partial month) when `page_count`/`totalRecords` is missing, when fewer unique invoices than `totalRecords` arrive, or when `maxEventPages` (default 1,000; route clamps 1–2,000) runs out. An invoice without `createdAt` or `_id` normalizes to `null` and is dropped; one without `sessionStartTime` is never persisted, since `dateIsInPayrollMonth(null)` is false.
 
-**Event recognition and money units.** An activity event counts as a payout only when `eventName === "TutorPayoutInvoiceCreatedEvent"` **and** it carries an event id, a transaction id, and a timestamp; otherwise it normalizes to `null` and is dropped (`domain.ts:166-178`). The teacher is `transaction.senderId` (`:186`); the session/class ids come from `transaction.metadata` with a fallback to `payload.session` / `payload.class` (`:188-189`). THB amounts arrive in minor units and are divided by 100; any other currency passes through unchanged (`domain.ts:127-130`, default currency `THB` at `:180`).
+**Invoice normalization and money units.** An invoice counts when it has an `_id` and `createdAt` (`normalizePayrollPayoutInvoice` in `domain.ts`). The teacher is `senderId`; the session/class ids and `sessionCredits` come from `metadata`. Every status is kept, cancelled included, as the event crawl did. THB amounts arrive in minor units and are divided by 100; any other currency passes through unchanged.
 
 **Duplicate transaction ids are preserved.** Persistence is unique per `event_id` (`schema.ts:1836`), so two events sharing one `transactionId` both survive (`sync.test.ts:209-238`).
 

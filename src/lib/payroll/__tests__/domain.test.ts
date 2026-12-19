@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isKevinCanonicalKey,
   isZeroCreditOrAmount,
-  normalizePayrollPayoutEvent,
+  normalizePayrollPayoutInvoice,
   normalizeTierLabel,
   payrollDurationMinutes,
 } from "../domain";
@@ -16,42 +16,34 @@ describe("payroll domain helpers", () => {
     expect(normalizeTierLabel("")).toBe("Unassigned");
   });
 
-  it("normalizes tutor payout invoice events", () => {
-    const event = normalizePayrollPayoutEvent({
-      user: { _id: "admin-1" },
-      event: {
-        eventId: "event-1",
-        eventName: "TutorPayoutInvoiceCreatedEvent",
-        eventTimestamp: "2026-05-30T04:01:21.474Z",
-        type: "BILLING",
-        payload: {
-          transaction: {
-            id: "tx-1",
-            senderId: "teacher-user-1",
-            status: "CREATED",
-            amount: { value: 60000, currency: "THB" },
-            metadata: {
-              classId: "class-1",
-              sessionId: "session-1",
-              sessionStartTime: "2026-05-30T03:00:00.000Z",
-              sessionCredits: 1,
-            },
-          },
-        },
+  it("normalizes Wise payout invoices", () => {
+    const invoice = normalizePayrollPayoutInvoice({
+      _id: "tx-1",
+      senderId: "teacher-user-1",
+      status: "CHARGED",
+      createdAt: "2026-05-30T04:01:21.474Z",
+      amount: { value: 60000, currency: "THB" },
+      metadata: {
+        classId: "class-1",
+        sessionId: "session-1",
+        sessionStartTime: "2026-05-30T03:00:00.000Z",
+        sessionCredits: 1,
       },
     });
 
-    expect(event).toMatchObject({
-      eventId: "event-1",
+    expect(invoice).toMatchObject({
+      eventId: "payout-invoice:tx-1",
       transactionId: "tx-1",
+      eventTimestamp: new Date("2026-05-30T04:01:21.474Z"),
       wiseTeacherUserId: "teacher-user-1",
       wiseClassId: "class-1",
       wiseSessionId: "session-1",
       sessionCredits: 1,
       amount: 600,
       currency: "THB",
-      transactionStatus: "CREATED",
+      transactionStatus: "CHARGED",
     });
+    expect(normalizePayrollPayoutInvoice({ senderId: "teacher-user-1" })).toBeNull();
   });
 
   it("uses scheduled start/end before duration milliseconds", () => {
