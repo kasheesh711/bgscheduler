@@ -29,7 +29,7 @@ async function consent(request: Request) {
     It can move or cancel visits when the candidate confirms the change.</p>
     <p>You decide exceptions. Connect only if you started this request in your own ChatGPT account.</p>
     <form method="post"><button>Connect Hiring Inbox</button><a href="/hiring/inbox">Cancel</a></form></main></html>`,
-  { headers: { ...noStore, "Content-Type": "text/html; charset=utf-8",
+  { headers: { ...noStore, "Referrer-Policy": "strict-origin", "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; img-src 'self'; style-src 'unsafe-inline'" } });
 }
 
