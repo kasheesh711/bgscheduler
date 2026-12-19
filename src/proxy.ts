@@ -24,6 +24,8 @@ function isPublicRoute(pathname: string) {
     isProgressTestBrandAsset(pathname) ||
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
+    pathname === "/.well-known/oauth-authorization-server" ||
+    pathname === "/.well-known/oauth-protected-resource/api/internal/hiring-inbox/mcp" ||
     pathname === "/api/search/assistant" ||
     // Each exact Progress integration route checks its own shared secret.
     pathname === "/api/integrations/progress-export" ||

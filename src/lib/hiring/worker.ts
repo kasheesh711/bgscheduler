@@ -634,6 +634,9 @@ export async function deliverOutbox(
       const closing = job.kind === "calendar_cancel" || notice === "cancelled";
       if (
         (candidate.stage === "stopped" && !closing) ||
+        (job.payload.closeLoop && job.key.startsWith(candidate.id + ":visit-invite:") &&
+          (candidate.revision !== job.payload.revision || candidate.email !== job.payload.to ||
+            !candidate.inviteExpiresAt || candidate.inviteExpiresAt <= now)) ||
         (job.payload.attendance && (!booking || booking.evidence.attendanceConfirmedAt ||
           localDate(booking.startTime) !== shiftDate(localDate(now), 1) || job.payload.to !== candidate.email)) ||
         // A booking row has no stage of its own. A retried visit email must not reach someone already decided.

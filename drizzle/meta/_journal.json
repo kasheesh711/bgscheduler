@@ -995,6 +995,13 @@
       "when": 1797553000000,
       "tag": "0141_hiring_request_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1797652800000,
+      "tag": "0142_hiring_inbox_grant",
+      "breakpoints": true
     }
   ]
 }

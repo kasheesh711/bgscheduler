@@ -1,3 +1,6 @@
+import * as database from "@/lib/db";
+import { POST as hostedInbox } from "@/app/api/internal/hiring-inbox/mcp/route";
+import { authorizeInbox, callback, exchangeInboxToken, inboxAccess, resource } from "../inbox-oauth";
 import { handleInbox } from "../inbox";
 import { attendance, requestAttendance } from "../attendance";
 import { inboxHeartbeat, recordProcessing, saveRequest, deliverRequestAlerts, INBOX_OWNER } from "../contact";
@@ -24,7 +27,7 @@ import { submitOnboarding, onboardingView, linkOnboardingLine, updateOnboarding 
 import { deliverExpertsAlerts, recordExpertsEvent, updateExperts } from "../experts";
 import { handleLineWebhookPost } from "@/lib/line/webhook";
 import { handleProgressGroupCommand } from "@/lib/line/progress-reminders";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { saveBriefDecision } from "../decisions";
 import { clearResultCheck, submitPaperCheck } from "../marking";
 import { assignedPaperReviews, afterPaperCounted, paperCheckPath, paperCheckView, paperChecks } from "../paper-check";
@@ -1234,6 +1237,74 @@ describe("hiring workflow persistence", () => {
       await inboxHeartbeat(db, false, new Date(+now + 60 * 60000));
       expect(sendEmail).toHaveBeenCalledTimes(1);
       expect(sendEmail.mock.calls[0][0]).toMatchObject({ to: INBOX_OWNER, cc: [] });
+    });
+
+    it("Dots binds a single-use code to the owner and ChatGPT, rotates refresh tokens and honors revocation", async () => {
+      const verifier = "a".repeat(43);
+      const params = new URLSearchParams({
+        client_id: "https://chatgpt.com/oauth/public-client.json", resource, response_type: "code",
+        redirect_uri: callback, state: "test", code_challenge_method: "S256",
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      });
+      await db.insert(s.adminUsers).values({ email: INBOX_OWNER, accessVersion: 12 })
+        .onConflictDoUpdate({ target: s.adminUsers.email, set: { accessVersion: 12 } });
+      expect(await authorizeInbox(db, params, 11)).toBeNull();
+      params.set("redirect_uri", "https://example.org/");
+      expect(await authorizeInbox(db, params, 12)).toBeNull();
+      params.set("redirect_uri", callback);
+      const url = await authorizeInbox(db, params, 12);
+      const tokens = new URLSearchParams({ grant_type: "authorization_code", client_id: params.get("client_id")!,
+        resource, redirect_uri: callback, code: url!.searchParams.get("code")!, code_verifier: "b".repeat(43) });
+      expect(await exchangeInboxToken(db, tokens)).toBeNull();
+      tokens.set("code_verifier", verifier);
+      const issued = await exchangeInboxToken(db, tokens);
+      expect(await exchangeInboxToken(db, tokens)).toBeNull();
+      expect(await inboxAccess(db, "Bearer " + issued!.access_token)).toBe(true);
+      const list = (access: string) => hostedInbox(new Request(resource, { method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: "Bearer " + access },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }));
+      const connection = vi.spyOn(database, "getDb").mockReturnValue(db);
+      try {
+        expect((await list(issued!.refresh_token)).status).toBe(401);
+        const tools = await (await list(issued!.access_token)).json();
+        expect(tools.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+          "check_hiring_updates", "inspect_hiring_request", "list_hiring_requests", "process_hiring_request",
+        ]);
+      } finally {
+        connection.mockRestore();
+      }
+      const refresh = new URLSearchParams({ grant_type: "refresh_token", client_id: params.get("client_id")!,
+        resource, refresh_token: issued!.refresh_token });
+      const renewed = await exchangeInboxToken(db, refresh);
+      expect(await exchangeInboxToken(db, refresh)).toBeNull();
+      expect(await inboxAccess(db, "Bearer " + issued!.access_token)).toBe(false);
+      expect(await inboxAccess(db, "Bearer " + renewed!.access_token)).toBe(true);
+      await db.update(s.adminUsers).set({ accessVersion: 13 }).where(eq(s.adminUsers.email, INBOX_OWNER));
+      expect(await inboxAccess(db, "Bearer " + renewed!.access_token)).toBe(false);
+      await db.delete(s.adminUsers).where(eq(s.adminUsers.email, INBOX_OWNER));
+    });
+
+    it("Dots releases only a verified replacement on scheduled delivery and leaves first invitations waiting", async () => {
+      await db.update(s.hiringSettings).set({ workerAt: null, workerError: "Offline" });
+      const row = await invited({ seekApplicationId: "123", inviteExpiresAt: new Date(+now - 1000) }, new Date(+now - 60000));
+      await invited({}, null);
+      await saveRequest(db, bookingToken(row.id, "contact", LINK), { topic: "Booking problem", message: "My link expired." });
+      const [{ id }] = await db.select().from(s.hiringRequests);
+      const inspect = async () => {
+        const view = await handleInbox(db, { id, action: "inspect" }, now);
+        if (!("version" in view)) throw new Error("Missing version");
+        return view;
+      };
+      expect((await inspect()).allowed).not.toContain("send_link");
+      await db.update(s.hiringOutbox).set({ receipt: { id: "earlier" } }).where(eq(s.hiringOutbox.candidateId, row.id));
+      const view = await inspect();
+      expect(view.allowed).toContain("send_link");
+      await handleInbox(db, { id, action: "send_link", version: view.version }, now);
+      await deliverBookingMessages(db);
+      await deliverBookingMessages(db);
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+      expect(sendEmail.mock.calls[0][0]).toMatchObject({ to: row.email, cc: [] });
+      expect(await handleInbox(db, { id, action: "verify", version: (await inspect()).version }, now)).toMatchObject({ state: "Resolved" });
     });
 
     it("Dots only acknowledges a complaint, keeps the hold and refuses a second reply", async () => {
