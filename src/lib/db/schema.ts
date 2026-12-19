@@ -185,7 +185,7 @@ export const hiringStaffMessages = pgTable("hiring_staff_messages", {
 
 export const hiringRequests = pgTable("hiring_requests", {
   processingHistory: jsonb("processing_history")
-    .$type<{ at: string; actor: string; outcome: string }[]>().notNull().default([]),
+    .$type<{ at: string; actor: string; outcome: string; change?: { ids: string[]; times: string[] } }[]>().notNull().default([]),
   id: uuid("id").primaryKey().defaultRandom(),
   candidateId: uuid("candidate_id").references(() => hiringCandidates.id),
   staffCandidateId: uuid("staff_candidate_id").references(() => hiringStaffCandidates.id),

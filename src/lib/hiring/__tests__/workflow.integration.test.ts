@@ -1,5 +1,6 @@
+import { handleInbox } from "../inbox";
 import { attendance, requestAttendance } from "../attendance";
-import { recordProcessing, saveRequest, deliverRequestAlerts, INBOX_OWNER } from "../contact";
+import { inboxHeartbeat, recordProcessing, saveRequest, deliverRequestAlerts, INBOX_OWNER } from "../contact";
 import { retireInactive } from "../retirement";
 import { currentFunnel } from "../current-funnel";
 import {
@@ -1224,6 +1225,94 @@ describe("hiring workflow persistence", () => {
       expect(request.message).toContain("2026-11-02 at 14:30");
       expect(request.candidateId).toBe(row.id);
     });
+    it("alerts only Kevin once per missed Dots check and never before activation", async () => {
+      await inboxHeartbeat(db, false, now);
+      await inboxHeartbeat(db, true, now);
+      await inboxHeartbeat(db, false, new Date(+now + 44 * 60000));
+      expect(sendEmail).not.toHaveBeenCalled();
+      await inboxHeartbeat(db, false, new Date(+now + 46 * 60000));
+      await inboxHeartbeat(db, false, new Date(+now + 60 * 60000));
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+      expect(sendEmail.mock.calls[0][0]).toMatchObject({ to: INBOX_OWNER, cc: [] });
+    });
+
+    it("Dots only acknowledges a complaint, keeps the hold and refuses a second reply", async () => {
+      const row = await invited();
+      await saveRequest(db, link(row), { topic: "Concern or complaint", message: "Please review my complaint." });
+      const [{ id }] = await db.select().from(s.hiringRequests);
+      const step = async (action: string) => {
+        const view = await handleInbox(db, { id, action: "inspect" }, now);
+        if (!("version" in view)) throw new Error("Missing version");
+        return handleInbox(db, { id, action, version: view.version }, now);
+      };
+      await expect(step("status")).rejects.toThrow();
+      await step("acknowledge");
+      await deliverBookingMessages(db);
+      expect(sendEmail.mock.calls[0][0]).toMatchObject({ to: row.email, cc: [] });
+      expect(await step("verify")).toMatchObject({ state: "Needs Kevin" });
+      await expect(step("acknowledge")).rejects.toThrow();
+      expect((await db.select().from(s.hiringRequests))[0].resolvedAt).toBeNull();
+    });
+
+    it("Dots requires explicit full-visit consent and all receipts, even on retries", async () => {
+      const row = await invited();
+      await bookVisit(link(row), choice(), db);
+      await deliverBookingMessages(db);
+      const ids = (await rowsOf(row.id)).map(b => b.id);
+      const topic = "Cancel a booking";
+      await saveRequest(db, link(row), { topic, message: "Please cancel only my test." });
+      const [partial] = await db.select().from(s.hiringRequests);
+      const run = (id: string, action = "inspect", version?: string) => handleInbox(db, { id, action, version }, now);
+      const inspect = async (id: string) => {
+        const result = await run(id);
+        if (!("version" in result)) throw new Error("Missing version");
+        return result;
+      };
+      const review = await inspect(partial.id);
+      expect(review.allowed).toEqual(["escalate"]);
+      await expect(run(partial.id, "cancel", review.version)).rejects.toThrow();
+      await db.update(s.hiringRequests).set({ resolvedAt: now }).where(eq(s.hiringRequests.id, partial.id));
+      await saveRequest(db, link(row), { topic, message: "", change: { ids, times: [] } });
+      const [request] = await db.select().from(s.hiringRequests).where(sql`resolved_at is null`);
+      const view = await inspect(request.id);
+      expect(view.allowed).toContain("cancel");
+      await run(request.id, "cancel", view.version);
+      await expect(run(request.id, "cancel", view.version)).rejects.toThrow();
+      expect((await rowsOf(row.id)).every(b => b.status === "cancelled")).toBe(true);
+      const verify = async () => run(request.id, "verify", (await inspect(request.id)).version);
+      expect(await verify()).toMatchObject({ state: "In progress" });
+      await deliverBookingMessages(db);
+      expect((await jobsOf(row.id)).filter(j => j.key.includes(":visit-cancelled:"))).toHaveLength(1);
+      // A sent flag alone cannot establish that the old calendar events were removed.
+      expect(await verify()).toMatchObject({ state: "Needs Kevin" });
+      expect((await db.select().from(s.hiringRequests).where(eq(s.hiringRequests.id, request.id)))[0].resolvedAt).toBeNull();
+    });
+
+    it("Dots books only the exact requested times and closes after the calendar and email receipts", async () => {
+      const real = await vi.importActual<typeof import("../availability")>("../availability");
+      vi.mocked(availableSlots).mockImplementation((...args) => real.availableSlots(...args));
+      const row = await invited();
+      const token = bookingToken(row.id, "two-day", row.inviteExpiresAt!);
+      await bookVisit(token, choice(EXAM, { mockStart: EXAM_TUE }), db);
+      await deliverBookingMessages(db);
+      const ids = (await rowsOf(row.id)).map(b => b.id);
+      await saveRequest(db, token, { topic: "Reschedule", message: "", change: { ids, times: ["2026-11-02T11:00", "2026-11-04T11:00"] } });
+      const [{ id }] = await db.select().from(s.hiringRequests);
+      const run = async (action: string) => {
+        const view = await handleInbox(db, { id, action: "inspect" }, now);
+        if (!("version" in view)) throw new Error("Missing version");
+        return handleInbox(db, { id, action, version: view.version }, now);
+      };
+      await run("move");
+      expect((await rowsOf(row.id)).filter(b => b.status === "confirmed").map(b => b.startTime.toISOString()))
+        .toEqual([EXAM, "2026-11-04T04:00:00.000Z"]);
+      vi.mocked(deliverCalendar).mockImplementationOnce(async () => ({ id: "old1", cancelled: true }))
+        .mockImplementationOnce(async () => ({ id: "old2", cancelled: true }));
+      await deliverBookingMessages(db);
+      expect(await run("verify")).toMatchObject({ state: "Resolved" });
+      expect((await db.select().from(s.hiringRequests))[0].resolvedAt).toBeTruthy();
+    });
+
     it("logs a linked reply once and keeps ambiguous booking actions out of private histories", async () => {
       const row = await invited();
       const request = { candidateId: row.id, topic: "Reschedule", message: "Please move my test." };

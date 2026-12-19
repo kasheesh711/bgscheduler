@@ -115,3 +115,9 @@ export async function requestResumeUploadToken(value: ResumeUploadRequest) {
   const result = await signedPost("/api/internal/hiring-resume-upload", body, resumeUploadAuthorization(body));
   return result.token as string;
 }
+
+// The connector holds only the derived inbox key. It cannot sign booking links or worker commands.
+export function verifyInboxAuthorization(body: string, header: string | null) {
+  const key = process.env.AUTH_SECRET && createHmac("sha256", process.env.AUTH_SECRET).update("hiring-inbox-v1").digest("hex");
+  return verify("hiring-inbox", body, header, Date.now(), key);
+}

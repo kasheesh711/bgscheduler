@@ -1,5 +1,5 @@
 import { requestAttendance } from "@/lib/hiring/attendance";
-import { deliverRequestAlerts } from "@/lib/hiring/contact";
+import { deliverRequestAlerts, inboxHeartbeat } from "@/lib/hiring/contact";
 import { retireInactive } from "@/lib/hiring/retirement";
 import { NextResponse, type NextRequest } from "next/server";
 import { getDb } from "@/lib/db";
@@ -47,6 +47,7 @@ export async function GET(request: NextRequest) {
         if (config.enabled) {
           await deliverRequestAlerts(db);
           await retireInactive(db);
+          if (config.deliveryEnabled) await inboxHeartbeat(db, false);
         }
         if (ready === false) throw new HiringError(503, "Hiring reminders need review.");
         return NextResponse.json({ sent, recruitmentSent });
