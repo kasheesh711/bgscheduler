@@ -610,6 +610,7 @@ export async function inviteToVisit(
   now = new Date(),
   // A repeat to someone already invited. They hold a place already, so the limits do not stop it.
   resend = false,
+  inboxReplacement = false,
 ) {
   await lockQueue(tx);
   const [c] = await tx
@@ -669,6 +670,7 @@ export async function inviteToVisit(
       // The follow-up reminder for this link uses this number, so a later change to the row cannot send a second one.
       revision,
       ...(resend ? { resend: true } : {}),
+      ...(inboxReplacement ? { closeLoop: true, cc: [] } : {}),
       ...visitInviteEmail({
         name: c.name,
         subject,
@@ -3153,7 +3155,8 @@ export async function reviewCandidate(
         input.action === "send_new_link" || unsent ? `${id}:visit-invite:${c.revision + 1}` : `${id}:visit-invite`;
       messageKey = key;
       if (input.funnel && (!c.preScreen || !c.preScreenRepliedAt)) throw new HiringError(409, ANSWERS_FIRST);
-      const subject = await inviteToVisit(tx, c, config, key, now, resend);
+      const subject = await inviteToVisit(tx, c, config, key, now, resend,
+        actor === "Dots" && input.action === "send_new_link");
       await tx.update(s.hiringCandidates).set({ reviewNote: input.reason }).where(eq(s.hiringCandidates.id, id));
       detail = { subject, score: c.preScreen && c.preScreenAssessment ? preScreenTotal(c, config) : null, passScore: config.preScreenThreshold };
     } else if (input.action === "cancel_visit" || input.action === "mark_no_show") {

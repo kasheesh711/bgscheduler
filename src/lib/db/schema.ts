@@ -1072,6 +1072,19 @@ export const adminUsers = pgTable("admin_users", {
   check("admin_users_access_version_nonnegative_check", sql`${table.accessVersion} >= 0`),
 ]);
 
+export const hiringInboxGrant = pgTable("hiring_inbox_grant", {
+  ownerId: uuid("owner_id").primaryKey().references(() => adminUsers.id, { onDelete: "cascade" }),
+  accessVersion: integer("access_version").notNull(),
+  clientId: text("client_id").notNull(),
+  codeHash: text("code_hash"),
+  challenge: text("challenge"),
+  codeUntil: timestamp("code_until", { withTimezone: true }),
+  accessHash: text("access_hash"),
+  accessUntil: timestamp("access_until", { withTimezone: true }),
+  refreshHash: text("refresh_hash"),
+  refreshUntil: timestamp("refresh_until", { withTimezone: true }),
+});
+
 // Append-only account access history. Migration 0078 also rejects UPDATE/DELETE.
 export const adminUserAccessAuditLog = pgTable("admin_user_access_audit_log", {
   id: uuid("id").primaryKey().defaultRandom(),

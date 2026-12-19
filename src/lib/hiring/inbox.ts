@@ -106,7 +106,15 @@ async function inspect(db: Database, r: Ticket, c: Candidate | undefined, now: D
   }
   if (["Booking problem", "Reschedule"].includes(r.topic) && !change && !rows.length && c.preScreen && c.preScreenRepliedAt &&
     ["onsite_invited", "no_booking"].includes(c.stage) && c.visitSubject && !c.paperWaiver && !c.paperPassedAt &&
-    (!c.inviteExpiresAt || c.inviteExpiresAt <= now)) allowed.unshift("send_link");
+    (!c.inviteExpiresAt || c.inviteExpiresAt <= now)) {
+    const [priorInvite] = await db.select({ status: mail.status, sentAt: mail.sentAt, receipt: mail.receipt, payload: mail.payload })
+      .from(mail).where(and(eq(mail.candidateId, c.id), eq(mail.kind, "email"),
+        sql`(${mail.key} = ${c.id + ":visit-invite"} or ${mail.key} like ${c.id + ":visit-invite:%"})`))
+      .orderBy(sql`${mail.createdAt} desc`).limit(1);
+    if (priorInvite?.status !== "sent" || !priorInvite.sentAt || !priorInvite.receipt?.id || priorInvite.payload.to !== c.email)
+      return blocked("Check the previous invitation and its recipient.");
+    allowed.unshift("send_link");
+  }
   if (r.topic === "Application update" && ["pre_screen", "onsite_invited", "onsite_booked"].includes(c.stage)) allowed.unshift("status");
   if (r.topic === "Running late" && visit && rows.some(row => localDate(row.startTime) === localDate(now))) allowed.unshift("late");
   if (r.topic === "Concern or complaint") allowed.unshift("acknowledge");
