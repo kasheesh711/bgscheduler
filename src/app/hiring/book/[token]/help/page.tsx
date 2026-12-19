@@ -1,8 +1,8 @@
 import { Suspense } from "react";
 import { getDb } from "@/lib/db";
 import { attendance } from "@/lib/hiring/attendance";
-import { topics } from "@/lib/hiring/contact";
-import { settings } from "@/lib/hiring/service";
+import { requestVisit, topics } from "@/lib/hiring/contact";
+import { bangkok, settings } from "@/lib/hiring/service";
 import { businessDates, HiringError, MOCK_REQUEST } from "@/lib/hiring/model";
 import { readBookingToken } from "@/lib/hiring/tokens";
 import { BookingShell } from "@/components/hiring/booking";
@@ -13,9 +13,11 @@ export const metadata = { title: "Contact Hiring | BeGifted", robots: { index: f
 type Props = { params: Promise<{ token: string }>; searchParams: Promise<{ topic?: string }> };
 async function Body({ params, searchParams }: Props) {
   const { token } = await params;
-  let kind, visit;
+  let kind, visit, appointments;
   try {
-    kind = readBookingToken(token).kind;
+    const cap = readBookingToken(token);
+    kind = cap.kind;
+    appointments = (await requestVisit(getDb(), cap, new Date())).map(b => ({ id: b.id, kind: b.kind, when: bangkok(b.startTime) }));
     visit = kind === "attendance" || kind === "staff-attendance" ? await attendance(getDb(), token) : null;
   } catch (error) {
     if (!(error instanceof HiringError)) throw error;
@@ -23,7 +25,7 @@ async function Body({ params, searchParams }: Props) {
   }
   const mock = ["mock", "visit", "two-day", "retest", "contact", "attendance"].includes(kind);
   const days = mock ? businessDates(new Date(), (await settings(getDb())).config.holidays) : [];
-  return <CandidateRequest token={token} topics={mock ? topics : topics.filter(t => t !== MOCK_REQUEST)} visit={visit}
+  return <CandidateRequest token={token} topics={mock ? topics : topics.filter(t => t !== MOCK_REQUEST)} visit={visit} appointments={appointments}
     days={days} askTimes={mock && (await searchParams).topic === "mock"} />;
 }
 
